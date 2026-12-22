@@ -2,6 +2,7 @@
 
 use super::label::{Label, Stamp};
 use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
+use super::window::{Copied, Trail};
 use super::{Item, Known};
 use crate::app::State;
 use crate::settings::StashTab;
@@ -76,6 +77,8 @@ pub struct Marks {
     tab: Tab,
     /// In which tab the page with each number was; the numbers begin with 1.
     pages: Vec<Tab>,
+    /// What has been copied in the window that is open instead of the world: the stash or the shop.
+    trail: Trail,
     /// The cells clicked while the stash seemed to be closed, for every tab they may be in.
     doubtful: Vec<(Tab, Cell)>,
     /// The player has hidden the prices together with the panel.
@@ -109,14 +112,9 @@ impl Marks {
     /// Something that is kept in this tab was copied in the stash, so this tab is open.
     pub fn open_tab(&mut self, tab: Tab) {
         if self.tab != tab {
-            self.change_tab(); // unnoticed until now
+            self.lose_page(); // it has changed unnoticed
             self.tab = tab;
         }
-    }
-
-    /// A known tab of the shop is open.
-    fn is_shop_shown(&self) -> bool {
-        self.tab.in_shop && self.is_stash_shown()
     }
 
     /// Something was copied at this point of the screen. Returns `false` when a waystone or a tablet
@@ -133,22 +131,52 @@ impl Marks {
             }
             Item::Unread => return true,
         };
-        // The game copies the price with the item, and only what is in the shop has one. The rest
-        // lies there too while the shop is open.
-        let shop = tabs.shop && (known.is_listed || self.is_shop_shown());
-        let likely = shop.then_some(Tab::SHOP).into_iter().chain([tabs.holding(known.is_tablet)]);
-        let targets: Vec<(Tab, Target)> = likely.map(|tab| (tab, target(tab))).collect();
-        for (tab, target) in &targets {
-            if let Target::Cell(container, cell) = *target {
-                if container == Container::Stash {
-                    self.open_tab(*tab);
-                }
-                self.put(container, cell, point, known);
-                return true;
+        let own = tabs.holding(known.is_tablet);
+        let in_stash = target(own);
+        if let Target::Cell(Container::Inventory, cell) = in_stash {
+            self.put(Container::Inventory, cell, point, known);
+            return true;
+        }
+        let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
+        let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));
+        // Without a price, an item is only in the shop if that is open already.
+        let maybe_shop = known.is_listed || (self.tab.in_shop && self.stash != Stash::Closed);
+        if stash.is_none() && (shop.is_none() || !maybe_shop) {
+            return in_stash != Target::Tabs;
+        }
+        let copied = Copied::new(point, known, shop, stash);
+        let is_first = self.trail.is_empty();
+        self.trail.push(copied);
+        let mut in_shop = if is_first { maybe_shop && copied.is_for_shop() } else { self.tab.in_shop };
+        let mut found = vec![copied];
+        if let Some(misjudged) = self.trail.misjudged(in_shop).filter(|_| !is_first) {
+            found = misjudged.to_vec();
+            self.take_back(&mut found, in_shop);
+            in_shop = !in_shop;
+        }
+        for Copied { point, item, .. } in found {
+            let tab = if in_shop { Tab::SHOP } else { tabs.holding(item.is_tablet) };
+            if let Target::Cell(Container::Stash, cell) = Layout::of(game, tab).target(point.0, point.1) {
+                self.open_tab(tab);
+                self.put(Container::Stash, cell, point, item);
             }
         }
-        // The last one is the tab the player has chosen.
-        targets.last().is_none_or(|(_, target)| *target != Target::Tabs)
+        true
+    }
+
+    /// These items do not lie in the shop, or in the stash, where they were put. Those that have left it
+    /// since then do not come back, and the last one has not been put anywhere yet.
+    fn take_back(&mut self, copied: &mut Vec<Copied>, from_shop: bool) {
+        let last = copied.pop();
+        copied.retain(|c| {
+            let is_same = |m: &Mark| {
+                let is_there = matches!(m.place, Place::Page(page) if self.tab_of(page).in_shop == from_shop);
+                is_there && (m.id, m.point) == (c.item.id, c.point)
+            };
+            let place = self.marks.iter().rposition(is_same);
+            place.map(|i| self.marks.remove(i)).is_some()
+        });
+        copied.extend(last);
     }
 
     /// An item was copied in this cell, so what it lies in is certainly open. The stash opens the
@@ -264,6 +292,7 @@ impl Marks {
     /// cells. `layout` is `None` when the game is not running.
     pub fn change_tabs(&mut self, old: Tabs, new: Tabs, layout: impl Fn(Tab) -> Option<Layout>) {
         self.doubtful.clear();
+        self.trail.clear();
         // The shop stays where it is. What was put in the stash goes there only when the player says
         // that the shop is where listed items lie.
         let old_pages = std::mem::take(&mut self.pages);
@@ -389,6 +418,11 @@ impl Marks {
     }
 
     fn change_tab(&mut self) {
+        self.trail.clear();
+        self.lose_page();
+    }
+
+    fn lose_page(&mut self) {
         if self.stash != Stash::Closed {
             self.stash = Stash::Unknown;
         }
@@ -396,6 +430,7 @@ impl Marks {
 
     fn close_stash(&mut self) {
         self.doubtful.clear();
+        self.trail.clear();
         (self.stash, self.dialog) = (Stash::Closed, None);
     }
 
@@ -1194,7 +1229,7 @@ mod tests {
 
         // An item that has no price yet lies beside them. After the shop is closed, it is in the stash.
         let own = middle(tabs.waystones, (3, 3));
-        marks.put_at(FULL_HD, &tabs, own, Item::Known(waystone(1)));
+        marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 5)), Item::Known(waystone(1)));
         assert_eq!((marks.tab(), marks.pages.len()), (Tab::SHOP, 1));
         for close in [ESCAPE, INVENTORY, WALK] {
             marks.on_keys(close);
@@ -1224,6 +1259,59 @@ mod tests {
         marks.on_keys(ESCAPE);
         assert!(!marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Known(waystone(4))));
         assert!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Unread));
+    }
+
+    /// The items whose prices are shown over the stash now, by their cells, and the tab they are in.
+    fn seen(marks: &Marks) -> (Tab, Vec<(u64, Cell)>) {
+        let Stash::Page(page) = marks.stash else { return (marks.tab(), Vec::new()) };
+        let mut seen: Vec<_> = marks.marks_of(page).map(|m| (m.id, m.cell)).collect();
+        seen.sort_unstable();
+        (marks.tab_of(page), seen)
+    }
+
+    #[test]
+    fn prices_in_the_stash_stay_in_its_cells_after_the_shop() {
+        let tabs = Tabs::of(&Settings::default());
+        let stash = tabs.waystones;
+        let unlisted = |id| Item::Known(waystone(id));
+        let in_shop = [(1, (0, 0)), (2, (1, 3)), (3, (1, 4))];
+        let shop = || {
+            let mut marks = Marks::default();
+            for (id, cell) in in_shop {
+                marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, cell), listed(id));
+            }
+            assert_eq!(seen(&marks), (Tab::SHOP, in_shop.to_vec()));
+            marks
+        };
+        // What was taken back from the shop still has its price.
+        let mut marks = shop();
+        marks.on_keys(ESCAPE);
+        for (id, item, cell) in [(4, listed(4), (0, 0)), (5, listed(5), (1, 0)), (6, unlisted(6), (6, 5)), (7, listed(7), (2, 2))] {
+            marks.put_at(FULL_HD, &tabs, middle(stash, cell), item);
+            let (tab, seen) = seen(&marks);
+            assert_eq!((tab, seen.last()), (stash, Some(&(id, cell))));
+        }
+        assert_eq!(seen(&marks).1.len(), 4);
+
+        // Here the cells of both are in the same place, so only the next item tells where the first one is.
+        let mut marks = shop();
+        marks.on_keys(ESCAPE);
+        marks.put_at(FULL_HD, &tabs, middle(stash, (6, 5)), listed(4));
+        marks.put_at(FULL_HD, &tabs, middle(stash, (7, 5)), unlisted(5));
+        assert_eq!(seen(&marks), (stash, vec![(4, (6, 5)), (5, (7, 5))]));
+
+        // Nobody has noticed how the shop was closed.
+        let mut marks = shop();
+        marks.put_at(FULL_HD, &tabs, middle(stash, (3, 1)), unlisted(4));
+        marks.put_at(FULL_HD, &tabs, middle(stash, (4, 1)), unlisted(5));
+        assert_eq!(seen(&marks), (stash, vec![(4, (3, 1)), (5, (4, 1))]));
+        // The prices in the shop are still there.
+        marks.on_keys(ESCAPE);
+        marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 3)), listed(2));
+        assert_eq!(seen(&marks), (Tab::SHOP, in_shop.to_vec()));
+        // An item without a price beside them does not lead to the stash.
+        marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (2, 5)), unlisted(6));
+        assert_eq!(seen(&marks), (Tab::SHOP, [&in_shop[..], &[(6, (2, 5))]].concat()));
     }
 
     #[test]

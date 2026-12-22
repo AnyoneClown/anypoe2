@@ -9,6 +9,7 @@ mod answers;
 mod label;
 mod layout;
 mod tracker;
+mod window;
 
 pub use answers::{matched, Answer, Item, Known};
 pub use label::{Label, Stamp, Tone};

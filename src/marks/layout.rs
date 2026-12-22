@@ -38,6 +38,14 @@ impl Grid {
         ((0..self.columns).contains(&column) && (0..self.rows).contains(&row)).then_some((column, row))
     }
 
+    /// How far this point is from the middle of its cell, squared; the side of a cell is 1. `None`
+    /// outside the cells.
+    pub(super) fn miss(&self, x: i32, y: i32) -> Option<f32> {
+        self.cell_at(x, y)?;
+        let from_middle = |value: i32, from: f32| ((value as f32 + 0.5 - from) / self.cell).fract() - 0.5;
+        Some(from_middle(x, self.left).powi(2) + from_middle(y, self.top).powi(2))
+    }
+
     /// How many columns and rows there are.
     pub fn size(&self) -> (i32, i32) {
         (self.columns, self.rows)
