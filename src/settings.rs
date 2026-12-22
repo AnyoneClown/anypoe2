@@ -150,9 +150,9 @@ pub struct Settings {
     pub compare_by: Vec<String>,
     /// Property key → percent below which the property is ignored.
     pub ignore_below: BTreeMap<String, i32>,
-    /// How much of each property a listing must have, in percent of the stone's own value.
+    /// How much of each property weaker waystones must have, in percent of the stone's own value.
     pub similarity: i32,
-    /// Loosen the conditions when there are too few similar listings.
+    /// Accept weaker waystones when too few of those for sale are as good as the priced one.
     pub widen_search: bool,
     /// Compare waystones with 8 modifiers only with each other.
     pub match_eight_mods: bool,

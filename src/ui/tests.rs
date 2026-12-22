@@ -54,11 +54,12 @@ impl Screen {
         let settings = state.settings.clone();
         let entry = &mut state.entries[0];
         entry.result = Some(PriceResult {
-            spec: QuerySpec::new(&entry.stone, 90, &settings),
+            spec: QuerySpec::new(&entry.stone, 100, &settings),
             url: String::new(),
             total: Some(12),
             stage: 0,
-            estimate: estimate(&listings.iter().collect::<Vec<_>>(), &rates, &settings, 0),
+            own: [0; 5],
+            estimate: estimate(&listings.iter().collect::<Vec<_>>(), &[0; 5], &rates, &settings, 0),
             listings: listings.clone(),
             found_at: std::time::Instant::now(),
         });
@@ -182,15 +183,15 @@ fn a_removed_waystone_comes_back() {
 #[test]
 fn limits_are_changed_by_hand() {
     let mut screen = Screen::with_stones(Settings::default());
-    let limit = screen.find("≥ 37");
+    let limit = screen.find("≥ 42");
     screen.click_at(limit + vec2(28.0, 0.0));
-    assert!(screen.sees("≥ 39"), "the plus raises the limit by one step");
+    assert!(screen.sees("≥ 44"), "the plus raises the limit by one step");
     screen.click("Reset");
-    assert!(screen.sees("≥ 37") && !screen.sees("Reset"));
+    assert!(screen.sees("≥ 42") && !screen.sees("Reset"));
     screen.click_at(limit);
     screen.click("Search with these limits");
     let state = screen.state();
-    assert_eq!(state.entries[0].custom, Some([0, 18, 0, 0, 0]));
+    assert_eq!(state.entries[0].custom, Some([0, 20, 0, 0, 0]));
     assert!(state.entries[0].is_queued());
 }
 
@@ -288,6 +289,28 @@ fn a_failed_refresh_tells_why_and_can_be_repeated() {
 }
 
 #[test]
+fn a_price_of_weaker_waystones_says_so() {
+    let mut screen = Screen::with_stones(Settings::default());
+    assert!(!screen.sees("Likely more"));
+    let mut state = screen.state();
+    let (rates, settings) = (state.rates.clone().unwrap(), state.settings.clone());
+    let result = state.entries[0].result.as_mut().unwrap();
+    result.own = [43, 20, 0, 0, 0];
+    result.stage = 1;
+    let last = result.listings.last_mut().unwrap();
+    (last.values, last.amount) = (result.own, 60.0);
+    result.estimate_again(&rates, &settings);
+    drop(state);
+    screen.wait();
+    assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Likely more").count(), 2, "in the list and in the details");
+    assert!(screen.texts.iter().any(|(text, _)| text.contains("weaker: 200") && text.contains("equal: from 2 div")), "{:?}", screen.texts);
+    assert!(!screen.sees("~22"));
+    screen.state().settings.compact = true;
+    screen.wait();
+    assert!(screen.sees("~22"), "one line has only the sign");
+}
+
+#[test]
 fn a_long_price_note_does_not_widen_the_details() {
     let mut screen = Screen::with_stones(Settings::default());
     let before = screen.find("Trade");
@@ -324,8 +347,17 @@ fn the_stone_stays_in_sight_when_its_price_moves_it() {
     let rates = state.rates.clone().unwrap();
     let result = |factor: f64| {
         let listings: Vec<Listing> = listings.iter().map(|l| Listing { amount: l.amount * factor, ..l.clone() }).collect();
-        let estimate = estimate(&listings.iter().collect::<Vec<_>>(), &rates, &settings, 0);
-        PriceResult { spec: spec.clone(), url: String::new(), total: None, stage: 0, estimate, listings, found_at: Instant::now() }
+        let estimate = estimate(&listings.iter().collect::<Vec<_>>(), &[0; 5], &rates, &settings, 0);
+        PriceResult {
+            spec: spec.clone(),
+            own: [0; 5],
+            url: String::new(),
+            total: None,
+            stage: 0,
+            estimate,
+            listings,
+            found_at: Instant::now(),
+        }
     };
     for entry in state.entries.iter_mut().filter(|e| e.stone.name.starts_with("Dear")) {
         (entry.status, entry.result) = (Status::Done, Some(result(5.0)));

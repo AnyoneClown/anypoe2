@@ -5,7 +5,7 @@ use super::widgets::{button, confidence_bars, elided, icon, icon_button, link, n
 use super::{format, place, Action};
 use crate::app::{plural, Entry, State, Status};
 use crate::parser::{Values, Waystone, PROPS, PROP_COUNT};
-use crate::pricing::{Comparable, Confidence, PriceResult, QuerySpec};
+use crate::pricing::{Comparable, Confidence, Estimate, PriceResult, QuerySpec};
 use crate::settings::Settings;
 use crate::trade::unix_now;
 use eframe::egui::{pos2, vec2, Align, Align2, Color32, Layout, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui};
@@ -41,7 +41,7 @@ impl Details {
             return waiting(ui, entry, actions);
         };
         summary(ui, entry, result, state, actions);
-        self.limits(ui, entry, result, &state.settings, actions);
+        self.limits(ui, entry, result, actions);
 
         ui.horizontal(|ui| {
             let found = result.estimate.comparables.len();
@@ -73,7 +73,7 @@ impl Details {
     }
 
     /// Five tiles: what the stone has, and how much of it a listing must have to be compared.
-    fn limits(&mut self, ui: &mut Ui, entry: &Entry, result: &PriceResult, settings: &Settings, actions: &mut Vec<Action>) {
+    fn limits(&mut self, ui: &mut Ui, entry: &Entry, result: &PriceResult, actions: &mut Vec<Action>) {
         let t = theme();
         let current = result.spec.mins;
         let mut mins = match self.draft {
@@ -127,7 +127,7 @@ impl Details {
                     _ if on && is_over(less) => (mins[i] - prop.step).max(1),
                     _ if on && is_over(more) => mins[i] + prop.step,
                     _ if on => 0,
-                    _ => (own * settings.similarity / 100).max(1),
+                    _ => own,
                 };
             }
             response.on_hover_text(format!(
@@ -270,7 +270,7 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, acti
     });
 
     let line = card.top() + 53.0;
-    let (confidence, why) = describe(estimate.confidence);
+    let (confidence, why) = describe(estimate);
     confidence_bars(ui.painter(), pos2(left, line + 5.0), 10.0, estimate.confidence);
     let label =
         ui.painter().text(pos2(left + 20.0, line), Align2::LEFT_CENTER, confidence, regular(12.5), t.confidence(estimate.confidence));
@@ -278,7 +278,12 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, acti
     let mut facts = Vec::new();
     if let Some(suggested) = &estimate.price {
         let used = estimate.comparables.iter().filter(|c| !c.outlier).count().min(state.settings.sample as usize);
-        facts.push(format!("{} at {}", plural(used, "seller"), format::range(suggested.low, suggested.high, rates)));
+        let all_weaker = estimate.comparables.iter().filter(|c| !c.outlier).take(used).all(|c| c.weaker);
+        let who = if all_weaker { "weaker:".to_string() } else { format!("{} at", plural(used, "seller")) };
+        facts.push(format!("{who} {}", format::range(suggested.low, suggested.high, rates)));
+        if let Some(ex) = estimate.cheapest_equal.filter(|_| estimate.from_weaker) {
+            facts.push(format!("equal: from {}", format::value(ex, rates)));
+        }
     }
     if let Some(total) = result.total {
         facts.push(format!("{total}{} listed", if total >= 10_000 { "+" } else { "" }));
@@ -307,11 +312,14 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, acti
     strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
 }
 
-fn describe(confidence: Confidence) -> (&'static str, &'static str) {
-    match confidence {
-        Confidence::High => ("Reliable", "Several sellers ask about the same for nearly identical waystones"),
-        Confidence::Medium => ("Approximate", "The sellers ask rather different prices, or their waystones are somewhat weaker"),
-        Confidence::Low => ("Rough guess", "There are few similar waystones, they are much weaker, or their prices are far apart"),
+fn describe(estimate: &Estimate) -> (&'static str, &'static str) {
+    match estimate.confidence {
+        Confidence::Medium | Confidence::Low if estimate.from_weaker => {
+            ("Likely more", "This is the price of waystones weaker than yours, so yours is probably worth more: look at the listings.")
+        }
+        Confidence::High => ("Reliable", "Several sellers ask about the same for waystones that are not worse"),
+        Confidence::Medium => ("Approximate", "The sellers ask rather different prices, or some of their waystones are weaker"),
+        Confidence::Low => ("Rough guess", "There are few such waystones, or their prices are far apart"),
         Confidence::None => ("No price", "Nobody is selling anything similar. Loosen the limits below or in the settings."),
     }
 }

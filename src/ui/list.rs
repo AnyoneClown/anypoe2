@@ -203,7 +203,10 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
     let fresh = entry.status == Status::Done && !entry.is_outdated(&state.settings);
     let ink = if fresh { t.text } else { t.faint };
     let y = if compact { middle } else { area.top() + 19.0 };
-    let main = price(p, pos2(right, y), Align2::RIGHT_CENTER, 17.0, &suggested.amount.to_string(), &suggested.currency, ink);
+    // One line has no place for the words "Likely more".
+    let sign = if compact && result.estimate.from_weaker { "~" } else { "" };
+    let amount = format!("{sign}{}", suggested.amount);
+    let main = price(p, pos2(right, y), Align2::RIGHT_CENTER, 17.0, &amount, &suggested.currency, ink);
     confidence_bars(
         p,
         pos2(main.left() - 21.0, main.center().y + 5.0),
@@ -218,6 +221,8 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
         Status::Failed(_) => ("Could not refresh".into(), t.bad),
         Status::Pending | Status::Working => ("Updating…".into(), t.dim),
         Status::Done if !fresh => ("Outdated".into(), t.warn),
+        // This is the price of weaker ones.
+        Status::Done if result.estimate.from_weaker => ("Likely more".into(), t.warn),
         Status::Done => (format::range(suggested.low, suggested.high, state.rates.as_ref()), t.faint),
     };
     let below = p.text(pos2(right, area.bottom() - 9.0), Align2::RIGHT_BOTTOM, text, regular(12.0), color);

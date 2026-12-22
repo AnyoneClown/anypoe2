@@ -1,6 +1,6 @@
 [package]
 name = "waystone-pricer"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Prices Path of Exile 2 waystones from similar trade listings"

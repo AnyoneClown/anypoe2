@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 /// This many different sellers make a sufficient sample.
 const ENOUGH: usize = 5;
-/// How much the required similarity drops with every step, in percent. A step costs one search.
+/// This many sellers of waystones that are not worse tell more than any number of weaker ones.
+const FEW: usize = 3;
+/// How much weaker waystones may be with every further step, in percent. A step costs one search.
 const WIDEN_STEPS: [i32; 3] = [0, 15, 30];
 /// Found listings are considered current for this long.
 pub const CACHE_TIME: Duration = Duration::from_secs(600);
@@ -36,13 +38,25 @@ pub struct QuerySpec {
 }
 
 impl QuerySpec {
-    /// Every notable property must have at least `percent` of the stone's own value.
+    /// The searches for a stone, from the strictest one on. The first finds only waystones that are
+    /// not worse. With a few percent less there are often thousands of far cheaper ones, and trade
+    /// shows the cheapest first, so they would set the price.
+    fn steps(stone: &Waystone, settings: &Settings) -> Vec<Self> {
+        let weaker = WIDEN_STEPS.iter().filter(|_| settings.widen_search).map(|step| settings.similarity - step);
+        let mut steps: Vec<Self> = std::iter::once(100).chain(weaker).map(|percent| Self::new(stone, percent, settings)).collect();
+        steps.dedup();
+        steps
+    }
+
+    /// Every notable property must have at least `percent` of the stone's own value. Below 100% the
+    /// minimums are rounded down, so that similar stones share one search.
     pub fn new(stone: &Waystone, percent: i32, settings: &Settings) -> Self {
         let mut mins = [0; PROP_COUNT];
         for (i, prop) in PROPS.iter().enumerate() {
             let value = stone.values[i];
             if settings.is_on(prop.key) && value >= settings.notable(prop) {
-                mins[i] = value * percent / 100;
+                let min = value * percent / 100;
+                mins[i] = if percent < 100 { (min - min % prop.step).max(1) } else { min };
             }
         }
         Self::with_mins(stone, mins, settings)
@@ -58,16 +72,6 @@ impl QuerySpec {
             corrupted: settings.match_corrupted.then_some(stone.corrupted),
             mins,
         }
-    }
-
-    /// The search that is really sent. Its minimums are rounded down, so that similar stones share
-    /// one search; what does not meet the exact ones is then dropped by `matches`.
-    fn rounded(&self) -> Self {
-        let mut rounded = self.clone();
-        for (min, prop) in rounded.mins.iter_mut().zip(&PROPS) {
-            *min -= *min % prop.step;
-        }
-        rounded
     }
 
     /// Whether every listing that fits `other` also fits this wider search.
@@ -136,24 +140,18 @@ impl QuerySpec {
 /// price does not need a new search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Conditions {
-    exact: QuerySpec,
-    loosest: Option<QuerySpec>,
+    steps: Vec<QuerySpec>,
     kind: (ListingStatus, ListedWithin),
     sample: i32,
 }
 
 impl Conditions {
     pub fn new(stone: &Waystone, custom: Option<Values>, settings: &Settings) -> Self {
-        let loosen = settings.widen_search && custom.is_none();
-        Self {
-            exact: match custom {
-                Some(mins) => QuerySpec::with_mins(stone, mins, settings),
-                None => QuerySpec::new(stone, settings.similarity, settings),
-            },
-            loosest: loosen.then(|| QuerySpec::new(stone, settings.similarity - WIDEN_STEPS[2], settings)),
-            kind: (settings.listing_status, settings.listed_within),
-            sample: settings.sample,
-        }
+        let steps = match custom {
+            Some(mins) => vec![QuerySpec::with_mins(stone, mins, settings)],
+            None => QuerySpec::steps(stone, settings),
+        };
+        Self { steps, kind: (settings.listing_status, settings.listed_within), sample: settings.sample }
     }
 }
 
@@ -171,6 +169,8 @@ pub struct Comparable {
     pub ex: f64,
     /// A suspiciously cheap listing that is left out of the price.
     pub outlier: bool,
+    /// One of the properties that count is lower than that of the priced waystone.
+    pub weaker: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +200,10 @@ pub struct Estimate {
     pub confidence: Confidence,
     /// How many listings were left out because the rate of their currency is unknown.
     pub unknown_currency: usize,
+    /// The price is that of weaker waystones, so this one is probably worth more.
+    pub from_weaker: bool,
+    /// The cheapest waystone that is not worse than the priced one: nobody would pay more than this.
+    pub cheapest_equal: Option<f64>,
 }
 
 impl Estimate {
@@ -219,12 +223,14 @@ impl Estimate {
 #[derive(Clone, Debug)]
 pub struct PriceResult {
     pub spec: QuerySpec,
+    /// What a waystone needs in order not to be weaker than the priced one.
+    pub own: Values,
     /// The same search on the trade site.
     pub url: String,
     /// How many such listings there are; `None` when the answer came from a wider search.
     pub total: Option<u64>,
     pub estimate: Estimate,
-    /// The step in `WIDEN_STEPS` that gave this result.
+    /// The step of `QuerySpec::steps` that gave this result.
     pub stage: usize,
     /// Every suitable listing downloaded, also those the estimate leaves out: other settings or newer
     /// rates may need them.
@@ -236,7 +242,7 @@ pub struct PriceResult {
 impl PriceResult {
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
-        self.estimate = estimate(&self.listings.iter().collect::<Vec<_>>(), rates, settings, self.stage);
+        self.estimate = estimate(&self.listings.iter().collect::<Vec<_>>(), &self.own, rates, settings, self.stage);
     }
 }
 
@@ -248,13 +254,17 @@ pub struct Interrupted {
     pub so_far: Option<Box<PriceResult>>,
 }
 
-/// `stage` is the number of the step in `WIDEN_STEPS`: 0 means nearly identical stones, and every
-/// next step means weaker ones.
-pub fn estimate(listings: &[&Listing], rates: &Rates, settings: &Settings, stage: usize) -> Estimate {
+/// `own` tells which listings are weaker than the stone, and `stage` is the number of the step of
+/// `QuerySpec::steps`: every step after the first, which is 0, lets in weaker ones. A search with
+/// minimums chosen by hand is number 0 as well, but it may find weaker ones too.
+pub fn estimate(listings: &[&Listing], own: &Values, rates: &Rates, settings: &Settings, stage: usize) -> Estimate {
     let priced: Vec<&&Listing> = listings.iter().filter(|l| l.amount > 0.0 && !is_own(&l.seller, &settings.account)).collect();
     let mut found: Vec<(f64, &Listing)> = priced.iter().filter_map(|l| Some((l.amount * rates.get(&l.currency)?, **l))).collect();
     let unknown_currency = priced.len() - found.len();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let is_weaker = |l: &Listing| own.iter().zip(l.values).any(|(own, value)| value < *own);
+    // The same seller may have a cheaper weaker one, so these are remembered before the reduction.
+    let equal: Vec<f64> = found.iter().filter(|(_, l)| !is_weaker(l)).map(|(ex, _)| *ex).collect();
     let mut sellers = HashSet::new();
     found.retain(|(_, l)| sellers.insert(l.seller.as_str())); // only the cheapest listing of each seller
 
@@ -262,6 +272,10 @@ pub fn estimate(listings: &[&Listing], rates: &Rates, settings: &Settings, stage
     let sample = settings.sample as usize;
     let used: Vec<(f64, &Listing)> = found[skip..].iter().take(sample).copied().collect();
     let price = suggest(&used, rates, settings);
+    let cheapest_equal = used.first().and_then(|(cheapest, _)| equal.into_iter().find(|ex| ex >= cheapest));
+    let any_weaker = used.iter().any(|(_, l)| is_weaker(l));
+    // If one that is not worse is for sale at the same price, this one is not worth more.
+    let from_weaker = any_weaker && !cheapest_equal.is_some_and(|ex| ex <= target(&used, settings));
 
     let confidence = match &price {
         None => Confidence::None,
@@ -270,15 +284,19 @@ pub fn estimate(listings: &[&Listing], rates: &Rates, settings: &Settings, stage
             let blind = unknown_currency > used.len() || rates.get("divine").is_none();
             if used.len() < sample.min(ENOUGH) || stage >= 2 || spread > 4.0 || blind {
                 Confidence::Low
-            } else if stage == 0 && spread <= 1.75 && skip < 3 {
+            } else if !any_weaker && spread <= 1.75 && skip < 3 {
                 Confidence::High
             } else {
                 Confidence::Medium
             }
         }
     };
-    let comparables = found.into_iter().enumerate().map(|(i, (ex, l))| Comparable { listing: l.clone(), ex, outlier: i < skip }).collect();
-    Estimate { comparables, price, confidence, unknown_currency }
+    let comparables = found
+        .into_iter()
+        .enumerate()
+        .map(|(i, (ex, l))| Comparable { listing: l.clone(), ex, outlier: i < skip, weaker: is_weaker(l) })
+        .collect();
+    Estimate { comparables, price, confidence, unknown_currency, from_weaker, cheapest_equal }
 }
 
 /// One or two listings after which the price more than doubles are usually a mistake or bait.
@@ -288,19 +306,23 @@ fn bait_count(sorted: &[(f64, &Listing)]) -> usize {
     (1..=most).rev().find(|&i| sorted[i].0 > sorted[i - 1].0 * if i > 2 { 4.0 } else { 2.0 }).unwrap_or(0)
 }
 
-fn suggest(used: &[(f64, &Listing)], rates: &Rates, settings: &Settings) -> Option<Price> {
-    let (low, high) = (used.first()?.0, used.last()?.0);
-    let target = match settings.price_target {
-        PriceTarget::Quick => low,
+/// The value the listings give the stone, before the undercut and the rounding.
+fn target(used: &[(f64, &Listing)], settings: &Settings) -> f64 {
+    match settings.price_target {
+        PriceTarget::Quick => quantile(used, 0.0),
         PriceTarget::Balanced => quantile(used, 0.5),
         PriceTarget::Patient => quantile(used, 0.75),
-    };
+    }
+}
+
+fn suggest(used: &[(f64, &Listing)], rates: &Rates, settings: &Settings) -> Option<Price> {
+    let (low, high) = (used.first()?.0, used.last()?.0);
     let common = used
         .iter()
         .map(|(_, l)| l.currency.as_str())
         .max_by_key(|currency| used.iter().filter(|(_, l)| l.currency == *currency).count())?;
     let preferred = if settings.price_currency == PriceCurrency::Auto { common } else { settings.price_currency.id() };
-    let wanted = target * (100 - settings.undercut) as f64 / 100.0;
+    let wanted = target(used, settings) * (100 - settings.undercut) as f64 / 100.0;
     // Rounding to the nearest number would take a small undercut back.
     let round = if settings.undercut > 0 { |units: f64| (units + 1e-6).floor() } else { f64::round };
     let (amount, currency) = round_price(wanted, [preferred, common, "divine", "chaos"], rates, round);
@@ -341,7 +363,6 @@ fn is_flooded(listings: &[&Listing]) -> bool {
 }
 
 struct Cached {
-    /// The conditions that were sent, that is, the rounded ones.
     spec: QuerySpec,
     one_per_seller: bool,
     search: SearchResult,
@@ -369,6 +390,11 @@ struct KnownRates {
 struct Job<'a> {
     settings: &'a Settings,
     rates: &'a Rates,
+    /// What a waystone needs in order not to be weaker than the priced one.
+    own: Values,
+    /// The listings of such waystones, when there are too few of them. A wider search shows the
+    /// cheapest first, so it may not reach them.
+    equal: &'a [Listing],
 }
 
 pub struct Engine<M> {
@@ -439,66 +465,73 @@ impl<M: Market> Engine<M> {
             self.context = context;
         }
         self.cache.retain(|c| c.at.elapsed() < CACHE_TIME);
-        let job = Job { settings, rates: &rates };
         let nothing_yet = |error| Interrupted { error, so_far: None };
 
-        if let Some(mins) = custom {
-            return self.run(&QuerySpec::with_mins(stone, mins, settings), 0, &job).map_err(nothing_yet);
+        let steps = match custom {
+            Some(mins) => vec![QuerySpec::with_mins(stone, mins, settings)],
+            None => QuerySpec::steps(stone, settings),
+        };
+        // Minimums chosen by hand tell which properties count, but not how good the stone itself is.
+        let mut own = steps[0].mins;
+        for (own, value) in own.iter_mut().zip(stone.values).filter(|(own, _)| **own > 0) {
+            *own = value;
         }
-        let steps = WIDEN_STEPS.map(|step| QuerySpec::new(stone, settings.similarity - step, settings));
+        let job = Job { settings, rates: &rates, own, equal: &[] };
         let mut best = self.run(&steps[0], 0, &job).map_err(nothing_yet)?;
-        let enough = (settings.sample as usize).min(ENOUGH);
+        let sample = settings.sample as usize;
+        if steps[0].is_unfiltered() || best.estimate.usable() >= sample.min(FEW) {
+            return Ok(best);
+        }
+        let equal = best.listings.clone();
+        let job = Job { equal: &equal, ..job };
         for (stage, spec) in steps.iter().enumerate().skip(1) {
-            if !settings.widen_search || steps[0].is_unfiltered() || best.estimate.usable() >= enough {
-                break;
-            }
-            if steps[..stage].contains(spec) {
-                continue;
-            }
             match self.run(spec, stage, &job) {
                 Ok(result) if result.estimate.usable() > best.estimate.usable() => best = result,
                 Ok(_) => {}
                 Err(error) => return Err(Interrupted { error, so_far: Some(Box::new(best)) }),
+            }
+            if best.estimate.usable() >= sample.min(ENOUGH) {
+                break;
             }
         }
         Ok(best)
     }
 
     fn run(&mut self, spec: &QuerySpec, stage: usize, job: &Job) -> Result<PriceResult, TradeError> {
-        let sent = spec.rounded();
-        let known_flood = self.cache.iter().any(|c| c.one_per_seller && c.spec == sent);
+        let known_flood = self.cache.iter().any(|c| c.one_per_seller && c.spec == *spec);
         if !known_flood {
-            let (result, flooded) = self.sample(spec, &sent, false, stage, job)?;
+            let (result, flooded) = self.sample(spec, false, stage, job)?;
             if !flooded {
                 return Ok(result);
             }
         }
-        Ok(self.sample(spec, &sent, true, stage, job)?.0)
+        Ok(self.sample(spec, true, stage, job)?.0)
     }
 
     /// Collects listings until the sample is full. The flag tells that one seller has taken all
     /// the places and there are more listings behind them.
-    fn sample(
-        &mut self,
-        spec: &QuerySpec,
-        sent: &QuerySpec,
-        one_per_seller: bool,
-        stage: usize,
-        job: &Job,
-    ) -> Result<(PriceResult, bool), TradeError> {
+    fn sample(&mut self, spec: &QuerySpec, one_per_seller: bool, stage: usize, job: &Job) -> Result<(PriceResult, bool), TradeError> {
         let settings = job.settings;
-        let finish = |listings: &[&Listing], total: Option<u64>, found_at: Instant| PriceResult {
-            spec: spec.clone(),
-            url: search_page_url(&settings.league, &spec.to_json(settings, false)),
-            total,
-            estimate: estimate(listings, job.rates, settings, stage),
-            stage,
-            listings: listings.iter().map(|l| (*l).clone()).collect(),
-            found_at,
+        let finish = |suitable: &[&Listing], total: Option<u64>, found_at: Instant| {
+            let new = job.equal.iter().filter(|l| !suitable.contains(l));
+            let listings: Vec<&Listing> = suitable.iter().copied().chain(new).collect();
+            PriceResult {
+                spec: spec.clone(),
+                own: job.own,
+                url: search_page_url(&settings.league, &spec.to_json(settings, false)),
+                total,
+                estimate: estimate(&listings, &job.own, job.rates, settings, stage),
+                stage,
+                listings: listings.into_iter().cloned().collect(),
+                found_at,
+            }
         };
+        // The equal ones from the strict search are not the cheapest here, so they do not count
+        // when it is decided whether enough of the cheapest listings are known.
+        let judge = |suitable: &[&Listing]| estimate(suitable, &job.own, job.rates, settings, stage);
         let sample = settings.sample as usize;
 
-        let known = self.cache.iter().position(|c| c.one_per_seller == one_per_seller && c.spec == *sent);
+        let known = self.cache.iter().position(|c| c.one_per_seller == one_per_seller && c.spec == *spec);
         let index = match known {
             Some(index) => index,
             None => {
@@ -506,15 +539,14 @@ impl<M: Market> Engine<M> {
                 // already downloaded for a wider search, they are the cheapest suitable ones and no
                 // new search is needed. With one listing per seller this does not hold: a cheaper
                 // unsuitable listing may hide a suitable one.
-                for c in self.cache.iter().filter(|c| !c.one_per_seller && c.spec.covers(sent)) {
+                for c in self.cache.iter().filter(|c| !c.one_per_seller && c.spec.covers(spec)) {
                     let suitable: Vec<&Listing> = c.listings.iter().filter(|l| spec.matches(l)).collect();
-                    let result = finish(&suitable, None, c.at);
-                    if result.estimate.is_settled(sample) || c.is_complete() {
-                        return Ok((result, false));
+                    if judge(&suitable).is_settled(sample) || c.is_complete() {
+                        return Ok((finish(&suitable, None, c.at), false));
                     }
                 }
-                let search = self.market.search(&settings.league, &sent.to_json(settings, one_per_seller))?;
-                let new = Cached { spec: sent.clone(), one_per_seller, search, listings: Vec::new(), fetched: 0, at: Instant::now() };
+                let search = self.market.search(&settings.league, &spec.to_json(settings, one_per_seller))?;
+                let new = Cached { spec: spec.clone(), one_per_seller, search, listings: Vec::new(), fetched: 0, at: Instant::now() };
                 self.cache.push(new);
                 self.cache.len() - 1
             }
@@ -523,12 +555,12 @@ impl<M: Market> Engine<M> {
         loop {
             let cached = &self.cache[index];
             let suitable: Vec<&Listing> = cached.listings.iter().filter(|l| spec.matches(l)).collect();
-            let result = finish(&suitable, Some(cached.search.total), cached.at);
+            let found = judge(&suitable);
             let left = &cached.search.ids[cached.fetched..];
             let flooded = !one_per_seller && !left.is_empty() && is_flooded(&suitable);
-            if result.estimate.is_settled(sample) || left.is_empty() || cached.fetched >= MAX_FETCHED || flooded {
-                let short = result.estimate.usable() < sample;
-                return Ok((result, flooded && short));
+            if found.is_settled(sample) || left.is_empty() || cached.fetched >= MAX_FETCHED || flooded {
+                let short = found.usable() < sample;
+                return Ok((finish(&suitable, Some(cached.search.total), cached.at), flooded && short));
             }
             let page = left[..left.len().min(PAGE)].to_vec();
             match self.market.fetch(&cached.search.id, &page) {
@@ -542,7 +574,7 @@ impl<M: Market> Engine<M> {
                         self.cache.remove(index);
                         // Trade forgets searches after a while, so an old one may just need repeating.
                         if known.is_some() {
-                            return self.sample(spec, sent, one_per_seller, stage, job);
+                            return self.sample(spec, one_per_seller, stage, job);
                         }
                     }
                     return Err(error);
@@ -578,7 +610,7 @@ mod tests {
     }
 
     fn estimate_with(listings: &[Listing], settings: &Settings, stage: usize) -> Estimate {
-        estimate(&listings.iter().collect::<Vec<_>>(), &rates(), settings, stage)
+        estimate(&listings.iter().collect::<Vec<_>>(), &[0; PROP_COUNT], &rates(), settings, stage)
     }
 
     fn estimate_ex(prices: &[f64]) -> Estimate {
@@ -708,14 +740,14 @@ mod tests {
         let settings = Settings::default();
         // Item Rarity 12 is too small, and Drop Chance is off by default.
         let spec = QuerySpec::new(&stone([12, 29, 19, 26, 100]), 90, &settings);
-        assert_eq!(spec.mins, [0, 26, 17, 23, 0]);
-        assert_eq!(spec.rounded().mins, [0, 26, 16, 22, 0]);
+        assert_eq!(spec.mins, [0, 26, 16, 22, 0]);
+        assert_eq!(QuerySpec::new(&stone([12, 29, 19, 26, 100]), 100, &settings).mins, [0, 29, 19, 26, 0]);
         let q = spec.to_json(&settings, false);
         let map = &q["query"]["filters"]["map_filters"]["filters"];
         assert_eq!(map["map_tier"], json!({"min": 15, "max": 15}));
         assert_eq!(map["map_packsize"], json!({"min": 26}));
-        assert_eq!(map["map_rare_monsters"], json!({"min": 17}));
-        assert_eq!(map["map_magic_monsters"], json!({"min": 23}));
+        assert_eq!(map["map_rare_monsters"], json!({"min": 16}));
+        assert_eq!(map["map_magic_monsters"], json!({"min": 22}));
         assert!(map.get("map_iir").is_none() && map.get("map_bonus").is_none());
         assert_eq!(q["query"]["stats"][0]["filters"], json!([]));
         assert_eq!(q["query"]["status"]["option"], "securable");
@@ -810,11 +842,38 @@ mod tests {
         engine.price(&stone(values), None, &Settings::default()).unwrap()
     }
 
+    /// The market on the day when a waystone worth 7 Chaos Orbs was priced at 3 Exalted Orbs.
+    #[test]
+    fn a_little_weaker_stones_do_not_set_the_price() {
+        let stone = [0, 29, 25, 29, 100];
+        let cheap = sellers("cheap", 60, 3.0, [0, 26, 23, 26, 95]);
+        let equal = sellers("equal", 40, 77.0, [0, 31, 25, 29, 115]);
+        let all = Settings { compare_by: PROPS.iter().map(|p| p.key.to_string()).collect(), ..Default::default() };
+        let price = |listings: &[&[Listing]]| engine(listings.concat()).price(&self::stone(stone), None, &all).unwrap();
+
+        let r = price(&[&cheap, &equal]);
+        assert_eq!((r.spec.mins, r.estimate.price.unwrap().ex.round(), r.stage), (stone, 77.0, 0));
+        assert_eq!((r.estimate.confidence, r.estimate.from_weaker), (Confidence::High, false));
+
+        // Three sellers are enough to know that it is not one of the cheap ones.
+        let r = price(&[&cheap, &equal[..3]]);
+        assert_eq!((r.estimate.price.unwrap().ex.round(), r.estimate.confidence), (77.0, Confidence::Low));
+
+        // Two may be mistaken, but what they ask is shown.
+        let r = price(&[&cheap, &equal[..2]]);
+        assert_eq!((r.estimate.price.clone().unwrap().amount, r.stage), (3, 1));
+        assert!(r.estimate.from_weaker && r.estimate.confidence < Confidence::High);
+        assert_eq!(r.estimate.cheapest_equal, Some(77.0));
+
+        let r = price(&[&cheap]);
+        assert!(r.estimate.from_weaker && r.estimate.cheapest_equal.is_none());
+    }
+
     #[test]
     fn rare_stones_are_compared_with_the_closest_ones() {
         let same = sellers("same", 1, 100.0, [60, 0, 0, 0, 0]);
-        let close = sellers("close", 6, 80.0, [47, 0, 0, 0, 0]);
-        let weak = sellers("weak", 40, 5.0, [38, 0, 0, 0, 0]);
+        let close = sellers("close", 6, 80.0, [54, 0, 0, 0, 0]);
+        let weak = sellers("weak", 40, 5.0, [47, 0, 0, 0, 0]);
         let mut e = engine([same, close, weak].concat());
         let r = price(&mut e, [60, 0, 0, 0, 0]);
         assert_eq!((r.estimate.price.unwrap().amount, r.stage, e.market.searches), (80, 1, 2));
@@ -830,14 +889,64 @@ mod tests {
         }
     }
 
+    /// However many of them there are and however little they lack.
     #[test]
-    fn weaker_stones_do_not_lower_the_price() {
-        let values = [16, 0, 16, 16, 0];
-        let mut e = engine([sellers("weak", 5, 3.0, [13, 0, 13, 13, 0]), sellers("same", 10, 20.0, [15, 0, 15, 15, 0])].concat());
+    fn a_crowd_of_almost_equal_stones_does_not_hide_the_equal_ones() {
+        let values = [17, 0, 17, 17, 0];
+        let mut e = engine([sellers("weak", 60, 3.0, [16, 0, 16, 16, 0]), sellers("same", 10, 20.0, values)].concat());
         let r = price(&mut e, values);
-        assert_eq!(r.spec.mins, [14, 0, 14, 14, 0]);
+        assert_eq!((r.spec.mins, r.stage), (values, 0));
         assert_eq!(r.estimate.price.unwrap().amount, 20);
         assert_eq!((e.market.searches, e.market.fetches), (1, 1));
+    }
+
+    #[test]
+    fn similar_stones_share_the_loosened_searches() {
+        let mut e = engine(sellers("weak", 30, 3.0, [40, 0, 0, 0, 0]));
+        assert_eq!(price(&mut e, [46, 0, 0, 0, 0]).spec.mins[0], 40);
+        assert_eq!((price(&mut e, [45, 0, 0, 0, 0]).spec.mins[0], e.market.searches), (40, 3));
+    }
+
+    #[test]
+    fn a_seller_of_both_kinds_does_not_hide_the_price_of_an_equal_stone() {
+        let values = [60, 0, 0, 0, 0];
+        let both = Listing { values, ..listing("weak0", 40.0, "exalted") };
+        let mut e = engine([sellers("weak", 9, 3.0, [54, 0, 0, 0, 0]), vec![both]].concat());
+        let r = price(&mut e, values).estimate;
+        assert_eq!((r.price.unwrap().amount, r.from_weaker, r.cheapest_equal), (3, true, Some(40.0)));
+        assert_eq!((r.comparables.len(), r.unknown_currency), (9, 0));
+    }
+
+    #[test]
+    fn a_stone_is_not_worth_more_than_an_equal_one_costs() {
+        let values = [60, 0, 0, 0, 0];
+        let weaker = sellers("weak", 9, 20.0, [54, 0, 0, 0, 0]);
+        for (equal, from_weaker) in [(18.0, false), (20.0, false), (22.0, true)] {
+            let listings = [weaker.clone(), sellers("same", 1, equal, values)].concat();
+            // An undercut makes the suggestion lower, but not the value.
+            let settings = Settings { undercut: 10, ..Default::default() };
+            let r = engine(listings).price(&stone(values), None, &settings).unwrap().estimate;
+            assert_eq!((r.from_weaker, r.confidence), (from_weaker, Confidence::Medium), "{equal}");
+        }
+    }
+
+    #[test]
+    fn dear_equal_stones_do_not_fill_the_sample() {
+        let values = [60, 0, 0, 0, 0];
+        // Four stones each, so the first page shows only three sellers.
+        let weak = sellers("weak", 20, 25.0, [54, 0, 0, 0, 0]).into_iter().flat_map(|l| [l.clone(), l.clone(), l.clone(), l]);
+        let listings: Vec<Listing> = weak.chain(sellers("same", 2, 78.0, values)).collect();
+        let patient = Settings { price_target: PriceTarget::Patient, ..Default::default() };
+        let r = engine(listings).price(&stone(values), None, &patient).unwrap().estimate;
+        assert_eq!((r.price.unwrap().high, r.from_weaker, r.cheapest_equal), (25.0, true, Some(78.0)));
+    }
+
+    #[test]
+    fn equal_listings_are_not_counted_twice() {
+        let values = [60, 0, 0, 0, 0];
+        let unknown = vec![Listing { values, ..listing("same", 1.0, "mirror") }];
+        let mut e = engine([sellers("weak", 9, 3.0, [54, 0, 0, 0, 0]), unknown].concat());
+        assert_eq!(price(&mut e, values).estimate.unknown_currency, 1);
     }
 
     #[test]
@@ -878,7 +987,7 @@ mod tests {
     #[test]
     fn nothing_is_searched_for_twice_when_everything_is_already_known() {
         let mut e = engine(sellers("s", 3, 20.0, [60, 40, 0, 0, 0]));
-        price(&mut e, [0, 20, 0, 0, 0]);
+        price(&mut e, [0, 12, 0, 0, 0]);
         let searches = e.market.searches;
         let r = price(&mut e, [66, 20, 0, 0, 0]);
         assert_eq!((e.market.searches, r.estimate.comparables.len()), (searches, 3));
@@ -898,11 +1007,11 @@ mod tests {
         let listings = [sellers("same", 1, 50.0, [60, 0, 0, 0, 0]), sellers("weaker", 9, 20.0, [46, 0, 0, 0, 0])].concat();
         let mut e = engine(listings.clone());
         let r = price(&mut e, [60, 0, 0, 0, 0]);
-        assert_eq!((r.spec.mins[0], r.estimate.comparables.len(), e.market.searches), (45, 10, 2));
+        assert_eq!((r.spec.mins[0], r.estimate.comparables.len(), e.market.searches), (44, 10, 3));
 
         let strict = Settings { widen_search: false, ..Default::default() };
         let r = engine(listings).price(&stone([60, 0, 0, 0, 0]), None, &strict).unwrap();
-        assert_eq!((r.spec.mins[0], r.estimate.comparables.len()), (54, 1));
+        assert_eq!((r.spec.mins[0], r.estimate.comparables.len()), (60, 1));
     }
 
     #[test]
@@ -910,6 +1019,12 @@ mod tests {
         let mut e = engine(sellers("s", 30, 20.0, [60, 40, 0, 0, 0]));
         let r = e.price(&stone([60, 40, 0, 0, 0]), Some([33, 0, 0, 0, 0]), &Settings::default()).unwrap();
         assert_eq!((r.spec.mins, e.market.searches), ([33, 0, 0, 0, 0], 1));
+        assert_eq!((r.estimate.confidence, r.estimate.from_weaker), (Confidence::High, false));
+
+        // Lower limits do not make the stone itself worse.
+        let mut e = engine(sellers("s", 30, 20.0, [40, 0, 0, 0, 0]));
+        let r = e.price(&stone([60, 40, 0, 0, 0]), Some([33, 0, 0, 0, 0]), &Settings::default()).unwrap();
+        assert_eq!((r.own, r.estimate.confidence, r.estimate.from_weaker), ([60, 0, 0, 0, 0], Confidence::Medium, true));
     }
 
     #[test]
@@ -920,8 +1035,9 @@ mod tests {
         assert!(e.price(&stone(values), None, &Settings::default()).is_err());
         assert!(e.cache.is_empty());
 
-        // Five suitable listings have been read, then the search expires.
-        let mut e = engine([sellers("weak", 5, 1.0, [34, 0, 0, 0, 0]), sellers("s", 30, 20.0, [60, 0, 0, 0, 0])].concat());
+        // Ten listings with very different prices have been read, so a sample of ten needs more of
+        // them, but the search has expired.
+        let mut e = engine([sellers("cheap", 5, 1.0, [39, 0, 0, 0, 0]), sellers("s", 30, 20.0, [60, 0, 0, 0, 0])].concat());
         price(&mut e, [39, 0, 0, 0, 0]);
         let before = e.market.searches;
         e.market.forget.set(true);

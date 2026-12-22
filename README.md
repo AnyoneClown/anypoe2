@@ -34,7 +34,7 @@ Every waystone you price in your inventory or in the stash gets a frame with the
 
 | Frame | Meaning |
 | --- | --- |
-| golden | the price; `~` in front of it means that it is a guess |
+| golden | the price; `~` in front of it means that it is a guess, or the price of weaker waystones |
 | grey, `…` | still being searched for |
 | red, `?` | no price was found |
 | green | the waystone you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
@@ -73,15 +73,17 @@ Logins and links are kept as plain text in `settings.json`. Do not share this fi
 
 ## Where the price comes from
 
-The program looks on the trade site for waystones of the same tier with at least 90% of every notable property of yours. If fewer than five sellers have them, the conditions are loosened to 75% and then to 60%. Waystone Drop Chance is not compared until you turn it on with its button at the top.
+The program looks on the trade site for waystones of the same tier that are not worse than yours in any notable property. This matters: with a few percent less there are often thousands of far cheaper ones. Waystone Drop Chance is not compared until you turn it on with its button at the top.
+
+If fewer than three sellers have such waystones, weaker ones are accepted: first with at least 90% of every property, then 75%, then 60%. The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
 The suggested price is the middle of the five cheapest listings, one for each seller. One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher.
 
 | Bars | Meaning |
 | --- | --- |
-| three, green | enough similar listings with close prices |
-| two, yellow | the prices differ, or the conditions had to be loosened |
-| one, red | few listings, very different prices or much looser conditions: check it yourself with **Trade** |
+| three, green | enough sellers of waystones that are not worse, with close prices |
+| two, yellow | the prices differ, or the waystones compared are a little weaker |
+| one, red | few listings, very different prices or much weaker waystones: check it yourself with **Trade** |
 
 In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Monster Effectiveness and DC is Waystone Drop Chance.
 
@@ -89,7 +91,7 @@ In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Mo
 
 | Tab | What can be changed |
 | --- | --- |
-| Search | league, kind and age of the listings, your account (to skip your own listings), similarity, loosening, comparing 8-modifier and corrupted waystones only with their own kind, the values too small to matter |
+| Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker waystones are accepted and how weak, comparing 8-modifier and corrupted waystones only with their own kind, the values too small to matter |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
 | Panel | three themes, size, opacity, compact list, position, height, prices over the waystones, when to show and hide |
 | Hotkeys | add a waystone, show or hide, open the trade site, clear the list, restoring the clipboard |

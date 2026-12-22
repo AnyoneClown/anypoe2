@@ -1,7 +1,7 @@
 //! Draws the panel with made-up data and saves a picture of it:
 //! `cargo run --example preview -- list picture.png`
 //!
-//! The first argument is what to show: `list`, `compact`, `modifiers`, `limits`, `empty`, `problems`,
+//! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`, `problems`,
 //! `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. The options after the file name are
 //! `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as `s125`, and `orbs` for the
 //! real pictures of the currencies, or `orbs=folder` for those saved as `chaos.png` and so on.
@@ -201,9 +201,11 @@ const STONES: [Example; 9] = [
     ),
 ];
 
-fn fill(shared: &Shared, rates: &Rates) {
+/// `weaker`: most of the listings are worse than the waystones.
+fn fill(shared: &Shared, rates: &Rates, weaker: bool) {
     let mut state = shared.lock();
     let settings = state.settings.clone();
+    let (percent, growth) = if weaker { (90, 1) } else { (100, 3) };
     for (rarity, name, tier, values, extra, prices) in STONES {
         assert!(state.add(&stone(rarity, name, tier, values, extra)));
         let listings: Vec<Listing> = prices
@@ -216,7 +218,7 @@ fn fill(shared: &Shared, rates: &Rates) {
                 indexed: Some(unix_now() - 700 * (i as i64 * i as i64 * 6 + 1)),
                 instant: i % 3 != 2,
                 corrupted: i % 2 == 0,
-                values: values.map(|v| if v > 0 { v + i as i32 * 3 - 5 } else { 0 }),
+                values: values.map(|v| if v > 0 { v * percent / 100 + i as i32 * growth } else { 0 }),
             })
             .collect();
         let entry = &mut state.entries[0];
@@ -227,11 +229,12 @@ fn fill(shared: &Shared, rates: &Rates) {
         };
         if status == Status::Done {
             entry.result = Some(PriceResult {
-                spec: QuerySpec::new(&entry.stone, 90, &settings),
+                spec: QuerySpec::new(&entry.stone, percent, &settings),
+                own: values,
                 url: String::new(),
                 total: Some(462),
-                stage: 0,
-                estimate: estimate(&listings.iter().collect::<Vec<_>>(), rates, &settings, 0),
+                stage: weaker as usize,
+                estimate: estimate(&listings.iter().collect::<Vec<_>>(), &values, rates, &settings, weaker as usize),
                 listings,
                 found_at: Instant::now(),
             });
@@ -320,7 +323,7 @@ fn main() -> eframe::Result {
         shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
         shared.lock().rates = Some(rates.clone());
         if mode != "empty" {
-            fill(&shared, &rates);
+            fill(&shared, &rates, mode == "weaker");
         }
         let network = network(&shared.lock().settings.proxies);
         shared.lock().network = network;

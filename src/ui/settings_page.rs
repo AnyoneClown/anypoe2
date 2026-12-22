@@ -240,14 +240,17 @@ impl SettingsPage {
         text_field(ui, &mut d.account, "Name#1234");
 
         section(ui, "What counts as similar");
-        field(ui, "Similarity", "A listing must have at least this much of every property that counts");
-        slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
+        note(ui, "Yours is compared with waystones that are not worse in any property that counts.", t.faint);
         switch(
             ui,
-            "Loosen the search when little is found",
-            "Accept somewhat weaker waystones instead of showing no price",
+            "Accept weaker ones when there are too few",
+            "They are cheaper, so the price may then be marked as \u{201c}likely more\u{201d}",
             &mut d.widen_search,
         );
+        if d.widen_search {
+            field(ui, "How weak they may be", "How much of every property they must have. If this is not enough, 15% and then 30% less.");
+            slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
+        }
         switch(ui, "Compare 8 modifiers only with 8 modifiers", "", &mut d.match_eight_mods);
         switch(ui, "Compare corrupted only with corrupted", "And clean waystones only with clean ones", &mut d.match_corrupted);
 

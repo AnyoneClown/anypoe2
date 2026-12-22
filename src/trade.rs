@@ -30,7 +30,7 @@ pub enum TradeError {
 }
 
 /// A trade listing reduced to what the comparison needs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Listing {
     pub seller: String,
     pub amount: f64,

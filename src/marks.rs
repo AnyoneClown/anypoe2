@@ -185,11 +185,11 @@ pub struct Label {
 
 impl Label {
     fn of(entry: &Entry) -> Self {
-        let priced = entry.result.as_ref().and_then(|r| Some((r.estimate.confidence, r.estimate.price.as_ref()?)));
+        let priced = entry.result.as_ref().and_then(|r| Some((&r.estimate, r.estimate.price.as_ref()?)));
         let sign = |text: &str, tone| Self { amount: text.into(), currency: String::new(), tone };
         match priced {
-            Some((confidence, price)) => {
-                let unsure = matches!(confidence, Confidence::None | Confidence::Low);
+            Some((estimate, price)) => {
+                let unsure = estimate.from_weaker || matches!(estimate.confidence, Confidence::None | Confidence::Low);
                 Self {
                     amount: format!("{}{}", if unsure { "~" } else { "" }, price.amount),
                     currency: price.currency.clone(),

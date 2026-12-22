@@ -36,7 +36,18 @@ fn main() {
                 println!("  price {:?} in {:.1} s", e.price, start.elapsed().as_secs_f64());
                 for c in &e.comparables {
                     let l = &c.listing;
-                    println!("    {:>8.1} ex | {} {} | {:?}{}", c.ex, l.amount, l.currency, l.values, if c.outlier { " bait" } else { "" });
+                    println!(
+                        "    {:>8.1} ex | {} {} | {:?}{}",
+                        c.ex,
+                        l.amount,
+                        l.currency,
+                        l.values,
+                        match () {
+                            _ if c.outlier => " bait",
+                            _ if c.weaker => " weaker",
+                            _ => "",
+                        }
+                    );
                 }
             }
         }
