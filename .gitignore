@@ -1,0 +1,4 @@
+/target
+/tools/dlltool/target
+/waystone-pricer.exe
+settings.json

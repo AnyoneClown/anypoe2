@@ -1,0 +1,10 @@
+[package]
+name = "dlltool"
+version = "0.1.0"
+edition = "2021"
+description = "Мінімальний dlltool: робить бібліотеку імпорту з .def-файлу"
+
+[dependencies]
+implib = "0.7"
+
+[workspace]
