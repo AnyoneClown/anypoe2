@@ -1,34 +1,45 @@
-//! Запити до trade-сайту та публічної історії обміну валют.
+//! Requests to the trade site and to the public currency exchange history.
 
+use crate::connection::{reason, Check, Connection, Kind, Network, Response, Routes, Server};
 use crate::parser::{first_int, Values, PROPS, PROP_COUNT};
-use crate::ratelimit::RateGate;
+use crate::rates::Rates;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "https://www.pathofexile.com";
+const LEAGUES: &str = "https://www.pathofexile.com/api/trade2/data/leagues";
+/// The names and pictures of everything that is exchanged.
+const STATIC: &str = "https://www.pathofexile.com/api/trade2/data/static";
+const IMAGES: &str = "https://web.poecdn.com";
+/// The currencies prices are usually asked in.
+const WITH_ICONS: [&str; 11] = ["exalted", "divine", "chaos", "regal", "alch", "vaal", "annul", "chance", "aug", "transmute", "mirror"];
 const CURRENCY_EXCHANGE: &str = "https://web.poecdn.com/api/currency-exchange/poe2";
+/// How many past hours of the currency exchange to look through for a missing rate.
+const RATE_HOURS: i64 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TradeError {
-    /// Камінь прибрали зі списку, поки ми чекали.
-    Cancelled,
-    /// Разова проблема: немає зв'язку, тайм-аут, помилка сервера.
+    /// Nothing was sent: the rate limit allows the next request only at this moment.
+    Limited(Instant),
+    /// Worth trying again later: no connection, a timeout, a server error.
     Temporary(String),
-    /// Trade відхилив запит. Повторювати його для решти каменів не можна:
-    /// GGG рахує помилкові запити й обмежує за них доступ.
+    /// Trade did not accept this particular request, so repeating it is pointless.
     Rejected(String),
+    /// Trade refuses access altogether. GGG counts refused requests, so nothing else may be sent.
+    Refused(String),
 }
 
-/// Один лот із trade, зведений до того, що потрібно для порівняння.
+/// A trade listing reduced to what the comparison needs.
 #[derive(Clone, Debug)]
 pub struct Listing {
     pub seller: String,
     pub amount: f64,
     pub currency: String,
-    /// Unix-час, коли лот з'явився.
+    /// Unix time when the listing appeared.
     pub indexed: Option<i64>,
+    /// Can be bought right away, without the seller.
+    pub instant: bool,
+    pub corrupted: bool,
     pub values: Values,
 }
 
@@ -39,53 +50,95 @@ pub struct SearchResult {
     pub total: u64,
 }
 
-/// Що робити, поки доводиться чекати ліміт.
-pub trait Waiter {
-    /// `Some(скільки ще чекати)` або `None`, коли чекати вже не треба.
-    fn waiting(&self, left: Option<Duration>);
-    fn cancelled(&self) -> bool;
+/// The picture of a currency.
+pub struct Icon {
+    pub currency: String,
+    pub png: Vec<u8>,
 }
 
-pub struct TradeClient {
-    agent: ureq::Agent,
-    started: Instant,
-    search_gate: RateGate,
-    fetch_gate: RateGate,
-}
+/// Loads the pictures and tells whether these are all of them. Takes a while, so it is run in a
+/// thread of its own.
+pub type LoadIcons = Box<dyn FnOnce() -> (Vec<Icon>, bool) + Send>;
 
-impl Default for TradeClient {
-    fn default() -> Self {
-        // Schannel і системне сховище сертифікатів Windows.
-        let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .user_agent("WaystonePricer/0.1")
-            .tls_config(tls)
-            .build();
-        Self { agent: config.into(), started: Instant::now(), search_gate: RateGate::default(), fetch_gate: RateGate::default() }
+/// Where listings and rates come from: the real site, or a made-up one in tests.
+pub trait Market {
+    /// All leagues of the game; the current challenge league comes first.
+    fn leagues(&mut self) -> Result<Vec<String>, TradeError>;
+    fn search(&mut self, league: &str, query: &Value) -> Result<SearchResult, TradeError>;
+    /// At most 10 listings per call.
+    fn fetch(&mut self, search_id: &str, ids: &[String]) -> Result<Vec<Listing>, TradeError>;
+    /// Rates from the last finished hour; what was not exchanged then comes from older hours.
+    /// Fails only when not a single hour could be read.
+    fn rates(&mut self, league: &str) -> Result<Rates, TradeError>;
+    /// Sends the requests from these addresses from now on.
+    fn connect(&mut self, _: &Connection) {}
+    /// Checks all proxies again, whatever is known about them.
+    fn check_all(&mut self) {}
+    /// When the next check is due.
+    fn next_check(&self) -> Option<Instant> {
+        None
+    }
+    /// The checks that are due. They take time and may run in any thread.
+    fn checks(&mut self) -> Vec<Check> {
+        Vec::new()
+    }
+    /// `None` while there is no working connection.
+    fn icons(&self) -> Option<LoadIcons> {
+        None
+    }
+    /// The state of every address and how much of its search limit is used up, by all programs together.
+    fn network(&mut self) -> Network {
+        Network::default()
     }
 }
 
-type Response = ureq::http::Response<ureq::Body>;
+#[derive(Default)]
+pub struct TradeClient {
+    routes: Routes,
+}
 
-impl TradeClient {
-    pub fn leagues(&self) -> Result<Vec<String>, TradeError> {
-        let body = read(self.agent.get(format!("{SITE}/api/trade2/data/leagues")).call())?;
+impl Market for TradeClient {
+    fn leagues(&mut self) -> Result<Vec<String>, TradeError> {
+        let body = self.routes.read(Server::Trade, &|route| route.agent.get(LEAGUES).call())?;
         Ok(items(&parse_json(&body)?["result"])
             .filter(|l| l["realm"] == "poe2")
             .filter_map(|l| l["id"].as_str().map(str::to_string))
             .collect())
     }
 
-    pub fn search(&mut self, league: &str, query: &Value, waiter: &dyn Waiter) -> Result<SearchResult, TradeError> {
+    fn connect(&mut self, connection: &Connection) {
+        self.routes.connect(connection);
+    }
+
+    fn check_all(&mut self) {
+        self.routes.check_all();
+    }
+
+    fn next_check(&self) -> Option<Instant> {
+        self.routes.next_check()
+    }
+
+    fn checks(&mut self) -> Vec<Check> {
+        // The list of leagues is small, comes from trade itself and has no limit.
+        self.routes.checks(|agent| passes_check(agent.get(LEAGUES).call().map_err(|e| TradeError::Temporary(reason(&e)))?))
+    }
+
+    fn icons(&self) -> Option<LoadIcons> {
+        let agent = self.routes.any_agent()?;
+        Some(Box::new(move || load_icons(&agent)))
+    }
+
+    fn network(&mut self) -> Network {
+        self.routes.network()
+    }
+
+    fn search(&mut self, league: &str, query: &Value) -> Result<SearchResult, TradeError> {
         let url = format!("{SITE}/api/trade2/search/poe2/{}", encode(league));
         let body = query.to_string();
-        let agent = self.agent.clone();
-        let text = send(&mut self.search_gate, self.started, waiter, || {
-            agent.post(&url).header("Content-Type", "application/json").header("Accept", "application/json").send(&body)
+        let answer = self.routes.send(Kind::Search, &|route| {
+            route.agent.post(&url).header("Content-Type", "application/json").header("Accept", "application/json").send(&body)
         })?;
-        let json = parse_json(&text)?;
+        let json = parse_json(&answer)?;
         Ok(SearchResult {
             id: json["id"].as_str().unwrap_or_default().to_string(),
             ids: items(&json["result"]).filter_map(|v| v.as_str().map(str::to_string)).collect(),
@@ -93,145 +146,158 @@ impl TradeClient {
         })
     }
 
-    /// Не більше 10 лотів за один виклик.
-    pub fn fetch(&mut self, search_id: &str, ids: &[String], waiter: &dyn Waiter) -> Result<Vec<Listing>, TradeError> {
+    fn fetch(&mut self, search_id: &str, ids: &[String]) -> Result<Vec<Listing>, TradeError> {
         let url = format!("{SITE}/api/trade2/fetch/{}?query={}", ids.join(","), encode(search_id));
-        let agent = self.agent.clone();
-        let text = send(&mut self.fetch_gate, self.started, waiter, || agent.get(&url).header("Accept", "application/json").call())?;
-        Ok(parse_listings(&parse_json(&text)?))
+        let answer = self.routes.send(Kind::Fetch, &|route| route.agent.get(&url).header("Accept", "application/json").call())?;
+        Ok(parse_listings(&parse_json(&answer)?))
     }
 
-    /// Курси за останню завершену годину, у якій були обміни.
-    pub fn rates(&self, league: &str) -> Result<Rates, TradeError> {
+    fn rates(&mut self, league: &str) -> Result<Rates, TradeError> {
         let hour = unix_now() / 3600 * 3600;
-        for back in 1..=6 {
-            let body = read(self.agent.get(format!("{CURRENCY_EXCHANGE}/{}", hour - back * 3600)).call())?;
-            if let Some(rates) = Rates::parse(&parse_json(&body)?, league) {
-                return Ok(rates);
+        let mut found: Option<Rates> = None;
+        let mut error = TradeError::Temporary("no currency rates".into());
+        for back in 1..=RATE_HOURS {
+            let url = format!("{CURRENCY_EXCHANGE}/{}", hour - back * 3600);
+            let body = self.routes.read(Server::Other, &|route| route.agent.get(&url).call());
+            // Without a working connection the older hours will not load either.
+            let offline = matches!(body, Err(TradeError::Temporary(_) | TradeError::Limited(_)));
+            let parsed = body.and_then(|body| Rates::parse(&body, league).map_err(|_| unreadable()));
+            match (parsed, &mut found) {
+                (Ok(rates), None) => found = Some(rates),
+                (Ok(older), Some(rates)) => rates.fill_from(&older),
+                (Err(e), _) => error = e,
+            }
+            if offline || found.as_ref().is_some_and(Rates::is_complete) {
+                break;
             }
         }
-        Err(TradeError::Temporary(format!("немає курсів валют для ліги {league}")))
+        found.ok_or(error)
     }
 }
 
-pub fn search_page_url(league: &str, search_id: &str) -> String {
-    format!("{SITE}/trade2/search/poe2/{}/{search_id}", encode(league))
+/// The page with exactly this search. It costs no request, because the site runs the query itself.
+pub fn search_page_url(league: &str, query: &Value) -> String {
+    format!("{SITE}/trade2/search/poe2/{}?q={}", encode(league), encode(&query.to_string()))
 }
 
 pub fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn send(
-    gate: &mut RateGate,
-    started: Instant,
-    waiter: &dyn Waiter,
-    request: impl Fn() -> Result<Response, ureq::Error>,
-) -> Result<String, TradeError> {
-    let now = || started.elapsed().as_secs_f64();
-    let mut retried = false;
-    loop {
-        loop {
-            if waiter.cancelled() {
-                waiter.waiting(None);
-                return Err(TradeError::Cancelled);
-            }
-            let left = gate.next_allowed(now()) - now();
-            if left <= 0.0 {
-                break;
-            }
-            waiter.waiting(Some(Duration::from_secs_f64(left)));
-            std::thread::sleep(Duration::from_secs_f64(left.min(0.25)));
-        }
-        waiter.waiting(None);
-
-        gate.on_sent(now());
-        let response = match request() {
-            Ok(r) => r,
-            Err(e) => return Err(TradeError::Temporary(format!("немає зв'язку з trade: {e}"))),
-        };
-        let limited = response.status().as_u16() == 429;
-        let retry_after = limited.then(|| header(&response, "retry-after").parse().unwrap_or(60));
-        let names = header(&response, "x-rate-limit-rules").to_lowercase();
-        let joined = |suffix: &str| {
-            let all: Vec<&str> = names.split(',').map(|n| header(&response, &format!("x-rate-limit-{}{suffix}", n.trim()))).collect();
-            all.join(",")
-        };
-        gate.on_response(now(), &joined(""), &joined("-state"), retry_after);
-
-        if limited && !retried {
-            retried = true;
-            continue;
-        }
-        return read(Ok(response));
-    }
+fn unreadable() -> TradeError {
+    TradeError::Temporary("the server sent an unreadable response".into())
 }
 
-fn header<'a>(response: &'a Response, name: &str) -> &'a str {
-    response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+fn load_icons(agent: &ureq::Agent) -> (Vec<Icon>, bool) {
+    let get = |url: &str| agent.get(url).call().ok().filter(|r| r.status().is_success());
+    let list = get(STATIC).and_then(|r| parse_json(&receive(r).ok()?).ok());
+    let paths = list.map(|json| icon_paths(&json)).unwrap_or_default();
+    let all = paths.len();
+    let load = |(currency, path): (String, String)| {
+        let mut response = get(&format!("{IMAGES}{path}"))?;
+        let png = response.body_mut().with_config().limit(256 * 1024).read_to_vec().ok()?;
+        Some(Icon { currency, png })
+    };
+    let icons: Vec<Icon> = paths.into_iter().filter_map(load).collect();
+    let complete = all > 0 && icons.len() == all;
+    (icons, complete)
 }
 
-fn read(result: Result<Response, ureq::Error>) -> Result<String, TradeError> {
-    let mut response = result.map_err(|e| TradeError::Temporary(format!("немає зв'язку: {e}")))?;
+/// Whether the answer to a check means that the address can be used.
+fn passes_check(response: Response) -> Result<(), TradeError> {
     let status = response.status().as_u16();
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024 * 1024)
-        .read_to_string()
-        .map_err(|e| TradeError::Temporary(format!("обірвалася відповідь: {e}")))?;
-    if (200..300).contains(&status) {
-        return Ok(body);
+    if matches!(status, 429 | 500..) {
+        return Ok(()); // the trouble is on the side of trade, and the address has reached it
     }
-    let json: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let body = receive(response).map_err(|e| TradeError::Temporary(reason(&e)))?;
+    parse_json(&judge(status, body)?).map(drop)
+}
+
+/// The addresses of the pictures on their server.
+fn icon_paths(json: &Value) -> Vec<(String, String)> {
+    let entries = items(&json["result"]).flat_map(|group| items(&group["entries"]));
+    let path = |entry: &Value| {
+        let id = entry["id"].as_str().filter(|id| WITH_ICONS.contains(id))?;
+        Some((id.to_string(), entry["image"].as_str().filter(|path| path.starts_with('/'))?.to_string()))
+    };
+    entries.filter_map(path).collect()
+}
+
+/// The whole body of an answer, whatever it says.
+pub fn receive(mut response: Response) -> Result<String, ureq::Error> {
+    response.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string()
+}
+
+/// What an answer means.
+pub fn judge(status: u16, body: String) -> Result<String, TradeError> {
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(error_of(status, &body))
+    }
+}
+
+fn error_of(status: u16, body: &str) -> TradeError {
+    let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let detail = json["error"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default();
-    let message = format!("trade відповів {status}{detail}");
-    Err(if status < 500 { TradeError::Rejected(message) } else { TradeError::Temporary(message) })
+    let message = format!("trade answered {status}{detail}");
+    match status {
+        401 | 403 => TradeError::Refused(format!("{message}. Open the trade site in a browser to see why")),
+        408 | 425 | 429 | 500.. => TradeError::Temporary(message),
+        _ => TradeError::Rejected(message),
+    }
 }
 
 fn parse_json(text: &str) -> Result<Value, TradeError> {
-    serde_json::from_str(text).map_err(|_| TradeError::Temporary("незрозуміла відповідь сервера".into()))
+    serde_json::from_str(text).map_err(|_| unreadable())
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+pub fn encode(s: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(b as char),
+            _ => drop(write!(encoded, "%{b:02X}")),
+        }
+    }
+    encoded
 }
 
 pub fn parse_listings(json: &Value) -> Vec<Listing> {
     items(&json["result"])
+        .filter(|row| row["gone"] != true)
         .filter_map(|row| {
-            let price = &row["listing"]["price"]; // null, якщо лот уже знято або він без ціни
+            let (listing, item) = (&row["listing"], &row["item"]);
+            let price = &listing["price"]; // null when the listing is gone or has no price
             let mut values = [0; PROP_COUNT];
-            for prop in items(&row["item"]["properties"]) {
+            for prop in items(&item["properties"]) {
                 if let Some(i) = PROPS.iter().position(|p| prop["type"].as_i64() == Some(p.listing_type)) {
                     values[i] = prop["values"][0][0].as_str().and_then(first_int).unwrap_or(0);
                 }
             }
             Some(Listing {
-                seller: row["listing"]["account"]["name"].as_str().unwrap_or("?").to_string(),
+                seller: listing["account"]["name"].as_str().unwrap_or("?").to_string(),
                 amount: price["amount"].as_f64()?,
                 currency: price["currency"].as_str()?.to_string(),
-                indexed: row["listing"]["indexed"].as_str().and_then(parse_iso),
+                indexed: listing["indexed"].as_str().and_then(parse_iso),
+                instant: !listing["fee"].is_null(),
+                corrupted: item["corrupted"] == true,
                 values,
             })
         })
         .collect()
 }
 
-/// `2026-12-22T01:10:29Z` → unix-час.
+/// `2026-12-22T01:10:29Z` → Unix time.
 fn parse_iso(s: &str) -> Option<i64> {
     let n = |range: std::ops::Range<usize>| s.get(range)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
-    // Дні від 1970-01-01 (алгоритм days_from_civil).
+    // Days since 1970-01-01 (the days_from_civil algorithm).
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -241,131 +307,71 @@ fn parse_iso(s: &str) -> Option<i64> {
     Some(days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?)
 }
 
-/// Курси валют у exalted, пораховані з реальних обсягів обміну.
-#[derive(Clone, Debug)]
-pub struct Rates(HashMap<String, f64>);
-
-/// Назва валюти в trade → її id в обміні (без спільного префікса).
-const CURRENCIES: [(&str, &str); 21] = [
-    ("exalted", "AddModToRare"),
-    // divine і chaos мають бути першими: через них рахується решта.
-    ("divine", "ModValues"),
-    ("chaos", "RerollRare"),
-    ("greater-exalted-orb", "AddModToRare2"),
-    ("perfect-exalted-orb", "AddModToRare3"),
-    ("greater-chaos-orb", "RerollRare2"),
-    ("perfect-chaos-orb", "RerollRare3"),
-    ("regal", "UpgradeMagicToRare"),
-    ("greater-regal-orb", "UpgradeMagicToRare2"),
-    ("perfect-regal-orb", "UpgradeMagicToRare3"),
-    ("alch", "UpgradeToRare"),
-    ("vaal", "Corrupt"),
-    ("annul", "RemoveMod"),
-    ("chance", "UpgradeRandomly"),
-    ("aug", "AddModToMagic"),
-    ("greater-orb-of-augmentation", "AddModToMagic2"),
-    ("perfect-orb-of-augmentation", "AddModToMagic3"),
-    ("transmute", "UpgradeToMagic"),
-    ("greater-orb-of-transmutation", "UpgradeToMagic2"),
-    ("perfect-orb-of-transmutation", "UpgradeToMagic3"),
-    ("mirror", "Duplicate"),
-];
-
-impl Rates {
-    pub fn fixed(values: &[(&str, f64)]) -> Self {
-        let mut map = HashMap::from([("exalted".to_string(), 1.0)]);
-        map.extend(values.iter().map(|(k, v)| (k.to_string(), *v)));
-        Self(map)
-    }
-
-    /// Скільки exalted коштує одиниця валюти; `None`, якщо курс невідомий.
-    pub fn get(&self, currency: &str) -> Option<f64> {
-        self.0.get(currency).copied()
-    }
-
-    /// `None`, якщо цієї години не міняли divine або chaos.
-    pub fn parse(json: &Value, league: &str) -> Option<Self> {
-        let id = |short: &str| format!("Metadata/Items/Currency/Currency{short}");
-        let known: HashSet<String> = CURRENCIES.iter().map(|c| id(c.1)).collect();
-        // (a, b) → скільки a обміняли в парі з b
-        let mut volume: HashMap<(&str, &str), f64> = HashMap::new();
-        for market in items(&json["markets"]).filter(|m| m["league"] == league) {
-            let (Some(a), Some(b)) = (market["market_pair"][0].as_str(), market["market_pair"][1].as_str()) else { continue };
-            if known.contains(a) && known.contains(b) {
-                volume.insert((a, b), market["volume_traded"][a].as_f64().unwrap_or(0.0));
-                volume.insert((b, a), market["volume_traded"][b].as_f64().unwrap_or(0.0));
-            }
-        }
-
-        let mut rates = Self::fixed(&[]);
-        for (tag, short) in &CURRENCIES[1..] {
-            // Беремо пару з найбільшим обсягом: вона найточніша.
-            let best = CURRENCIES[..3]
-                .iter()
-                .filter(|anchor| anchor.0 != *tag)
-                .filter_map(|(anchor, anchor_short)| {
-                    let (x, y) = (id(short), id(anchor_short));
-                    let given = *volume.get(&(x.as_str(), y.as_str()))?;
-                    let got = volume.get(&(y.as_str(), x.as_str()))? * rates.get(anchor)?;
-                    (given > 0.0 && got > 0.0).then_some((got, got / given))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, rate)) = best {
-                rates.0.insert(tag.to_string(), rate);
-            }
-        }
-        (rates.get("divine").is_some() && rates.get("chaos").is_some()).then_some(rates)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
+    fn pictures_of_currencies_are_found() {
+        let json = json!({"result": [
+            {"id": "Currency", "entries": [
+                {"id": "chaos", "text": "Chaos Orb", "image": "/gen/image/abc/CurrencyRerollRare.png"},
+                {"id": "sep", "text": ""},
+                {"id": "wisdom", "text": "Scroll of Wisdom", "image": "/gen/image/def/CurrencyIdentification.png"},
+                {"id": "divine", "text": "Divine Orb", "image": "https://elsewhere.example.com/x.png"},
+            ]},
+            {"id": "Misc", "entries": []},
+        ]});
+        assert_eq!(icon_paths(&json), [("chaos".to_string(), "/gen/image/abc/CurrencyRerollRare.png".to_string())]);
+    }
+
+    #[test]
+    fn a_check_is_about_the_address_and_not_about_trade() {
+        let answer = |status: u16, body: &'static str| {
+            let response = ureq::http::Response::builder().status(status).body(ureq::Body::builder().data(body));
+            passes_check(response.unwrap())
+        };
+        assert_eq!((answer(200, "{}"), answer(503, "Down for maintenance"), answer(429, "")), (Ok(()), Ok(()), Ok(())));
+        assert!(matches!(answer(403, "Just a moment..."), Err(TradeError::Refused(_))));
+        assert!(matches!(answer(200, "<html>Sign in to the hotel network"), Err(TradeError::Temporary(_))));
+    }
+
+    #[test]
     fn real_listings_are_parsed() {
-        // Справжня відповідь trade2/fetch; імена продавців замінено.
+        // A real trade2/fetch response with the seller names replaced.
         let json: Value = serde_json::from_str(include_str!("../tests/listings.json")).unwrap();
         let listings = parse_listings(&json);
         assert_eq!(listings.len(), 10);
-        // Item Rarity немає, Pack Size 22, Monster Rarity немає, Effectiveness 13, Drop Chance 60
+        // No Item Rarity, Pack Size 22, no Monster Rarity, Effectiveness 13, Drop Chance 60
         assert_eq!(listings[0].values, [0, 22, 0, 13, 60]);
         assert_eq!(listings[1].values, [27, 16, 36, 0, 100]);
         assert_eq!((listings[0].amount, listings[0].currency.as_str()), (3.0, "exalted"));
         assert_eq!(listings[0].indexed, Some(1_797_901_829));
+        assert!(listings.iter().all(|l| l.instant));
     }
 
     #[test]
     fn removed_and_unpriced_listings_are_skipped() {
-        let json = json!({"result": [null, {"listing": {"price": null, "account": {"name": "a"}}, "item": {}}]});
+        let sold = json!({"gone": true, "listing": {"price": {"amount": 1, "currency": "exalted"}, "account": {"name": "a"}}, "item": {}});
+        let json = json!({"result": [null, {"listing": {"price": null, "account": {"name": "a"}}, "item": {}}, sold]});
         assert!(parse_listings(&json).is_empty());
-    }
-
-    #[test]
-    fn rates_come_from_traded_volume() {
-        let p = "Metadata/Items/Currency/Currency";
-        let market = |a: &str, va: f64, b: &str, vb: f64| {
-            let (a, b) = (format!("{p}{a}"), format!("{p}{b}"));
-            json!({"league": "L", "market_pair": [a, b], "volume_traded": {a.clone(): va, b.clone(): vb}})
-        };
-        let json = json!({"markets": [
-            market("ModValues", 10.0, "AddModToRare", 3000.0),
-            market("RerollRare", 100.0, "AddModToRare", 1100.0),
-            market("RerollRare", 2700.0, "ModValues", 100.0),
-            market("RerollRare3", 10.0, "ModValues", 30.0),
-        ]});
-        let rates = Rates::parse(&json, "L").unwrap();
-        assert_eq!(rates.get("divine"), Some(300.0));
-        // Для chaos більший обсяг іде через divine: 100 div * 300 / 2700.
-        assert!((rates.get("chaos").unwrap() - 11.11).abs() < 0.01);
-        assert_eq!(rates.get("perfect-chaos-orb"), Some(900.0));
-        assert_eq!(rates.get("mirror"), None);
-        assert!(Rates::parse(&json, "інша ліга").is_none());
     }
 
     #[test]
     fn league_names_are_encoded() {
         assert_eq!(encode("Conquerors of Wraeclast"), "Conquerors%20of%20Wraeclast");
+        assert_eq!(encode("{\"\u{e9}\"}"), "%7B%22%C3%A9%22%7D");
+    }
+
+    #[test]
+    fn errors_are_told_apart() {
+        assert!(matches!(error_of(503, "<html>"), TradeError::Temporary(_)));
+        assert!(matches!(error_of(429, ""), TradeError::Temporary(_)));
+        assert!(matches!(error_of(403, "<html>"), TradeError::Refused(_)));
+        assert_eq!(
+            error_of(400, r#"{"error":{"code":2,"message":"Invalid query"}}"#),
+            TradeError::Rejected("trade answered 400: Invalid query".into())
+        );
     }
 }

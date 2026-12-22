@@ -1,5 +1,6 @@
-Вигляд панелі, розбір тексту предмета й тестовий приклад waystone спираються на Exiled Exchange 2
-(https://github.com/kvan7/Exiled-Exchange-2), який поширюється за такою ліцензією:
+The look of the panel, the item text labels in ten languages, the parsing of the item text and the test
+waystone are based on Exiled Exchange 2 (https://github.com/kvan7/Exiled-Exchange-2), which is
+distributed under this license:
 
 MIT License
 

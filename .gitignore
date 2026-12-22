@@ -2,3 +2,5 @@
 /tools/dlltool/target
 /waystone-pricer.exe
 settings.json
+settings.json.tmp
+settings.damaged.json

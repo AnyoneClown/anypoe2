@@ -2,7 +2,7 @@
 name = "dlltool"
 version = "0.1.0"
 edition = "2021"
-description = "Мінімальний dlltool: робить бібліотеку імпорту з .def-файлу"
+description = "A minimal dlltool: makes an import library from a .def file"
 
 [dependencies]
 implib = "0.7"

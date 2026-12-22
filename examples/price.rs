@@ -1,36 +1,42 @@
-//! Оцінює waystones із текстових файлів без вікна й гри:
-//! `cargo run --example price -- "Назва ліги" камінь1.txt камінь2.txt`
+//! Prices waystones from text files, without the window and the game:
+//! `cargo run --example price -- "League name" stone1.txt stone2.txt`
 
-use std::time::{Duration, Instant};
-use waystone_pricer::{parser, pricing::Engine, settings::Settings, trade::Waiter};
-
-struct Console;
-impl Waiter for Console {
-    fn waiting(&self, left: Option<Duration>) {
-        if let Some(left) = left {
-            eprint!("\rчекаю ліміт: {:.0} с   ", left.as_secs_f64());
-        }
-    }
-    fn cancelled(&self) -> bool {
-        false
-    }
-}
+use std::thread::sleep;
+use std::time::Instant;
+use waystone_pricer::pricing::Engine;
+use waystone_pricer::trade::{TradeClient, TradeError};
+use waystone_pricer::{parser, settings::Settings};
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let settings = Settings { league: args.next().expect("потрібна назва ліги"), ..Default::default() };
-    let mut engine = Engine::default();
+    let settings = Settings { league: args.next().expect("the name of the league is missing"), ..Default::default() };
+    let mut engine = Engine::new(TradeClient::default());
     for path in args {
-        let stone = parser::parse(&std::fs::read_to_string(&path).expect("файл не читається")).expect("це не waystone");
+        let stone = parser::parse(&std::fs::read_to_string(&path).expect("the file cannot be read")).expect("this is not a waystone");
         let start = Instant::now();
-        println!("\n{} T{} {:?} модів {:?}", stone.name, stone.tier, stone.values, stone.mods);
-        match engine.price(&stone, &settings, &Console) {
-            Err(e) => println!("  помилка: {e:?}"),
+        println!("\n{} T{} {:?}, modifiers: {:?}", stone.name, stone.tier, stone.values, stone.mods);
+        let result = loop {
+            match engine.price(&stone, None, &settings) {
+                Err(stop) => match stop.error {
+                    TradeError::Limited(until) => {
+                        let time = until.saturating_duration_since(Instant::now());
+                        println!("  waiting {:.0} s for the trade limit", time.as_secs_f64());
+                        sleep(time);
+                    }
+                    error => break Err(error),
+                },
+                Ok(result) => break Ok(result),
+            }
+        };
+        match result {
+            Err(error) => println!("  error: {error:?}"),
             Ok(r) => {
-                println!("  умови {:?} (8+ модів: {}), усього {:?}, {:?}", r.spec.mins, r.spec.eight_mods, r.total, r.confidence);
-                println!("  ціна {:?} за {:.1} с", r.price, start.elapsed().as_secs_f64());
-                for c in &r.comparables {
-                    println!("    {:>8.1} ex | {} {} | {:?}{}", c.ex, c.listing.amount, c.listing.currency, c.listing.values, if c.outlier { " приманка" } else { "" });
+                let e = &r.estimate;
+                println!("  limits {:?} (8+ modifiers: {}), {:?} found, {:?}", r.spec.mins, r.spec.eight_mods, r.total, e.confidence);
+                println!("  price {:?} in {:.1} s", e.price, start.elapsed().as_secs_f64());
+                for c in &e.comparables {
+                    let l = &c.listing;
+                    println!("    {:>8.1} ex | {} {} | {:?}{}", c.ex, l.amount, l.currency, l.values, if c.outlier { " bait" } else { "" });
                 }
             }
         }

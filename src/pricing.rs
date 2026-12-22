@@ -1,90 +1,159 @@
-//! Перетворює waystone на пошук, а знайдені лоти — на рекомендовану ціну.
+//! Turns a waystone into a search, and the listings found into a suggested price.
 
 use crate::parser::{Rarity, Values, Waystone, PROPS, PROP_COUNT};
-use crate::settings::Settings;
-use crate::trade::{Listing, Rates, SearchResult, TradeClient, TradeError, Waiter};
+use crate::rates::Rates;
+use crate::settings::{ListedWithin, ListingStatus, PriceCurrency, PriceTarget, Settings};
+use crate::trade::{search_page_url, Listing, Market, SearchResult, TradeError};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// Стільки різних продавців вважаємо достатньою вибіркою.
-pub const ENOUGH: usize = 5;
-/// Скільки від значень каменя вимагати на кожному кроці. Кожен крок — ще один пошук.
-const STAGES: [f64; 3] = [0.9, 0.75, 0.6];
-const CACHE_TIME: Duration = Duration::from_secs(600);
-const HOUR: Duration = Duration::from_secs(3600);
+/// This many different sellers make a sufficient sample.
+const ENOUGH: usize = 5;
+/// How much the required similarity drops with every step, in percent. A step costs one search.
+const WIDEN_STEPS: [i32; 3] = [0, 15, 30];
+/// Found listings are considered current for this long.
+pub const CACHE_TIME: Duration = Duration::from_secs(600);
+const RATES_TIME: Duration = Duration::from_secs(3600);
+/// Pauses after failed requests for the rates, in seconds. They grow, because if the format of the
+/// feed ever changes, every attempt downloads several megabytes for nothing.
+const RATES_PAUSES: [u64; 4] = [120, 300, 900, 3600];
+const PAGE: usize = 10;
+/// The most listings to download from one search.
+const MAX_FETCHED: usize = 40;
 
-/// Умови пошуку: «такий самий tier, а помітні властивості не гірші».
+/// Search conditions: "the same tier, and the notable properties are not worse".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuerySpec {
     pub tier: i32,
     pub normal_only: bool,
     pub unidentified: bool,
     pub eight_mods: bool,
-    /// 0 — властивість не обмежена.
+    /// `None`: it does not matter.
+    pub corrupted: Option<bool>,
+    /// 0 means the property is not limited.
     pub mins: Values,
 }
 
 impl QuerySpec {
-    pub fn new(stone: &Waystone, factor: f64, settings: &Settings) -> Self {
+    /// Every notable property must have at least `percent` of the stone's own value.
+    pub fn new(stone: &Waystone, percent: i32, settings: &Settings) -> Self {
         let mut mins = [0; PROP_COUNT];
         for (i, prop) in PROPS.iter().enumerate() {
             let value = stone.values[i];
-            if settings.is_on(prop.key) && value >= prop.notable {
-                mins[i] = (value as f64 * factor / prop.step as f64).floor() as i32 * prop.step;
+            if settings.is_on(prop.key) && value >= settings.notable(prop) {
+                mins[i] = value * percent / 100;
             }
         }
+        Self::with_mins(stone, mins, settings)
+    }
+
+    /// The same search with minimums chosen by hand.
+    pub fn with_mins(stone: &Waystone, mins: Values, settings: &Settings) -> Self {
         Self {
             tier: stone.tier,
             normal_only: stone.rarity == Rarity::Normal,
             unidentified: stone.unidentified,
-            eight_mods: stone.mods.is_some_and(|m| m >= 8),
+            eight_mods: settings.match_eight_mods && stone.mods.is_some_and(|m| m >= 8),
+            corrupted: settings.match_corrupted.then_some(stone.corrupted),
             mins,
         }
     }
 
-    /// Чи кожен лот, що підходить під `other`, підходить і під цей ширший запит.
+    /// The search that is really sent. Its minimums are rounded down, so that similar stones share
+    /// one search; what does not meet the exact ones is then dropped by `matches`.
+    fn rounded(&self) -> Self {
+        let mut rounded = self.clone();
+        for (min, prop) in rounded.mins.iter_mut().zip(&PROPS) {
+            *min -= *min % prop.step;
+        }
+        rounded
+    }
+
+    /// Whether every listing that fits `other` also fits this wider search.
     fn covers(&self, other: &Self) -> bool {
-        (self.tier, self.normal_only, self.unidentified, self.eight_mods)
-            == (other.tier, other.normal_only, other.unidentified, other.eight_mods)
-            && self.mins.iter().zip(&other.mins).all(|(a, b)| a <= b)
+        Self { mins: other.mins, ..self.clone() } == *other && self.mins.iter().zip(&other.mins).all(|(a, b)| a <= b)
     }
 
     fn matches(&self, listing: &Listing) -> bool {
-        self.mins.iter().zip(&listing.values).all(|(min, v)| v >= min)
+        self.mins.iter().zip(&listing.values).all(|(min, value)| *min == 0 || value >= min)
     }
 
     fn is_unfiltered(&self) -> bool {
         self.mins.iter().all(|m| *m == 0)
     }
 
-    pub fn to_json(&self, listing_status: &str) -> Value {
+    /// `one_per_seller` asks trade to show only the cheapest listing of each seller.
+    pub fn to_json(&self, settings: &Settings, one_per_seller: bool) -> Value {
         let mut map = Map::new();
         map.insert("map_tier".into(), json!({"min": self.tier, "max": self.tier}));
         for (prop, min) in PROPS.iter().zip(self.mins).filter(|(_, min)| *min > 0) {
             map.insert(prop.trade_filter.into(), json!({"min": min}));
         }
-        let stats = if self.eight_mods {
-            json!([{"id": "pseudo.pseudo_number_of_affix_mods", "value": {"min": 8}}])
-        } else {
-            json!([])
-        };
-        let rarity = if self.normal_only { "normal" } else { "nonunique" };
+
+        let option = |value: &str| json!({"option": value});
+        let mut misc = Map::new();
+        // Without this, cheap unidentified stones would be compared with ordinary ones.
+        if !self.normal_only {
+            misc.insert("identified".into(), option(if self.unidentified { "false" } else { "true" }));
+        }
+        if let Some(corrupted) = self.corrupted {
+            misc.insert("corrupted".into(), option(if corrupted { "true" } else { "false" }));
+        }
+        let mut trade = Map::new();
+        if one_per_seller {
+            trade.insert("collapse".into(), option("true"));
+        }
+        if settings.listed_within != ListedWithin::Any {
+            trade.insert("indexed".into(), option(settings.listed_within.id()));
+        }
+
         let mut filters = json!({
-            "type_filters": {"filters": {"category": {"option": "map.waystone"}, "rarity": {"option": rarity}}},
+            "type_filters": {"filters": {
+                "category": {"option": "map.waystone"},
+                "rarity": {"option": if self.normal_only { "normal" } else { "nonunique" }},
+            }},
             "map_filters": {"filters": map},
         });
-        if self.unidentified {
-            filters["misc_filters"] = json!({"filters": {"identified": {"option": "false"}}});
+        for (name, group) in [("misc_filters", misc), ("trade_filters", trade)] {
+            if !group.is_empty() {
+                filters[name] = json!({"filters": group});
+            }
         }
+        let stats = if self.eight_mods { json!([{"id": "pseudo.pseudo_number_of_affix_mods", "value": {"min": 8}}]) } else { json!([]) };
         json!({
             "query": {
-                "status": {"option": listing_status},
+                "status": {"option": settings.listing_status.id()},
                 "stats": [{"type": "and", "filters": stats}],
                 "filters": filters,
             },
             "sort": {"price": "asc"},
         })
+    }
+}
+
+/// Everything that decides which listings a stone is compared with. While this stays the same, the
+/// price does not need a new search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conditions {
+    exact: QuerySpec,
+    loosest: Option<QuerySpec>,
+    kind: (ListingStatus, ListedWithin),
+    sample: i32,
+}
+
+impl Conditions {
+    pub fn new(stone: &Waystone, custom: Option<Values>, settings: &Settings) -> Self {
+        let loosen = settings.widen_search && custom.is_none();
+        Self {
+            exact: match custom {
+                Some(mins) => QuerySpec::with_mins(stone, mins, settings),
+                None => QuerySpec::new(stone, settings.similarity, settings),
+            },
+            loosest: loosen.then(|| QuerySpec::new(stone, settings.similarity - WIDEN_STEPS[2], settings)),
+            kind: (settings.listing_status, settings.listed_within),
+            sample: settings.sample,
+        }
     }
 }
 
@@ -100,222 +169,425 @@ pub enum Confidence {
 pub struct Comparable {
     pub listing: Listing,
     pub ex: f64,
-    /// Підозріло дешевий лот, який не врахували в ціні.
+    /// A suspiciously cheap listing that is left out of the price.
     pub outlier: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Price {
-    /// Рекомендована ціна для виставлення: ціле число і валюта.
+    /// The price to list the stone for: a whole number and a currency.
     pub amount: u32,
     pub currency: String,
-    /// Те саме в exalted, для сортування.
+    /// The same in Exalted Orbs, for sorting.
     pub ex: f64,
-    /// Найдешевший і найдорожчий із врахованих лотів, у exalted.
+    /// The cheapest and the most expensive of the listings the price is based on, in Exalted Orbs.
     pub low: f64,
     pub high: f64,
+}
+
+impl Price {
+    /// The note that lists an item for this price in a stash tab.
+    pub fn note(&self) -> String {
+        format!("~b/o {} {}", self.amount, self.currency)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Estimate {
+    /// One listing per seller, cheapest first.
+    pub comparables: Vec<Comparable>,
+    pub price: Option<Price>,
+    pub confidence: Confidence,
+    /// How many listings were left out because the rate of their currency is unknown.
+    pub unknown_currency: usize,
+}
+
+impl Estimate {
+    /// Sellers whose listings the price can be based on.
+    fn usable(&self) -> usize {
+        self.comparables.iter().filter(|c| !c.outlier).count()
+    }
+
+    /// Whether more listings would hardly change the price. A sample with a big jump inside may
+    /// contain bait that only a longer list reveals.
+    fn is_settled(&self, sample: usize) -> bool {
+        let scattered = self.price.as_ref().is_some_and(|p| p.high > p.low * 4.0);
+        self.usable() >= sample && (!scattered || self.comparables.len() >= sample * 2)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct PriceResult {
     pub spec: QuerySpec,
-    pub search_id: String,
-    /// Скільки всього таких лотів; `None`, якщо відповідь узято з ширшого пошуку.
+    /// The same search on the trade site.
+    pub url: String,
+    /// How many such listings there are; `None` when the answer came from a wider search.
     pub total: Option<u64>,
-    pub comparables: Vec<Comparable>,
-    pub price: Option<Price>,
-    pub confidence: Confidence,
+    pub estimate: Estimate,
+    /// The step in `WIDEN_STEPS` that gave this result.
+    pub stage: usize,
+    /// Every suitable listing downloaded, also those the estimate leaves out: other settings or newer
+    /// rates may need them.
+    pub listings: Vec<Listing>,
+    /// When the listings were found; an answer from the cache is older than the question.
+    pub found_at: Instant,
 }
 
-/// `stage` — номер кроку в `STAGES`: 0 — майже такі самі камені, далі дедалі слабші.
-pub fn estimate(listings: &[Listing], rates: &Rates, own_account: &str, stage: usize) -> (Vec<Comparable>, Option<Price>, Confidence) {
-    let mut comps: Vec<Comparable> = listings
-        .iter()
-        .filter(|l| l.amount > 0.0 && !is_own(&l.seller, own_account))
-        .filter_map(|l| Some(Comparable { ex: l.amount * rates.get(&l.currency)?, listing: l.clone(), outlier: false }))
-        .collect();
-    comps.sort_by(|a, b| a.ex.total_cmp(&b.ex));
+impl PriceResult {
+    /// The same listings under other price settings: needs no requests.
+    pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
+        self.estimate = estimate(&self.listings.iter().collect::<Vec<_>>(), rates, settings, self.stage);
+    }
+}
+
+/// Pricing stopped halfway.
+#[derive(Debug)]
+pub struct Interrupted {
+    pub error: TradeError,
+    /// What the steps that did finish have found.
+    pub so_far: Option<Box<PriceResult>>,
+}
+
+/// `stage` is the number of the step in `WIDEN_STEPS`: 0 means nearly identical stones, and every
+/// next step means weaker ones.
+pub fn estimate(listings: &[&Listing], rates: &Rates, settings: &Settings, stage: usize) -> Estimate {
+    let priced: Vec<&&Listing> = listings.iter().filter(|l| l.amount > 0.0 && !is_own(&l.seller, &settings.account)).collect();
+    let mut found: Vec<(f64, &Listing)> = priced.iter().filter_map(|l| Some((l.amount * rates.get(&l.currency)?, **l))).collect();
+    let unknown_currency = priced.len() - found.len();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut sellers = HashSet::new();
-    comps.retain(|c| sellers.insert(c.listing.seller.clone())); // від продавця — лише найдешевший лот
+    found.retain(|(_, l)| sellers.insert(l.seller.as_str())); // only the cheapest listing of each seller
 
-    // Один-два лоти, після яких ціна стрибає більш ніж удвічі, — зазвичай помилка або приманка.
-    let skip = [2, 1].into_iter().find(|&i| comps.len() >= i + 4 && comps[i].ex > comps[i - 1].ex * 2.0).unwrap_or(0);
-    comps[..skip].iter_mut().for_each(|c| c.outlier = true);
+    let skip = if settings.skip_bait { bait_count(&found) } else { 0 };
+    let sample = settings.sample as usize;
+    let used: Vec<(f64, &Listing)> = found[skip..].iter().take(sample).copied().collect();
+    let price = suggest(&used, rates, settings);
 
-    let used: Vec<&Comparable> = comps[skip..].iter().take(ENOUGH).collect();
-    let (Some(first), Some(last)) = (used.first(), used.last()) else {
-        return (comps, None, Confidence::None);
+    let confidence = match &price {
+        None => Confidence::None,
+        Some(p) => {
+            let spread = p.high / p.low;
+            let blind = unknown_currency > used.len() || rates.get("divine").is_none();
+            if used.len() < sample.min(ENOUGH) || stage >= 2 || spread > 4.0 || blind {
+                Confidence::Low
+            } else if stage == 0 && spread <= 1.75 && skip < 3 {
+                Confidence::High
+            } else {
+                Confidence::Medium
+            }
+        }
     };
-    let (low, high) = (first.ex, last.ex);
-    let middle = median(used.iter().map(|c| c.ex).collect());
+    let comparables = found.into_iter().enumerate().map(|(i, (ex, l))| Comparable { listing: l.clone(), ex, outlier: i < skip }).collect();
+    Estimate { comparables, price, confidence, unknown_currency }
+}
+
+/// One or two listings after which the price more than doubles are usually a mistake or bait.
+/// Three may well be a real cheap group, so for them the jump has to be fourfold.
+fn bait_count(sorted: &[(f64, &Listing)]) -> usize {
+    let most = (sorted.len() / 3).min(sorted.len().saturating_sub(4)).min(3);
+    (1..=most).rev().find(|&i| sorted[i].0 > sorted[i - 1].0 * if i > 2 { 4.0 } else { 2.0 }).unwrap_or(0)
+}
+
+fn suggest(used: &[(f64, &Listing)], rates: &Rates, settings: &Settings) -> Option<Price> {
+    let (low, high) = (used.first()?.0, used.last()?.0);
+    let target = match settings.price_target {
+        PriceTarget::Quick => low,
+        PriceTarget::Balanced => quantile(used, 0.5),
+        PriceTarget::Patient => quantile(used, 0.75),
+    };
     let common = used
         .iter()
-        .map(|c| c.listing.currency.as_str())
-        .max_by_key(|cur| used.iter().filter(|c| c.listing.currency == *cur).count())
-        .unwrap_or("exalted");
-    let (amount, currency) = round_price(middle, common, rates);
-
-    let spread = high / low;
-    let confidence = if used.len() < ENOUGH || stage >= 2 || spread > 4.0 {
-        Confidence::Low
-    } else if stage == 0 && spread <= 1.75 {
-        Confidence::High
-    } else {
-        Confidence::Medium
-    };
-    let price = Price { amount, ex: amount as f64 * rates.get(&currency).unwrap_or(1.0), currency, low, high };
-    (comps, Some(price), confidence)
+        .map(|(_, l)| l.currency.as_str())
+        .max_by_key(|currency| used.iter().filter(|(_, l)| l.currency == *currency).count())?;
+    let preferred = if settings.price_currency == PriceCurrency::Auto { common } else { settings.price_currency.id() };
+    let wanted = target * (100 - settings.undercut) as f64 / 100.0;
+    // Rounding to the nearest number would take a small undercut back.
+    let round = if settings.undercut > 0 { |units: f64| (units + 1e-6).floor() } else { f64::round };
+    let (amount, currency) = round_price(wanted, [preferred, common, "divine", "chaos"], rates, round);
+    Some(Price { amount, ex: amount as f64 * rates.get(&currency).unwrap_or(1.0), currency, low, high })
 }
 
-/// Ціна в грі — ціле число, тож беремо валюту, в якій округлення не спотворить суму.
-fn round_price(ex: f64, preferred: &str, rates: &Rates) -> (u32, String) {
-    for currency in [preferred, "divine", "chaos"] {
+/// Between two listings the value is interpolated, so 0.5 is the usual median.
+fn quantile(sorted: &[(f64, &Listing)], q: f64) -> f64 {
+    let position = (sorted.len() - 1) as f64 * q;
+    let (low, high) = (sorted[position.floor() as usize].0, sorted[position.ceil() as usize].0);
+    low + (high - low) * position.fract()
+}
+
+/// A price in the game is a whole number, so pick a currency in which rounding does not distort it.
+fn round_price(ex: f64, currencies: [&str; 4], rates: &Rates, round: fn(f64) -> f64) -> (u32, String) {
+    for currency in currencies {
         let Some(rate) = rates.get(currency) else { continue };
         let units = ex / rate;
-        let rounded = units.round();
+        let rounded = round(units);
         if rounded >= 1.0 && (rounded - units).abs() / units <= 0.1 {
             return (rounded as u32, currency.to_string());
         }
     }
-    (ex.round().max(1.0) as u32, "exalted".to_string())
+    (round(ex).max(1.0) as u32, "exalted".to_string())
 }
 
-fn median(mut values: Vec<f64>) -> f64 {
-    values.sort_by(f64::total_cmp);
-    let mid = values.len() / 2;
-    if values.len() % 2 == 1 { values[mid] } else { (values[mid - 1] + values[mid]) / 2.0 }
-}
-
-/// `own` може бути як `Name#1234`, так і просто `Name`.
+/// `own` may be either `Name#1234` or just `Name`.
 fn is_own(seller: &str, own: &str) -> bool {
     let own = own.trim().to_lowercase();
     let seller = seller.to_lowercase();
     !own.is_empty() && (seller == own || seller.split('#').next() == Some(own.as_str()))
 }
 
+/// One seller has put up so many stones that the others are not visible behind them.
+fn is_flooded(listings: &[&Listing]) -> bool {
+    let sellers: HashSet<&str> = listings.iter().map(|l| l.seller.as_str()).collect();
+    listings.len() >= PAGE && sellers.len() * 4 <= listings.len()
+}
+
 struct Cached {
+    /// The conditions that were sent, that is, the rounded ones.
     spec: QuerySpec,
+    one_per_seller: bool,
     search: SearchResult,
     listings: Vec<Listing>,
     fetched: usize,
     at: Instant,
 }
 
-#[derive(Default)]
-pub struct Engine {
-    pub client: TradeClient,
-    cache: Vec<Cached>,
-    /// Ліга і тип лотів, для яких зібрано кеш.
-    context: (String, String),
-    rates: Option<(String, Instant, Rates)>,
+impl Cached {
+    /// All listings the search has found are here, so a narrower one cannot find anything else.
+    fn is_complete(&self) -> bool {
+        !self.one_per_seller && self.fetched == self.search.ids.len() && self.search.total <= self.fetched as u64
+    }
 }
 
-impl Engine {
-    pub fn rates(&mut self, league: &str) -> Result<Rates, TradeError> {
-        if let Some((l, at, rates)) = &self.rates {
-            if l == league && at.elapsed() < HOUR {
-                return Ok(rates.clone());
-            }
-        }
-        let rates = self.client.rates(league)?;
-        self.rates = Some((league.to_string(), Instant::now(), rates.clone()));
-        Ok(rates)
+struct KnownRates {
+    league: String,
+    rates: Rates,
+    refresh_at: Instant,
+    /// Failed requests in a row.
+    failures: usize,
+}
+
+/// Everything one stone is priced with.
+struct Job<'a> {
+    settings: &'a Settings,
+    rates: &'a Rates,
+}
+
+pub struct Engine<M> {
+    pub market: M,
+    cache: Vec<Cached>,
+    /// The league and the kind of listings the cache was collected for.
+    context: Option<(String, ListingStatus, ListedWithin)>,
+    rates: Option<KnownRates>,
+}
+
+impl<M: Market> Engine<M> {
+    pub fn new(market: M) -> Self {
+        Self { market, cache: Vec::new(), context: None, rates: None }
     }
 
-    pub fn price(&mut self, stone: &Waystone, settings: &Settings, waiter: &dyn Waiter) -> Result<PriceResult, TradeError> {
-        let rates = self.rates(&settings.league)?;
-        let context = (settings.league.clone(), settings.listing_status.clone());
+    pub fn has_rates(&self, league: &str) -> bool {
+        self.rates.as_ref().is_some_and(|k| k.league == league && Instant::now() < k.refresh_at)
+    }
+
+    /// When to ask for the rates again, if the last request for them has failed.
+    pub fn rates_retry(&self, league: &str) -> Option<Instant> {
+        self.rates.as_ref().filter(|k| k.failures > 0 && k.league == league).map(|k| k.refresh_at)
+    }
+
+    /// Asks for the rates again at once if the last request for them has failed.
+    pub fn skip_rates_pause(&mut self, now: Instant) {
+        if let Some(known) = self.rates.as_mut().filter(|k| k.failures > 0) {
+            known.refresh_at = now;
+        }
+    }
+
+    /// Never fails: without fresh rates the old ones are used, and without any, only listings
+    /// priced in Exalted Orbs are compared.
+    pub fn rates(&mut self, league: &str) -> Rates {
+        if !self.has_rates(league) {
+            let old = self.rates.take().filter(|k| k.league == league);
+            let failures = old.as_ref().map_or(0, |k| k.failures);
+            let old = old.map(|k| k.rates);
+            let (rates, valid, failures) = match self.market.rates(league) {
+                Ok(mut rates) => {
+                    if let Some(old) = &old {
+                        rates.fill_from(old);
+                    }
+                    (rates, RATES_TIME, 0)
+                }
+                Err(TradeError::Limited(until)) => {
+                    (old.unwrap_or_default(), until.saturating_duration_since(Instant::now()), failures.max(1))
+                }
+                Err(_) => {
+                    let pause = RATES_PAUSES[failures.min(RATES_PAUSES.len() - 1)];
+                    (old.unwrap_or_default(), Duration::from_secs(pause), failures + 1)
+                }
+            };
+            self.rates = Some(KnownRates { league: league.to_string(), rates, refresh_at: Instant::now() + valid, failures });
+        }
+        self.rates.as_ref().map(|k| k.rates.clone()).unwrap_or_default()
+    }
+
+    /// `custom` are minimums chosen by hand; they are used as they are, without widening.
+    ///
+    /// Everything already found stays in the cache, so after an interruption the same call
+    /// continues from where it stopped.
+    pub fn price(&mut self, stone: &Waystone, custom: Option<Values>, settings: &Settings) -> Result<PriceResult, Interrupted> {
+        let rates = self.rates(&settings.league);
+        let context = Some((settings.league.clone(), settings.listing_status, settings.listed_within));
         if self.context != context {
             self.cache.clear();
             self.context = context;
         }
         self.cache.retain(|c| c.at.elapsed() < CACHE_TIME);
+        let job = Job { settings, rates: &rates };
+        let nothing_yet = |error| Interrupted { error, so_far: None };
 
-        let mut best: Option<PriceResult> = None;
-        let mut previous: Option<QuerySpec> = None;
-        for (stage, factor) in STAGES.into_iter().enumerate() {
-            let spec = QuerySpec::new(stone, factor, settings);
-            if previous.as_ref() == Some(&spec) {
-                continue;
-            }
-            let result = self.run(&spec, stage, settings, &rates, waiter)?;
-            if best.as_ref().is_none_or(|b| result.comparables.len() > b.comparables.len()) {
-                best = Some(result);
-            }
-            if spec.is_unfiltered() || best.as_ref().is_some_and(|b| b.comparables.len() >= ENOUGH) {
+        if let Some(mins) = custom {
+            return self.run(&QuerySpec::with_mins(stone, mins, settings), 0, &job).map_err(nothing_yet);
+        }
+        let steps = WIDEN_STEPS.map(|step| QuerySpec::new(stone, settings.similarity - step, settings));
+        let mut best = self.run(&steps[0], 0, &job).map_err(nothing_yet)?;
+        let enough = (settings.sample as usize).min(ENOUGH);
+        for (stage, spec) in steps.iter().enumerate().skip(1) {
+            if !settings.widen_search || steps[0].is_unfiltered() || best.estimate.usable() >= enough {
                 break;
             }
-            previous = Some(spec);
+            if steps[..stage].contains(spec) {
+                continue;
+            }
+            match self.run(spec, stage, &job) {
+                Ok(result) if result.estimate.usable() > best.estimate.usable() => best = result,
+                Ok(_) => {}
+                Err(error) => return Err(Interrupted { error, so_far: Some(Box::new(best)) }),
+            }
         }
-        Ok(best.expect("STAGES не порожній"))
+        Ok(best)
     }
 
-    fn run(&mut self, spec: &QuerySpec, stage: usize, settings: &Settings, rates: &Rates, waiter: &dyn Waiter) -> Result<PriceResult, TradeError> {
-        let finish = |listings: &[Listing], search: &SearchResult, total: Option<u64>| {
-            let (comparables, price, confidence) = estimate(listings, rates, &settings.account, stage);
-            PriceResult { spec: spec.clone(), search_id: search.id.clone(), total, comparables, price, confidence }
-        };
+    fn run(&mut self, spec: &QuerySpec, stage: usize, job: &Job) -> Result<PriceResult, TradeError> {
+        let sent = spec.rounded();
+        let known_flood = self.cache.iter().any(|c| c.one_per_seller && c.spec == sent);
+        if !known_flood {
+            let (result, flooded) = self.sample(spec, &sent, false, stage, job)?;
+            if !flooded {
+                return Ok(result);
+            }
+        }
+        Ok(self.sample(spec, &sent, true, stage, job)?.0)
+    }
 
-        let index = match self.cache.iter().position(|c| c.spec == *spec) {
-            Some(i) => i,
+    /// Collects listings until the sample is full. The flag tells that one seller has taken all
+    /// the places and there are more listings behind them.
+    fn sample(
+        &mut self,
+        spec: &QuerySpec,
+        sent: &QuerySpec,
+        one_per_seller: bool,
+        stage: usize,
+        job: &Job,
+    ) -> Result<(PriceResult, bool), TradeError> {
+        let settings = job.settings;
+        let finish = |listings: &[&Listing], total: Option<u64>, found_at: Instant| PriceResult {
+            spec: spec.clone(),
+            url: search_page_url(&settings.league, &spec.to_json(settings, false)),
+            total,
+            estimate: estimate(listings, job.rates, settings, stage),
+            stage,
+            listings: listings.iter().map(|l| (*l).clone()).collect(),
+            found_at,
+        };
+        let sample = settings.sample as usize;
+
+        let known = self.cache.iter().position(|c| c.one_per_seller == one_per_seller && c.spec == *sent);
+        let index = match known {
+            Some(index) => index,
             None => {
-                // Лоти йдуть від найдешевшого, тож якщо серед уже завантажених із ширшого
-                // пошуку досить підхожих, це і є найдешевші підхожі. Новий пошук не потрібен.
-                for c in self.cache.iter().filter(|c| c.spec.covers(spec)) {
-                    let suitable: Vec<Listing> = c.listings.iter().filter(|l| spec.matches(l)).cloned().collect();
-                    let result = finish(&suitable, &c.search, None);
-                    if result.comparables.len() >= ENOUGH {
-                        return Ok(result);
+                // Listings come cheapest first, so if there are enough suitable ones among those
+                // already downloaded for a wider search, they are the cheapest suitable ones and no
+                // new search is needed. With one listing per seller this does not hold: a cheaper
+                // unsuitable listing may hide a suitable one.
+                for c in self.cache.iter().filter(|c| !c.one_per_seller && c.spec.covers(sent)) {
+                    let suitable: Vec<&Listing> = c.listings.iter().filter(|l| spec.matches(l)).collect();
+                    let result = finish(&suitable, None, c.at);
+                    if result.estimate.is_settled(sample) || c.is_complete() {
+                        return Ok((result, false));
                     }
                 }
-                let search = self.client.search(&settings.league, &spec.to_json(&settings.listing_status), waiter)?;
-                self.cache.push(Cached { spec: spec.clone(), search, listings: Vec::new(), fetched: 0, at: Instant::now() });
+                let search = self.market.search(&settings.league, &sent.to_json(settings, one_per_seller))?;
+                let new = Cached { spec: sent.clone(), one_per_seller, search, listings: Vec::new(), fetched: 0, at: Instant::now() };
+                self.cache.push(new);
                 self.cache.len() - 1
             }
         };
 
-        let cached = &mut self.cache[index];
         loop {
-            let result = finish(&cached.listings, &cached.search, Some(cached.search.total));
+            let cached = &self.cache[index];
+            let suitable: Vec<&Listing> = cached.listings.iter().filter(|l| spec.matches(l)).collect();
+            let result = finish(&suitable, Some(cached.search.total), cached.at);
             let left = &cached.search.ids[cached.fetched..];
-            if result.comparables.len() >= ENOUGH || left.is_empty() || cached.fetched >= 30 {
-                return Ok(result);
+            let flooded = !one_per_seller && !left.is_empty() && is_flooded(&suitable);
+            if result.estimate.is_settled(sample) || left.is_empty() || cached.fetched >= MAX_FETCHED || flooded {
+                let short = result.estimate.usable() < sample;
+                return Ok((result, flooded && short));
             }
-            let page = left[..left.len().min(10)].to_vec();
-            cached.listings.extend(self.client.fetch(&cached.search.id, &page, waiter)?);
-            cached.fetched += page.len();
+            let page = left[..left.len().min(PAGE)].to_vec();
+            match self.market.fetch(&cached.search.id, &page) {
+                Ok(listings) => {
+                    let cached = &mut self.cache[index];
+                    cached.listings.extend(listings);
+                    cached.fetched += page.len();
+                }
+                Err(error) => {
+                    if matches!(error, TradeError::Rejected(_)) {
+                        self.cache.remove(index);
+                        // Trade forgets searches after a while, so an old one may just need repeating.
+                        if known.is_some() {
+                            return self.sample(spec, sent, one_per_seller, stage, job);
+                        }
+                    }
+                    return Err(error);
+                }
+            }
         }
-    }
-}
-
-pub fn short_currency(currency: &str) -> &str {
-    match currency {
-        "exalted" => "ex",
-        "divine" => "div",
-        "chaos" => "chaos",
-        other => other,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn rates() -> Rates {
         Rates::fixed(&[("divine", 300.0), ("chaos", 11.0)])
     }
 
     fn listing(seller: &str, amount: f64, currency: &str) -> Listing {
-        Listing { seller: seller.into(), amount, currency: currency.into(), indexed: None, values: [0; PROP_COUNT] }
+        Listing {
+            seller: seller.into(),
+            amount,
+            currency: currency.into(),
+            indexed: None,
+            instant: true,
+            corrupted: false,
+            values: [0; PROP_COUNT],
+        }
     }
 
     fn ex_prices(prices: &[f64]) -> Vec<Listing> {
         prices.iter().enumerate().map(|(i, p)| listing(&format!("s{i}"), *p, "exalted")).collect()
     }
 
+    fn estimate_with(listings: &[Listing], settings: &Settings, stage: usize) -> Estimate {
+        estimate(&listings.iter().collect::<Vec<_>>(), &rates(), settings, stage)
+    }
+
+    fn estimate_ex(prices: &[f64]) -> Estimate {
+        estimate_with(&ex_prices(prices), &Settings::default(), 0)
+    }
+
     fn stone(values: Values) -> Waystone {
         Waystone {
-            raw: String::new(),
+            identity: String::new(),
             name: "X".into(),
             rarity: Rarity::Rare,
             tier: 15,
@@ -323,35 +595,56 @@ mod tests {
             corrupted: false,
             unidentified: false,
             mods: Some(6),
+            mod_lines: Vec::new(),
             note: None,
             values,
         }
     }
 
+    // ---- price ----
+
     #[test]
     fn suggests_the_middle_of_five_cheapest() {
-        let (_, price, confidence) = estimate(&ex_prices(&[10.0, 11.0, 12.0, 13.0, 14.0, 90.0]), &rates(), "", 0);
-        let price = price.unwrap();
-        assert_eq!((price.amount, price.currency.as_str()), (12, "exalted"));
+        let e = estimate_ex(&[10.0, 11.0, 12.0, 13.0, 14.0, 90.0]);
+        let price = e.price.unwrap();
+        assert_eq!((price.amount, price.currency.as_str(), price.note().as_str()), (12, "exalted", "~b/o 12 exalted"));
         assert_eq!((price.low, price.high), (10.0, 14.0));
-        assert_eq!(confidence, Confidence::High);
+        assert_eq!(e.confidence, Confidence::High);
+    }
+
+    #[test]
+    fn price_settings_shift_the_suggestion() {
+        let prices = ex_prices(&[20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0]);
+        let amount = |s: Settings| estimate_with(&prices, &s, 0).price.unwrap().amount;
+        let default = Settings::default;
+        assert_eq!(amount(Settings { price_target: PriceTarget::Quick, ..default() }), 20);
+        assert_eq!(amount(Settings { price_target: PriceTarget::Patient, ..default() }), 26);
+        assert_eq!(amount(Settings { undercut: 25, ..default() }), 18);
+        assert_eq!(amount(Settings { sample: 7, ..default() }), 26);
+        let chaos = estimate_with(&prices, &Settings { price_currency: PriceCurrency::Chaos, ..default() }, 0).price.unwrap();
+        assert_eq!((chaos.amount, chaos.currency.as_str()), (2, "chaos"));
     }
 
     #[test]
     fn bait_price_is_marked_and_ignored() {
-        let (comps, price, _) = estimate(&ex_prices(&[1.0, 20.0, 20.0, 22.0, 25.0, 25.0]), &rates(), "", 0);
-        assert!(comps[0].outlier && !comps[1].outlier);
-        assert_eq!(price.unwrap().amount, 22);
-        // Дві приманки поспіль.
-        let (comps, price, _) = estimate(&ex_prices(&[1.0, 1.0, 20.0, 20.0, 22.0, 25.0, 25.0]), &rates(), "", 0);
-        assert_eq!(comps.iter().filter(|c| c.outlier).count(), 2);
-        assert_eq!(price.unwrap().amount, 22);
+        let e = estimate_ex(&[1.0, 20.0, 20.0, 22.0, 25.0, 25.0]);
+        assert!(e.comparables[0].outlier && !e.comparables[1].outlier);
+        assert_eq!(e.price.unwrap().amount, 22);
+        for (baits, others) in [(2, 5), (3, 6)] {
+            let prices = [vec![1.0; baits], vec![20.0; others]].concat();
+            let e = estimate_ex(&prices);
+            assert_eq!(e.comparables.iter().filter(|c| c.outlier).count(), baits);
+            assert_eq!(e.price.unwrap().amount, 20);
+        }
+        let off = Settings { skip_bait: false, ..Default::default() };
+        assert!(estimate_with(&ex_prices(&[1.0, 20.0, 20.0, 22.0, 25.0, 25.0]), &off, 0).comparables.iter().all(|c| !c.outlier));
     }
 
     #[test]
     fn gradually_rising_or_scarce_prices_are_not_bait() {
-        for prices in [&[10.0, 15.0, 20.0, 25.0, 30.0][..], &[1.0, 2.0, 2.0, 3.0, 3.0], &[1.0, 20.0, 20.0]] {
-            assert!(estimate(&ex_prices(prices), &rates(), "", 0).0.iter().all(|c| !c.outlier), "{prices:?}");
+        for prices in [&[10.0, 15.0, 20.0, 25.0, 30.0][..], &[1.0, 2.0, 2.0, 3.0, 3.0], &[1.0, 20.0, 20.0], &[1.0, 1.0, 1.0, 9.0, 9.0, 9.0]]
+        {
+            assert!(estimate_ex(prices).comparables.iter().all(|c| !c.outlier), "{prices:?}");
         }
     }
 
@@ -360,68 +653,289 @@ mod tests {
         let mut l = ex_prices(&[5.0, 6.0]);
         l.push(listing("s0", 5.0, "exalted"));
         l.push(listing("Me#1234", 1.0, "exalted"));
-        assert_eq!(estimate(&l, &rates(), "me", 0).0.len(), 2);
-        assert_eq!(estimate(&l, &rates(), "Me#1234", 0).0.len(), 2);
-        assert_eq!(estimate(&l, &rates(), "", 0).0.len(), 3);
+        for (account, count) in [("me", 2), ("Me#1234", 2), ("", 3)] {
+            let settings = Settings { account: account.into(), ..Default::default() };
+            assert_eq!(estimate_with(&l, &settings, 0).comparables.len(), count, "{account:?}");
+        }
     }
 
     #[test]
     fn currencies_are_compared_by_value() {
-        let l = vec![listing("a", 1.0, "divine"), listing("b", 30.0, "chaos"), listing("c", 200.0, "exalted"), listing("d", 5.0, "невідома")];
-        let order: Vec<String> = estimate(&l, &rates(), "", 0).0.into_iter().map(|c| c.listing.seller).collect();
+        let l = [listing("a", 1.0, "divine"), listing("b", 30.0, "chaos"), listing("c", 200.0, "exalted"), listing("d", 5.0, "unknown")];
+        let e = estimate_with(&l, &Settings::default(), 0);
+        let order: Vec<&str> = e.comparables.iter().map(|c| c.listing.seller.as_str()).collect();
         assert_eq!(order, ["c", "a", "b"]);
+        assert_eq!(e.unknown_currency, 1);
     }
 
     #[test]
     fn price_is_a_whole_number_close_to_the_value() {
-        assert_eq!(round_price(605.0, "divine", &rates()), (2, "divine".into()));
-        assert_eq!(round_price(450.0, "divine", &rates()), (41, "chaos".into())); // 1.5 div — не ціле
-        assert_eq!(round_price(3.0, "exalted", &rates()), (3, "exalted".into()));
-        assert_eq!(round_price(0.4, "exalted", &rates()), (1, "exalted".into()));
+        let round = |ex, currency| round_price(ex, [currency, currency, "divine", "chaos"], &rates(), f64::round);
+        assert_eq!(round(605.0, "divine"), (2, "divine".into()));
+        assert_eq!(round(450.0, "divine"), (41, "chaos".into())); // 1.5 div is not a whole number
+        assert_eq!(round(3.0, "exalted"), (3, "exalted".into()));
+        assert_eq!(round(0.4, "exalted"), (1, "exalted".into()));
+    }
+
+    #[test]
+    fn rounding_does_not_take_the_undercut_back() {
+        let note = |amount: f64, currency: &str, undercut| {
+            let listings: Vec<Listing> = (0..5).map(|i| listing(&format!("s{i}"), amount, currency)).collect();
+            estimate_with(&listings, &Settings { undercut, ..Default::default() }, 0).price.unwrap().note()
+        };
+        assert_eq!(note(10.0, "exalted", 5), "~b/o 9 exalted");
+        assert_eq!(note(10.0, "chaos", 10), "~b/o 9 chaos"); // exactly 9 stays 9
+        assert_eq!(note(1.0, "exalted", 30), "~b/o 1 exalted"); // there is nothing lower
+        for amount in 2..=30 {
+            let same = note(amount as f64, "exalted", 0);
+            assert!((1..=30).all(|undercut| note(amount as f64, "exalted", undercut) != same), "{amount}");
+        }
+        assert!(note(1.0, "divine", 5).ends_with(" chaos"));
     }
 
     #[test]
     fn few_or_scattered_listings_lower_confidence() {
-        assert_eq!(estimate(&[], &rates(), "", 0).2, Confidence::None);
-        assert_eq!(estimate(&ex_prices(&[10.0, 10.0]), &rates(), "", 0).2, Confidence::Low);
-        assert_eq!(estimate(&ex_prices(&[10.0, 15.0, 20.0, 25.0, 30.0]), &rates(), "", 0).2, Confidence::Medium);
-        assert_eq!(estimate(&ex_prices(&[10.0; 5]), &rates(), "", 2).2, Confidence::Low);
+        assert_eq!(estimate_ex(&[]).confidence, Confidence::None);
+        assert_eq!(estimate_ex(&[10.0, 10.0]).confidence, Confidence::Low);
+        assert_eq!(estimate_ex(&[10.0, 15.0, 20.0, 25.0, 30.0]).confidence, Confidence::Medium);
+        assert_eq!(estimate_with(&ex_prices(&[10.0; 5]), &Settings::default(), 2).confidence, Confidence::Low);
     }
+
+    // ---- search conditions ----
 
     #[test]
     fn query_uses_only_notable_and_enabled_properties() {
         let settings = Settings::default();
-        // Item Rarity 12 замала, Drop Chance типово вимкнено.
-        let spec = QuerySpec::new(&stone([12, 29, 19, 26, 100]), 0.9, &settings);
-        assert_eq!(spec.mins, [0, 26, 15, 20, 0]);
-        let q = spec.to_json("securable");
+        // Item Rarity 12 is too small, and Drop Chance is off by default.
+        let spec = QuerySpec::new(&stone([12, 29, 19, 26, 100]), 90, &settings);
+        assert_eq!(spec.mins, [0, 26, 17, 23, 0]);
+        assert_eq!(spec.rounded().mins, [0, 26, 16, 22, 0]);
+        let q = spec.to_json(&settings, false);
         let map = &q["query"]["filters"]["map_filters"]["filters"];
         assert_eq!(map["map_tier"], json!({"min": 15, "max": 15}));
         assert_eq!(map["map_packsize"], json!({"min": 26}));
-        assert_eq!(map["map_rare_monsters"], json!({"min": 15}));
-        assert_eq!(map["map_magic_monsters"], json!({"min": 20}));
+        assert_eq!(map["map_rare_monsters"], json!({"min": 17}));
+        assert_eq!(map["map_magic_monsters"], json!({"min": 23}));
         assert!(map.get("map_iir").is_none() && map.get("map_bonus").is_none());
         assert_eq!(q["query"]["stats"][0]["filters"], json!([]));
+        assert_eq!(q["query"]["status"]["option"], "securable");
+        assert_eq!(q["query"]["filters"]["misc_filters"], json!({"filters": {"identified": {"option": "true"}}}));
+        assert!(q["query"]["filters"].get("trade_filters").is_none());
+
+        let lower = Settings { ignore_below: [("rarity".to_string(), 10)].into(), ..settings };
+        assert_eq!(QuerySpec::new(&stone([12, 0, 0, 0, 0]), 90, &lower).mins, [10, 0, 0, 0, 0]);
     }
 
     #[test]
-    fn eight_mods_and_unidentified_are_searched_separately() {
+    fn special_stones_are_searched_separately() {
         let mut w = stone([0; PROP_COUNT]);
         w.mods = Some(8);
         w.unidentified = true;
-        let q = QuerySpec::new(&w, 0.9, &Settings::default()).to_json("securable");
+        w.corrupted = true;
+        let settings = Settings { match_corrupted: true, listed_within: ListedWithin::Days3, ..Default::default() };
+        let q = QuerySpec::new(&w, 90, &settings).to_json(&settings, true);
+        let filters = &q["query"]["filters"];
         assert_eq!(q["query"]["stats"][0]["filters"][0]["value"]["min"], 8);
-        assert_eq!(q["query"]["filters"]["misc_filters"]["filters"]["identified"]["option"], "false");
+        assert_eq!(filters["misc_filters"]["filters"], json!({"identified": {"option": "false"}, "corrupted": {"option": "true"}}));
+        assert_eq!(filters["trade_filters"]["filters"], json!({"collapse": {"option": "true"}, "indexed": {"option": "3days"}}));
+        let off = Settings { match_eight_mods: false, ..Default::default() };
+        assert_eq!(QuerySpec::new(&w, 90, &off).to_json(&off, false)["query"]["stats"][0]["filters"], json!([]));
     }
 
     #[test]
     fn wider_query_covers_narrower_one() {
         let s = Settings::default();
-        let wide = QuerySpec::new(&stone([0, 20, 0, 0, 0]), 0.9, &s);
-        let narrow = QuerySpec::new(&stone([40, 30, 0, 0, 0]), 0.9, &s);
+        let wide = QuerySpec::new(&stone([0, 20, 0, 0, 0]), 90, &s);
+        let narrow = QuerySpec::new(&stone([40, 30, 0, 0, 0]), 90, &s);
         assert!(wide.covers(&narrow) && !narrow.covers(&wide));
-        let mut other_tier = narrow.clone();
-        other_tier.tier = 14;
+        let other_tier = QuerySpec { tier: 14, ..narrow.clone() };
         assert!(!wide.covers(&other_tier));
+    }
+
+    // ---- the whole search against a made-up market ----
+
+    #[derive(Default)]
+    struct FakeMarket {
+        listings: Vec<Listing>,
+        searches: usize,
+        fetches: usize,
+        /// The next fetch is refused, as if trade had forgotten the search.
+        forget: Cell<bool>,
+    }
+
+    impl Market for FakeMarket {
+        fn leagues(&mut self) -> Result<Vec<String>, TradeError> {
+            Ok(Vec::new())
+        }
+
+        fn search(&mut self, _: &str, query: &Value) -> Result<SearchResult, TradeError> {
+            self.searches += 1;
+            let filters = &query["query"]["filters"];
+            let min = |i: usize| filters["map_filters"]["filters"][PROPS[i].trade_filter]["min"].as_i64().unwrap_or(0) as i32;
+            let one_per_seller = filters["trade_filters"]["filters"]["collapse"]["option"] == "true";
+            let mut found: Vec<usize> =
+                (0..self.listings.len()).filter(|&n| (0..PROP_COUNT).all(|i| self.listings[n].values[i] >= min(i))).collect();
+            found.sort_by(|&a, &b| self.listings[a].amount.total_cmp(&self.listings[b].amount));
+            if one_per_seller {
+                let mut sellers = HashSet::new();
+                found.retain(|&n| sellers.insert(self.listings[n].seller.clone()));
+            }
+            let total = found.len() as u64;
+            Ok(SearchResult { id: "id".into(), ids: found.iter().take(100).map(usize::to_string).collect(), total })
+        }
+
+        fn fetch(&mut self, _: &str, ids: &[String]) -> Result<Vec<Listing>, TradeError> {
+            assert!(ids.len() <= 10);
+            self.fetches += 1;
+            if self.forget.replace(false) {
+                return Err(TradeError::Rejected("trade answered 404".into()));
+            }
+            Ok(ids.iter().map(|id| self.listings[id.parse::<usize>().unwrap()].clone()).collect())
+        }
+
+        fn rates(&mut self, _: &str) -> Result<Rates, TradeError> {
+            Ok(rates())
+        }
+    }
+
+    fn sellers(name: &str, count: usize, ex: f64, values: Values) -> Vec<Listing> {
+        (0..count).map(|i| Listing { values, ..listing(&format!("{name}{i}"), ex, "exalted") }).collect()
+    }
+
+    fn engine(listings: Vec<Listing>) -> Engine<FakeMarket> {
+        Engine::new(FakeMarket { listings, ..Default::default() })
+    }
+
+    fn price(engine: &mut Engine<FakeMarket>, values: Values) -> PriceResult {
+        engine.price(&stone(values), None, &Settings::default()).unwrap()
+    }
+
+    #[test]
+    fn rare_stones_are_compared_with_the_closest_ones() {
+        let same = sellers("same", 1, 100.0, [60, 0, 0, 0, 0]);
+        let close = sellers("close", 6, 80.0, [47, 0, 0, 0, 0]);
+        let weak = sellers("weak", 40, 5.0, [38, 0, 0, 0, 0]);
+        let mut e = engine([same, close, weak].concat());
+        let r = price(&mut e, [60, 0, 0, 0, 0]);
+        assert_eq!((r.estimate.price.unwrap().amount, r.stage, e.market.searches), (80, 1, 2));
+    }
+
+    #[test]
+    fn a_listing_left_out_can_come_back() {
+        let mut e = engine(sellers("s", 5, 10.0, [40, 0, 0, 0, 0]));
+        let mut r = price(&mut e, [40, 0, 0, 0, 0]);
+        for (account, count) in [("s0", 4), ("", 5)] {
+            r.estimate_again(&rates(), &Settings { account: account.into(), ..Settings::default() });
+            assert_eq!(r.estimate.comparables.len(), count);
+        }
+    }
+
+    #[test]
+    fn weaker_stones_do_not_lower_the_price() {
+        let values = [16, 0, 16, 16, 0];
+        let mut e = engine([sellers("weak", 5, 3.0, [13, 0, 13, 13, 0]), sellers("same", 10, 20.0, [15, 0, 15, 15, 0])].concat());
+        let r = price(&mut e, values);
+        assert_eq!(r.spec.mins, [14, 0, 14, 14, 0]);
+        assert_eq!(r.estimate.price.unwrap().amount, 20);
+        assert_eq!((e.market.searches, e.market.fetches), (1, 1));
+    }
+
+    #[test]
+    fn one_seller_with_many_stones_does_not_set_the_price() {
+        let values = [40, 20, 0, 0, 0];
+        let bulk = vec![Listing { values, ..listing("bulk", 5.0, "exalted") }; 60];
+        let mut e = engine([bulk, sellers("other", 60, 20.0, values)].concat());
+        let r = price(&mut e, values);
+        assert_eq!(r.estimate.price.unwrap().amount, 20);
+        assert_eq!((e.market.searches, e.market.fetches), (2, 2));
+        // The next similar stone already knows about the flood.
+        price(&mut e, values);
+        assert_eq!((e.market.searches, e.market.fetches), (2, 2));
+    }
+
+    #[test]
+    fn bait_does_not_use_up_the_sample() {
+        let values = [40, 20, 0, 0, 0];
+        let bait: Vec<Listing> = sellers("bait", 2, 1.0, values);
+        let twice = |l: Vec<Listing>| l.iter().flat_map(|l| [l.clone(), l.clone()]).collect::<Vec<_>>();
+        let mut e = engine([twice(bait), twice(sellers("fair", 30, 20.0, values))].concat());
+        let r = price(&mut e, values);
+        assert_eq!(r.estimate.confidence, Confidence::High);
+        assert_eq!(r.estimate.price.unwrap().amount, 20);
+    }
+
+    #[test]
+    fn a_wider_search_is_reused() {
+        let mut e = engine(sellers("s", 30, 20.0, [60, 40, 0, 0, 0]));
+        price(&mut e, [0, 20, 0, 0, 0]);
+        let r = price(&mut e, [40, 30, 0, 0, 0]);
+        assert_eq!((e.market.searches, e.market.fetches), (1, 1));
+        assert_eq!(r.total, None);
+        // The link still shows this stone's own conditions, not those of the wider search.
+        assert!(r.url.contains("map_iir"), "{}", r.url);
+    }
+
+    #[test]
+    fn nothing_is_searched_for_twice_when_everything_is_already_known() {
+        let mut e = engine(sellers("s", 3, 20.0, [60, 40, 0, 0, 0]));
+        price(&mut e, [0, 20, 0, 0, 0]);
+        let searches = e.market.searches;
+        let r = price(&mut e, [66, 20, 0, 0, 0]);
+        assert_eq!((e.market.searches, r.estimate.comparables.len()), (searches, 3));
+    }
+
+    #[test]
+    fn price_settings_apply_to_known_listings() {
+        let mut e = engine(sellers("s", 30, 20.0, [60, 40, 0, 0, 0]));
+        let mut r = price(&mut e, [60, 40, 0, 0, 0]);
+        let before = r.estimate.price.clone().unwrap().ex;
+        r.estimate_again(&rates(), &Settings { undercut: 30, ..Settings::default() });
+        assert!(r.estimate.price.unwrap().ex < before);
+    }
+
+    #[test]
+    fn conditions_are_loosened_only_when_allowed() {
+        let listings = [sellers("same", 1, 50.0, [60, 0, 0, 0, 0]), sellers("weaker", 9, 20.0, [46, 0, 0, 0, 0])].concat();
+        let mut e = engine(listings.clone());
+        let r = price(&mut e, [60, 0, 0, 0, 0]);
+        assert_eq!((r.spec.mins[0], r.estimate.comparables.len(), e.market.searches), (45, 10, 2));
+
+        let strict = Settings { widen_search: false, ..Default::default() };
+        let r = engine(listings).price(&stone([60, 0, 0, 0, 0]), None, &strict).unwrap();
+        assert_eq!((r.spec.mins[0], r.estimate.comparables.len()), (54, 1));
+    }
+
+    #[test]
+    fn hand_picked_minimums_are_used_as_they_are() {
+        let mut e = engine(sellers("s", 30, 20.0, [60, 40, 0, 0, 0]));
+        let r = e.price(&stone([60, 40, 0, 0, 0]), Some([33, 0, 0, 0, 0]), &Settings::default()).unwrap();
+        assert_eq!((r.spec.mins, e.market.searches), ([33, 0, 0, 0, 0], 1));
+    }
+
+    #[test]
+    fn a_forgotten_search_is_repeated_once() {
+        let values = [40, 0, 0, 0, 0];
+        let mut e = engine(sellers("s", 3, 20.0, values));
+        e.market.forget.set(true);
+        assert!(e.price(&stone(values), None, &Settings::default()).is_err());
+        assert!(e.cache.is_empty());
+
+        // Five suitable listings have been read, then the search expires.
+        let mut e = engine([sellers("weak", 5, 1.0, [34, 0, 0, 0, 0]), sellers("s", 30, 20.0, [60, 0, 0, 0, 0])].concat());
+        price(&mut e, [39, 0, 0, 0, 0]);
+        let before = e.market.searches;
+        e.market.forget.set(true);
+        let ten = Settings { sample: 10, ..Default::default() };
+        let r = e.price(&stone([39, 0, 0, 0, 0]), None, &ten).unwrap();
+        assert_eq!((r.estimate.comparables.len() >= 10, e.market.searches), (true, before + 1));
+    }
+
+    #[test]
+    fn another_league_does_not_reuse_listings() {
+        let mut e = engine(sellers("s", 30, 20.0, [40, 0, 0, 0, 0]));
+        price(&mut e, [40, 0, 0, 0, 0]);
+        let other = Settings { league: "Other".into(), ..Default::default() };
+        e.price(&stone([40, 0, 0, 0, 0]), None, &other).unwrap();
+        assert_eq!(e.market.searches, 2);
     }
 }
