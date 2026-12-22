@@ -61,11 +61,22 @@ impl Grid {
     }
 }
 
-/// A tab of the stash.
+/// A tab of the stash, or of the shop where the merchant sells the items of the player. The shop
+/// opens in the place of the stash.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tab {
     pub kind: StashTab,
     pub in_folder: bool,
+    pub in_shop: bool,
+}
+
+impl Tab {
+    /// Every tab of the shop is a normal one, and all of them are in a folder called Shop.
+    pub const SHOP: Self = Self { kind: StashTab::Normal, in_folder: true, in_shop: true };
+
+    pub fn new(kind: StashTab, in_folder: bool) -> Self {
+        Self { kind, in_folder, in_shop: false }
+    }
 }
 
 /// The tabs where the player keeps the waystones and the tablets. It may be the same one.
@@ -73,13 +84,16 @@ pub struct Tab {
 pub struct Tabs {
     pub waystones: Tab,
     pub tablets: Tab,
+    /// Items that have a price already lie in the shop, not in the stash.
+    pub shop: bool,
 }
 
 impl Tabs {
     pub fn of(settings: &Settings) -> Self {
         Self {
-            waystones: Tab { kind: settings.stash_tab, in_folder: settings.stash_folder },
-            tablets: Tab { kind: settings.tablet_tab, in_folder: settings.tablet_folder },
+            waystones: Tab::new(settings.stash_tab, settings.stash_folder),
+            tablets: Tab::new(settings.tablet_tab, settings.tablet_folder),
+            shop: settings.listed_in_shop,
         }
     }
 
@@ -90,6 +104,11 @@ impl Tabs {
         } else {
             self.waystones
         }
+    }
+
+    /// Everything that may be open.
+    pub fn all(&self) -> impl Iterator<Item = Tab> {
+        [self.waystones, self.tablets].into_iter().chain(self.shop.then_some(Tab::SHOP))
     }
 }
 
@@ -126,6 +145,8 @@ pub struct Layout {
     top: f32,
     right: f32,
     unit: f32,
+    /// The right edge of what belongs to the stash, in units.
+    end: f32,
     inventory: Grid,
     /// `None` when the player wants no prices there.
     stash: Option<Grid>,
@@ -146,7 +167,9 @@ impl Layout {
             StashTab::Normal => Some(grid(left + 25.0 * unit, 186.7 + folder, 700.0 / 9.0, 12, 12)),
             StashTab::Quad => Some(grid(left + 25.0 * unit, 186.7 + folder, 350.0 / 9.0, 24, 24)),
         };
-        Self { game, left, top, right, unit, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash }
+        // The shop has no list of its tabs.
+        let end = if tab.in_shop { PANEL } else { TAB_LIST };
+        Self { game, left, top, right, unit, end, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash }
     }
 
     pub fn grid(&self, container: Container) -> Option<&Grid> {
@@ -175,7 +198,7 @@ impl Layout {
         }
         match self.stash {
             Some(_) if from_right < PANEL => Target::Nothing,
-            Some(_) if from_left >= TAB_LIST => Target::World,
+            Some(_) if from_left >= self.end => Target::World,
             Some(_) if from_left >= PANEL => Target::Tabs,
             Some(stash) if y < stash.top => Target::Tabs,
             _ => Target::Nothing,
@@ -190,11 +213,11 @@ pub(super) mod tests {
     pub const FULL_HD: Area = Area { left: 0, top: 0, width: 1920, height: 1080 };
 
     pub fn of(game: Area, kind: StashTab) -> Layout {
-        Layout::of(game, Tab { kind, in_folder: false })
+        Layout::of(game, Tab::new(kind, false))
     }
 
     pub fn layout(game: Area, kind: StashTab, in_folder: bool) -> (Layout, Grid) {
-        let layout = Layout::of(game, Tab { kind, in_folder });
+        let layout = Layout::of(game, Tab::new(kind, in_folder));
         (layout, *layout.grid(Container::Stash).unwrap())
     }
 
@@ -232,6 +255,26 @@ pub(super) mod tests {
             assert!(near, "{found:?} for {tab:?} at {width}x{height}");
         }
         assert!(of(FULL_HD, StashTab::Off).grid(Container::Stash).is_none());
+    }
+
+    #[test]
+    fn the_shop_is_where_it_was_measured() {
+        // On a part of a screenshot that was made smaller, so the game begins outside of it.
+        let game = Area { left: -6, top: -7, width: 1444, height: 812 };
+        let layout = Layout::of(game, Tab::SHOP);
+        let whole = layout.grid(Container::Stash).unwrap().whole();
+        let found = [whole.left, whole.top, whole.left + whole.width, whole.top + whole.height];
+        assert!(found.iter().zip([7, 115, 481, 589]).all(|(found, seen)| (found - seen).abs() <= 1), "{found:?}");
+        for (x, y, target) in [
+            (156, 75, Target::Tabs),    // the shop
+            (267, 103, Target::Tabs),   // one of its tabs
+            (466, 44, Target::Tabs),    // the cross that closes it
+            (390, 666, Target::Search), // the search field
+            (520, 300, Target::World),  // nothing stands beside it
+        ] {
+            assert_eq!(layout.target(x, y), target, "{x}, {y}");
+        }
+        assert_eq!(of(game, StashTab::Normal).target(520, 300), Target::Tabs);
     }
 
     #[test]

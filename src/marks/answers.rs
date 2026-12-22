@@ -15,13 +15,15 @@ pub struct Known {
     pub is_tablet: bool,
     /// Hardly any other item reads the same, so it tells which tab of the stash is open.
     pub is_distinct: bool,
+    /// It has a price already, so it is for sale.
+    pub is_listed: bool,
 }
 
 impl Known {
     pub fn of(entry: &Entry) -> Self {
         let item = &entry.item;
         let is_distinct = matches!(item.rarity, Rarity::Magic | Rarity::Rare) && !item.unidentified;
-        Self { id: entry.id, is_tablet: item.tablet().is_some(), is_distinct }
+        Self { id: entry.id, is_tablet: item.tablet().is_some(), is_distinct, is_listed: item.note.is_some() }
     }
 }
 
@@ -70,7 +72,7 @@ mod tests {
     use super::*;
 
     fn waystone(id: u64) -> Known {
-        Known { id, is_tablet: false, is_distinct: true }
+        Known { id, is_tablet: false, is_distinct: true, is_listed: false }
     }
 
     #[test]

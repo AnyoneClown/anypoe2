@@ -88,6 +88,8 @@ pub struct Settings {
     /// The same for the tab with the tablets.
     pub tablet_tab: StashTab,
     pub tablet_folder: bool,
+    /// Items that have a price already lie in the shop of the merchant, not in the stash.
+    pub listed_in_shop: bool,
     /// The key that opens the inventory in the game.
     pub inventory_key: String,
     /// Modifiers to warn about, with `#` in place of the numbers.
@@ -145,6 +147,7 @@ impl Default for Settings {
             stash_folder: false,
             tablet_tab: StashTab::Normal,
             tablet_folder: false,
+            listed_in_shop: true,
             inventory_key: "I".into(),
             warn_mods: BTreeSet::new(),
             hotkey_add: "Ctrl+Q".into(),

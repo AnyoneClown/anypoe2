@@ -35,19 +35,23 @@ struct Keys {
     down: [bool; WATCHED],
 }
 
-const WATCHED: usize = 5 + ARROWS.len() + WALK.len();
+/// The inventory key, Escape, Enter, F and the two buttons of the mouse come before the others.
+const SINGLE: usize = 6;
+const WATCHED: usize = SINGLE + ARROWS.len() + WALK.len();
 const ARROWS: [u16; 4] = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN];
 /// The usual keys that move the character, and the one for the dodge roll.
 const WALK: [u16; 5] = [b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, VK_SPACE];
 
 impl Keys {
     /// Which of the keys have been pressed since the last call: the inventory key, Escape, Enter, F,
-    /// the left mouse button, `ARROWS` and `WALK`.
+    /// the left and the right mouse button, `ARROWS` and `WALK`.
     fn pressed(&mut self) -> [bool; WATCHED] {
         let mut keys = [0; WATCHED];
-        keys[..5].copy_from_slice(&[self.inventory as u16, VK_ESCAPE, VK_RETURN, b'F' as u16, click_button()]);
-        keys[5..5 + ARROWS.len()].copy_from_slice(&ARROWS);
-        keys[5 + ARROWS.len()..].copy_from_slice(&WALK);
+        let [left, right] = buttons();
+        let single = [self.inventory as u16, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
+        for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(WALK)) {
+            *slot = key;
+        }
         let state = keys.map(|key| unsafe { GetAsyncKeyState(key as i32) });
         let down = state.map(|s| s < 0);
         let before = std::mem::replace(&mut self.down, down);
@@ -60,12 +64,13 @@ fn is_held(key: u16) -> bool {
     unsafe { GetAsyncKeyState(key as i32) < 0 }
 }
 
-/// `GetAsyncKeyState` reports the buttons as they are on the mouse, whatever they mean to Windows.
-fn click_button() -> u16 {
+/// The buttons for a left and a right click. `GetAsyncKeyState` reports them as they are on the mouse,
+/// whatever they mean to Windows.
+fn buttons() -> [u16; 2] {
     if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
-        VK_RBUTTON
+        [VK_RBUTTON, VK_LBUTTON]
     } else {
-        VK_LBUTTON
+        [VK_LBUTTON, VK_RBUTTON]
     }
 }
 
@@ -95,24 +100,13 @@ impl Prices {
         Some(Layout::of(game_area()?, self.marks.tab()))
     }
 
-    /// What was copied at which place of the screen. Returns `false` when a waystone or a tablet lies
-    /// above the cells of the stash: then the player has chosen the wrong kind of tab.
+    /// What was copied at which place of the screen. Returns `false` when the settings of the tabs
+    /// must be wrong.
     pub fn put(&mut self, places: &[(POINT, Item)]) -> bool {
         let Some(game) = game_area() else { return true };
         let mut fits = true;
         for (point, item) in places {
-            let tab = if let Item::Known(known) = item { self.tabs.holding(known.is_tablet) } else { self.marks.tab() };
-            match (Layout::of(game, tab).target(point.x, point.y), item) {
-                (Target::Cell(container, cell), Item::Known(known)) => {
-                    if container == Container::Stash {
-                        self.marks.open_tab(tab);
-                    }
-                    self.marks.put(container, cell, (point.x, point.y), *known);
-                }
-                (Target::Cell(container, cell), Item::Other) => self.marks.put_other(container, cell),
-                (Target::Tabs, Item::Known(_)) => fits = false,
-                _ => {}
-            }
+            fits &= self.marks.put_at(game, &self.tabs, (point.x, point.y), *item);
         }
         fits
     }
@@ -125,8 +119,8 @@ impl Prices {
     /// Follows the keys and the mouse. The game must be the active window.
     pub fn follow(&mut self) {
         let pressed = self.keys.pressed();
-        let [inventory, escape, enter, f, click, ..] = pressed;
-        let (arrows, walk) = pressed[5..].split_at(ARROWS.len());
+        let [inventory, escape, enter, f, click, right_click, ..] = pressed;
+        let (arrows, walk) = pressed[SINGLE..].split_at(ARROWS.len());
         let (ctrl, alt) = (is_held(VK_CONTROL), is_held(VK_MENU));
         let windows = is_held(VK_LWIN) || is_held(VK_RWIN);
         let alone = !ctrl && !alt && !windows;
@@ -142,12 +136,15 @@ impl Prices {
         if click {
             self.on_click(ctrl);
         }
+        if let Some(target) = right_click.then(|| self.under_cursor(self.marks.tab())).flatten() {
+            self.marks.on_shop_click(target, Instant::now());
+        }
     }
 
     fn on_click(&mut self, ctrl: bool) {
         let open = self.marks.tab();
         let Some(target) = self.under_cursor(open) else { return };
-        for tab in [self.tabs.waystones, self.tabs.tablets].into_iter().filter(|tab| *tab != open) {
+        for tab in self.tabs.all().filter(|tab| *tab != open) {
             if let Some(Target::Cell(Container::Stash, cell)) = self.under_cursor(tab) {
                 self.marks.on_unknown_click(tab, cell, ctrl);
             }
@@ -157,7 +154,7 @@ impl Prices {
 
     /// The game has become the active window. If this was done with a click, the game gets it too.
     pub fn on_return(&mut self) {
-        if is_held(click_button()) {
+        if is_held(buttons()[0]) {
             self.on_click(is_held(VK_CONTROL));
         }
     }

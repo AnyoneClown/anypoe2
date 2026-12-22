@@ -350,7 +350,7 @@ impl SettingsPage {
         switch(
             ui,
             "Write prices over the items",
-            "Everything you price in the inventory or in the stash gets a frame with its price, so that you can list the items one after another.",
+            "Everything you price in the inventory, in the stash or in your shop gets a frame with its price, so that you can list the items one after another.",
             &mut d.price_marks,
         );
         if d.price_marks {
@@ -363,6 +363,12 @@ impl SettingsPage {
             field(ui, "Tab with the tablets", "It may be the same one, unless that is the special tab for waystones");
             let usual: Vec<_> = StashTab::ALL.iter().copied().filter(|(tab, _)| *tab != StashTab::Waystones).collect();
             stash_tab(ui, &usual, &mut d.tablet_tab, &mut d.tablet_folder);
+            switch(
+                ui,
+                "Listed items are in the shop",
+                "What has a price already gets its frame in the window of the merchant. Turn this off if you sell from tabs of the stash.",
+                &mut d.listed_in_shop,
+            );
             field(ui, "Inventory key", "The same as in the game: the prices are hidden together with the inventory, also by Escape");
             self.hotkey_field(ui, INVENTORY_KEY, false);
         } else {

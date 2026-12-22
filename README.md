@@ -32,7 +32,7 @@ If the game runs as administrator, start this program as administrator too.
 
 ![Waystones in an inventory, each with a frame, its price and the picture of the currency](docs/inventory.png)
 
-Everything you price in your inventory or in the stash gets a frame with the price to list it for, so you can put the items up for sale one after another without looking at the list. Clicks go through to the game.
+Everything you price in your inventory, in the stash or in your shop gets a frame with the price to list it for, so you can put the items up for sale one after another without looking at the list. Clicks go through to the game.
 
 | Frame | Meaning |
 | --- | --- |
@@ -41,12 +41,14 @@ Everything you price in your inventory or in the stash gets a frame with the pri
 | red, `?` | no price was found |
 | green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
 
-The tabs of the stash have different cells, so choose on the **Panel** tab of the settings in which one you keep the waystones and in which one the tablets: **Waystone** (only for waystones), **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their items, correct this and they move to the right places; an item that got no frame has to be priced once more. Only your own inventory and stash are supported, not the window of a merchant.
+The tabs of the stash have different cells, so choose on the **Panel** tab of the settings in which one you keep the waystones and in which one the tablets: **Waystone** (only for waystones), **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their items, correct this and they move to the right places; an item that got no frame has to be priced once more.
+
+The shop of the merchant who sells your items opens in the place of the stash, but its cells are not those of the special tabs. The program recognises it by the items: what is for sale is copied together with its price. If you sell from tabs of the stash, turn off **Listed items are in the shop**. An item without a price gets its frame in the shop only while the program knows that the shop is open, so begin with one that has a price.
 
 The program never looks at the screen, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed:
 
 - **I** and Escape hide the prices. **I**, the next item you price, or Ctrl+click on one that has a price shows those in the inventory again. If you open the inventory with another key, set it on the **Panel** tab.
-- A click above the cells of the stash or on the list of its tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced items, and all its prices return. Only an item with modifiers tells which tab it is: plain ones and unique tablets often read the same. This takes no new search while the price is fresh. An item you have clicked or changed in the meantime has to be priced again.
+- A click above the cells of the stash or the shop, or on the list of the tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced items, and all its prices return. Only an item with modifiers tells which tab it is: plain ones and unique tablets often read the same. This takes no new search while the price is fresh. An item you have clicked or changed in the meantime has to be priced again.
 - After you have priced something in the stash, a click into the world, W, A, S, D or Space hides everything, because the game closes the stash and the inventory when you walk away.
 - Letters do not count while you write in the chat or search the stash.
 

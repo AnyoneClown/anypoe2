@@ -277,9 +277,13 @@ fn main() {
             checks.check("an item outside the inventory gets no price over it", !is_shown(false) && !is_shown(true));
 
             // The same item lies in the third cell of the second line.
-            let is_tablet = item::parse(&game.item).expect("the file has no item").tablet().is_some();
-            let kind = if is_tablet { StashTab::Normal } else { StashTab::Waystones };
-            let layout = Layout::of(Area { left: x, top: y, width: w, height: h }, Tab { kind, in_folder: false });
+            let item = item::parse(&game.item).expect("the file has no item");
+            let tab = match item.tablet() {
+                _ if item.note.is_some() => Tab::SHOP,
+                Some(_) => Tab::new(StashTab::Normal, false),
+                None => Tab::new(StashTab::Waystones, false),
+            };
+            let layout = Layout::of(Area { left: x, top: y, width: w, height: h }, tab);
             let find = |container, cell: Cell| {
                 let grid = layout.grid(container).unwrap();
                 let (whole, cell) = (grid.whole(), grid.place(cell));

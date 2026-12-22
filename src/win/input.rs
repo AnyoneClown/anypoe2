@@ -416,7 +416,9 @@ impl Input {
             let fits = self.prices.put(&matched(&presses, &answers));
             self.update_prices(game_is_active());
             if !fits && !std::mem::replace(&mut self.warned_about_tab, true) {
-                self.show_answer(Some("No price here: set the kind of your stash tab in Settings, Panel"));
+                self.show_answer(Some(
+                    "No price here: set your stash tab in Settings, Panel. In the shop, begin with an item that has a price.",
+                ));
             }
         }
         // An item that was on the clipboard before is not worth restoring.

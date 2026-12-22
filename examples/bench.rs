@@ -201,7 +201,7 @@ fn main() {
         // What happens 33 times a second during the game.
         let game = Area { left: 0, top: 0, width: 2560, height: 1440 };
         let mut marks = Marks::default();
-        let tab = Tab { kind: StashTab::Quad, in_folder: false };
+        let tab = Tab::new(StashTab::Quad, false);
         marks.open_tab(tab);
         for (i, entry) in shared.lock().entries.iter().enumerate() {
             marks.put(Container::Stash, (i as i32 % 24, i as i32 / 24), (0, 0), Known::of(entry));
@@ -220,7 +220,7 @@ fn main() {
         draw(&format!("the prices over the stash, {count} items"), grid, stamps);
     }
     // Large cells: an inventory on a 4K screen.
-    let layout = Layout::of(Area { left: 0, top: 0, width: 3840, height: 2160 }, Tab { kind: StashTab::Off, in_folder: false });
+    let layout = Layout::of(Area { left: 0, top: 0, width: 3840, height: 2160 }, Tab::new(StashTab::Off, false));
     let grid = layout.grid(Container::Inventory).unwrap();
     let stamps: Vec<Stamp> = (0..60)
         .map(|i| Stamp {

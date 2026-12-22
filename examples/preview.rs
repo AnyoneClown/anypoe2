@@ -81,7 +81,7 @@ fn save(path: &str, width: u32, height: u32, rgba: &[u8]) {
 /// The prices over an inventory or a tab of the stash. The one in the game belongs to Grinding Gear Games, so this one is
 /// only a plain grid with stones.
 fn cells(output: &str, height: i32, kind: StashTab) {
-    let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, Tab { kind, in_folder: false });
+    let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, Tab::new(kind, false));
     let container = if kind == StashTab::Off { Container::Inventory } else { Container::Stash };
     let grid = layout.grid(container).unwrap();
     let whole = grid.whole();
