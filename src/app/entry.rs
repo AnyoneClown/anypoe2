@@ -1,0 +1,134 @@
+//! One item of the list and what is known about its price.
+
+use crate::item::{Item, Limits, Measure};
+use crate::pricing::{Conditions, PriceResult, CACHE_TIME};
+use crate::settings::Settings;
+use std::time::Instant;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Pending,
+    Working,
+    Done,
+    Failed(String),
+}
+
+pub struct Entry {
+    pub id: u64,
+    pub item: Item,
+    pub status: Status,
+    /// Stays visible while the item is being priced again.
+    pub result: Option<PriceResult>,
+    pub priced_at: Option<Instant>,
+    /// Search limits chosen by hand.
+    pub custom: Option<Limits>,
+    /// Those of them whose modifiers have been left out of every search since then.
+    pub(super) left_out: Limits,
+    /// What the result was found with.
+    conditions: Option<Conditions>,
+    /// Those are no longer the conditions that are set. The interface asks for it in every frame,
+    /// so it is worked out only when something it depends on changes; see `check_conditions`.
+    outdated: bool,
+    /// Grows when the item is queued again; the answer to the previous request is then dropped.
+    pub(super) version: u64,
+    pub(super) attempts: usize,
+    /// The queue does not touch the item before this moment.
+    pub(super) not_before: Option<Instant>,
+}
+
+impl Entry {
+    pub(super) fn new(id: u64, item: Item) -> Self {
+        Self {
+            id,
+            item,
+            status: Status::Pending,
+            result: None,
+            priced_at: None,
+            custom: None,
+            left_out: Limits::new(),
+            conditions: None,
+            outdated: false,
+            version: 0,
+            attempts: 0,
+            not_before: None,
+        }
+    }
+
+    pub fn is_queued(&self) -> bool {
+        matches!(self.status, Status::Pending | Status::Working)
+    }
+
+    /// The suggested price in Exalted Orbs.
+    pub fn price_ex(&self) -> Option<f64> {
+        Some(self.result.as_ref()?.estimate.price.as_ref()?.ex)
+    }
+
+    pub(super) fn queue(&mut self) {
+        self.status = Status::Pending;
+        self.version += 1;
+        self.attempts = 0;
+        self.not_before = None;
+    }
+
+    /// Writes a price down, and what it was found with.
+    pub fn set_result(&mut self, result: PriceResult, conditions: Conditions, settings: &Settings) {
+        self.priced_at = Some(result.found_at);
+        self.result = Some(result);
+        self.conditions = Some(conditions);
+        self.check_conditions(settings);
+    }
+
+    pub(super) fn forget_result(&mut self) {
+        self.result = None;
+        self.conditions = None;
+        self.outdated = false;
+    }
+
+    /// Has to be called after every change of the settings, of the item or of its own limits.
+    pub(super) fn check_conditions(&mut self, settings: &Settings) {
+        let now = || Conditions::new(&self.item, self.custom.as_deref(), settings);
+        self.outdated = self.conditions.as_ref().is_some_and(|found_with| *found_with != now());
+    }
+
+    /// A modifier that has just been left out is not needed by the limits chosen by hand either,
+    /// until it is taken back. It can also be turned on again for one tablet only.
+    pub(super) fn follow_settings(&mut self, old: &Settings, new: &Settings) {
+        let (back, left_out): (Limits, Limits) = std::mem::take(&mut self.left_out).into_iter().partition(|(m, _)| new.compares(*m));
+        self.left_out = left_out;
+        if !back.is_empty() {
+            self.custom.get_or_insert_default().extend(back);
+        }
+        let Some(custom) = &mut self.custom else { return };
+        let is_left_out = |m: Measure| m.stat().is_some() && old.compares(m) && !new.compares(m);
+        let (out, mut kept): (Limits, Limits) = std::mem::take(custom).into_iter().partition(|(m, _)| is_left_out(*m));
+        kept.sort_unstable();
+        // With nothing left of them, the automatic limits are better than none at all.
+        self.custom = (out.is_empty() || !kept.is_empty()).then_some(kept);
+        self.left_out.extend(out);
+    }
+
+    fn is_old(&self) -> bool {
+        self.priced_at.is_none_or(|at| at.elapsed() >= CACHE_TIME)
+    }
+
+    /// The price was found with conditions that are no longer set.
+    pub fn is_outdated(&self) -> bool {
+        self.outdated
+    }
+
+    /// A new search can tell something new about this item.
+    pub fn needs_search(&self) -> bool {
+        !self.is_queued() && (matches!(self.status, Status::Failed(_)) || self.is_old() || self.outdated)
+    }
+}
+
+/// `3 waystones`, `1 tablet`, or `5 items` when there are both.
+pub fn count<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
+    let nouns: Vec<&str> = entries.into_iter().map(|e| e.item.noun()).collect();
+    let noun = nouns.first().copied().unwrap_or("item");
+    plural(nouns.len(), if nouns.iter().all(|n| *n == noun) { noun } else { "item" })
+}
+
+pub fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}

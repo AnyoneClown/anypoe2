@@ -1,27 +1,28 @@
 //! Draws the panel with made-up data and saves a picture of it:
 //! `cargo run --example preview -- list picture.png`
 //!
-//! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`, `problems`,
-//! `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. The options after the file name are
-//! `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as `s125`, and `orbs` for the
-//! real pictures of the currencies, or `orbs=folder` for those saved as `chaos.png` and so on.
+//! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
+//! `problems`, `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. After `tablets-`, the
+//! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
+//! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
+//! `s125`, `n2` to select the second item, and `orbs` for the real pictures, or `orbs=folder` for
+//! those saved as `chaos.png`, `Breach_Tablet.png` and so on.
 //!
-//! `live picture.png stone1.txt stone2.txt` prices real waystones from text files first.
+//! `live picture.png stone.txt tablet.txt` prices real items from text files first.
 
 use eframe::egui::{self, Event, PointerButton, Pos2};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use waystone_pricer::{
     app::{run_worker, Shared, Status},
-    connection::{Health, Network, RouteStatus},
-    marks::{Area, Container, Label, Layout, Stamp, Tone},
-    parser::Values,
+    item::{Limits, Measure, Values},
+    marks::{Area, Container, Label, Layout, Stamp, Tab, Tone},
+    net::{Health, Network, RouteStatus, Usage},
+    pictures::set_pictures,
     pricing::{estimate, Conditions, PriceResult, QuerySpec},
-    ratelimit::Usage,
-    rates::Rates,
     settings::{Choice, Settings, StashTab, ThemeName},
-    trade::{unix_now, Icon, Listing, Market, TradeClient},
-    ui::{draw_stamps, set_pictures, App},
+    trade::{unix_now, Icon, Listing, Market, Rates, TradeClient},
+    ui::{draw_stamps, App},
     win::PANEL_WIDTH,
 };
 
@@ -79,9 +80,9 @@ fn save(path: &str, width: u32, height: u32, rgba: &[u8]) {
 
 /// The prices over an inventory or a tab of the stash. The one in the game belongs to Grinding Gear Games, so this one is
 /// only a plain grid with stones.
-fn cells(output: &str, height: i32, tab: StashTab) {
-    let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, tab, false);
-    let container = if tab == StashTab::Off { Container::Inventory } else { Container::Stash };
+fn cells(output: &str, height: i32, kind: StashTab) {
+    let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, Tab { kind, in_folder: false });
+    let container = if kind == StashTab::Off { Container::Inventory } else { Container::Stash };
     let grid = layout.grid(container).unwrap();
     let whole = grid.whole();
     let price = |amount: &str, currency: &str, tone| (Label { amount: amount.into(), currency: currency.into(), tone }, false);
@@ -154,7 +155,8 @@ fn stone(rarity: &str, name: &str, tier: i32, v: Values, extra: &str) -> String 
     format!("Item Class: Waystones\nRarity: {rarity}\n{name}\n--------\nRevives Available: 1\n{props}--------\nItem Level: 81\n--------\n{mods}{extra}")
 }
 
-type Example = (&'static str, &'static str, i32, Values, &'static str, &'static [(f64, &'static str)]);
+type Prices = &'static [(f64, &'static str)];
+type Example = (&'static str, &'static str, i32, Values, &'static str, Prices);
 
 const STONES: [Example; 9] = [
     ("Magic", "Fleeting", 12, [0, 11, 0, 0, 30], "", &[]),
@@ -201,48 +203,182 @@ const STONES: [Example; 9] = [
     ),
 ];
 
-/// `weaker`: most of the listings are worse than the waystones.
-fn fill(shared: &Shared, rates: &Rates, weaker: bool) {
+/// Rarity, name, type, uses, modifiers, the rest of the text, prices.
+type ExampleTablet = (&'static str, &'static str, &'static str, i32, &'static [&'static str], &'static str, Prices);
+
+const TABLETS: [ExampleTablet; 9] = [
+    ("Normal", "", "Temple Tablet", 10, &[], "", &[(1.0, "exalted"); 5]),
+    (
+        "Magic",
+        "Teeming Overseer Tablet of Hunting",
+        "Overseer Tablet",
+        10,
+        &["Map has 36(30-40)% increased Magic Monsters", "Map Bosses are Hunted by Azmeri Spirits"],
+        "",
+        &[(2.0, "exalted"), (3.0, "exalted"), (3.0, "exalted"), (5.0, "exalted")],
+    ),
+    (
+        "Unique",
+        "Season of the Hunt",
+        "Irradiated Tablet",
+        5,
+        &["Map Bosses are Hunted by Azmeri Spirits", "Map contains 3 additional Azmeri Spirits"],
+        "",
+        &[(3.0, "divine"), (3.0, "divine"), (4.0, "divine"), (4.0, "divine"), (5.0, "divine")],
+    ),
+    (
+        "Rare",
+        "Runic Monolith",
+        "Expedition Tablet",
+        8,
+        &["30(25-35)% increased Quantity of Expedition Logbooks dropped by Runic Monsters in Map", "Expeditions in Map have 3 Remnants"],
+        "",
+        &[],
+    ),
+    (
+        "Rare",
+        "Tainted Writ",
+        "Abyss Tablet",
+        10,
+        &["Abysses in Map spawn 25(20-30)% increased Monsters", "Map contains an additional Strongbox"],
+        "",
+        &[(40.0, "exalted"), (45.0, "exalted"), (45.0, "exalted"), (50.0, "exalted")],
+    ),
+    (
+        "Rare",
+        "Sacred Offering",
+        "Ritual Tablet",
+        3,
+        &[
+            "Rerolling Favours at Ritual Altars in Map costs 25(30-20)% reduced Tribute",
+            "Deferring Favours at Ritual Altars in Map costs 25(30-20)% reduced Tribute",
+        ],
+        "--------\nCorrupted\n",
+        &[(1.0, "chaos"), (4.0, "chaos"), (6.0, "chaos"), (15.0, "chaos")],
+    ),
+    (
+        "Rare",
+        "Planar Challenge",
+        "Delirium Tablet",
+        10,
+        &["7(5-7)% increased Pack Size in Map", "Delirium Fog in Map dissipates 25(30-20)% slower"],
+        "",
+        &[(20.0, "exalted"), (22.0, "exalted"), (25.0, "exalted"), (25.0, "exalted")],
+    ),
+    (
+        "Unique",
+        "Visions of Paradise",
+        "Ritual Tablet",
+        5,
+        &["Can Reroll Favours at Ritual Altars in your Maps twice as many times"],
+        "",
+        &[(1.0, "divine"); 5],
+    ),
+    (
+        "Rare",
+        "Otherworldly Passage",
+        "Breach Tablet",
+        7,
+        &[
+            "7(5-7)% increased Pack Size in Map",
+            "Map has 36(30-40)% increased Magic Monsters",
+            "Breach Hives in Map have 3 additional waves of Hiveborn Monsters",
+            "45% increased Quantity of Hiveblood found in Map",
+        ],
+        "--------\nNote: ~b/o 1 divine\n",
+        &[
+            (1.0, "exalted"),
+            (230.0, "exalted"),
+            (250.0, "exalted"),
+            (260.0, "exalted"),
+            (1.0, "divine"),
+            (1.0, "divine"),
+            (30.0, "chaos"),
+            (1.5, "divine"),
+            (2.0, "divine"),
+        ],
+    ),
+];
+
+fn tablet((rarity, name, base, uses, mods, extra, _): ExampleTablet) -> String {
+    let mods: String = mods.iter().map(|m| format!("{{ Prefix Modifier \"X\" (Tier: 1) }}\n{m}\n")).collect();
+    let name = if matches!(rarity, "Normal" | "Magic") { [name, base][name.is_empty() as usize].into() } else { format!("{name}\n{base}") };
+    format!("Item Class: Tablet\nRarity: {rarity}\n{name}\n--------\nItem Level: 81\n--------\n{{ Implicit Modifier }}\nAdds something to a Map\n{uses} uses remaining\n--------\n{mods}{extra}")
+}
+
+/// Adds an item. Most of its listings are worse than it if `weaker`, and none of them otherwise.
+fn add(shared: &Shared, rates: &Rates, text: &str, prices: Prices, weaker: bool) {
     let mut state = shared.lock();
     let settings = state.settings.clone();
-    let (percent, growth) = if weaker { (90, 1) } else { (100, 3) };
-    for (rarity, name, tier, values, extra, prices) in STONES {
-        assert!(state.add(&stone(rarity, name, tier, values, extra)));
-        let listings: Vec<Listing> = prices
-            .iter()
-            .enumerate()
-            .map(|(i, (amount, currency))| Listing {
-                seller: format!("Seller#{:04}", 1000 + i * 77),
-                amount: *amount,
-                currency: currency.to_string(),
-                indexed: Some(unix_now() - 700 * (i as i64 * i as i64 * 6 + 1)),
-                instant: i % 3 != 2,
-                corrupted: i % 2 == 0,
-                values: values.map(|v| if v > 0 { v * percent / 100 + i as i32 * growth } else { 0 }),
-            })
-            .collect();
-        let entry = &mut state.entries[0];
-        let status = match name {
-            "Hollow Path" => Status::Failed("trade answered 503".into()),
-            "Destiny Remnant" => Status::Pending,
-            _ => Status::Done,
+    assert!(state.add(text), "{text}");
+    let entry = &mut state.entries[0];
+    let missing = (weaker && entry.item.mod_lines.len() == 4) as usize;
+    let measures = entry.item.measures();
+    let value = |i: usize, (measure, value): &(Measure, i32)| {
+        let i = i as i32;
+        let near = match measure {
+            _ if *value == 0 || measure.is_flag() => *value,
+            Measure::Property(_) if weaker => value * 9 / 10 + i,
+            Measure::Property(_) => value + i * 3,
+            Measure::Uses => (value + i % 4).min(10),
+            Measure::Modifier(_) => {
+                let by = (i % 3 - weaker as i32) * (value.abs() / 10).min(3);
+                if measure.is_within(value + 1, *value) {
+                    value + by
+                } else {
+                    value - by
+                }
+            }
         };
-        if status == Status::Done {
-            entry.result = Some(PriceResult {
-                spec: QuerySpec::new(&entry.stone, percent, &settings),
-                own: values,
-                url: String::new(),
-                total: Some(462),
-                stage: weaker as usize,
-                estimate: estimate(&listings.iter().collect::<Vec<_>>(), &values, rates, &settings, weaker as usize),
-                listings,
-                found_at: Instant::now(),
-            });
-            entry.conditions = Some(Conditions::new(&entry.stone, None, &settings));
-            entry.priced_at = Some(Instant::now());
+        (*measure, near)
+    };
+    let listing = |(i, (amount, currency)): (usize, &(f64, &str))| Listing {
+        seller: format!("Seller#{:04}", 1000 + i * 77),
+        amount: *amount,
+        currency: currency.to_string(),
+        indexed: Some(unix_now() - 700 * (i as i64 * i as i64 * 6 + 1)),
+        instant: i % 3 != 2,
+        corrupted: i % 2 == 0,
+        // Some of them lack a modifier.
+        values: measures
+            .iter()
+            .filter(|(m, _)| missing == 0 || i % 3 != 1 || m.stat().is_none_or(|s| s.code != "MM"))
+            .map(|own| value(i, own))
+            .collect(),
+    };
+    let listings: Vec<Arc<Listing>> = prices.iter().enumerate().map(listing).map(Arc::new).collect();
+    let spec = QuerySpec::new(&entry.item, if weaker { 90 } else { 100 }, missing, &settings);
+    let own: Limits = measures.iter().copied().filter(|(measure, _)| spec.limit(*measure).is_some()).collect();
+    let stage = weaker as usize * (1 + missing);
+    let conditions = Conditions::new(&entry.item, None, &settings);
+    let result = PriceResult {
+        spec,
+        url: String::new(),
+        total: Some(462),
+        stage,
+        estimate: estimate(&listings, &own, rates, &settings, stage),
+        own,
+        listings,
+        found_at: Instant::now(),
+    };
+    entry.set_result(result, conditions, &settings);
+    entry.status = Status::Done;
+}
+
+fn fill(shared: &Shared, rates: &Rates, stones: &[Example], tablets: &[ExampleTablet], weaker: bool) {
+    for (rarity, name, tier, values, extra, prices) in stones {
+        add(shared, rates, &stone(rarity, name, *tier, *values, extra), prices, weaker);
+        let entry = &mut shared.lock().entries[0];
+        match *name {
+            "Hollow Path" => (entry.status, entry.result) = (Status::Failed("trade answered 503".into()), None),
+            "Destiny Remnant" => (entry.status, entry.result) = (Status::Pending, None),
+            _ => {}
         }
-        entry.status = status;
     }
+    for example in tablets {
+        add(shared, rates, &tablet(*example), example.6, weaker || example.4.len() == 4);
+    }
+    let mut state = shared.lock();
     state.waiting_until = Some(Instant::now() + Duration::from_secs(154));
     state.network = network(&[]);
 }
@@ -270,7 +406,9 @@ fn network(proxies: &[String]) -> Network {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().cloned().unwrap_or_else(|| "list".into());
+    let mode = args.first().map_or("list", |s| s.as_str());
+    let (tablets, mode) = mode.strip_prefix("tablets-").map_or((false, mode), |mode| (true, mode));
+    let mode = mode.to_string();
     let output = args.get(1).cloned().unwrap_or_else(|| "preview.png".into());
     let options = args.get(2..).unwrap_or_default();
     let number = |prefix: &str| options.iter().find_map(|o| o.strip_prefix(prefix)?.parse::<i32>().ok());
@@ -289,7 +427,7 @@ fn main() -> eframe::Result {
         let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
         let pictures = files.filter(|file| file.extension().is_some_and(|e| e == "png"));
         let icon = |file: std::path::PathBuf| Icon {
-            currency: file.file_stem().unwrap().to_string_lossy().into(),
+            name: file.file_stem().unwrap().to_string_lossy().replace('_', " "),
             png: std::fs::read(&file).unwrap(),
         };
         set_pictures(pictures.map(icon).collect());
@@ -323,7 +461,11 @@ fn main() -> eframe::Result {
         shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
         shared.lock().rates = Some(rates.clone());
         if mode != "empty" {
-            fill(&shared, &rates, mode == "weaker");
+            match (tablets, mode.as_str()) {
+                (true, "only") => fill(&shared, &rates, &[], &TABLETS, false),
+                (true, _) => fill(&shared, &rates, &STONES[4..], &TABLETS[2..], mode == "weaker"),
+                _ => fill(&shared, &rates, &STONES, &[], mode == "weaker"),
+            }
         }
         let network = network(&shared.lock().settings.proxies);
         shared.lock().network = network;
@@ -334,9 +476,17 @@ fn main() -> eframe::Result {
             state.waiting_until = Some(Instant::now() + Duration::from_secs(15));
             state.selected = Some(6);
         }
+        if let Some(n) = number("n") {
+            let mut state = shared.lock();
+            state.selected = state.entries.get(n as usize - 1).map(|entry| entry.id);
+        }
         if mode == "limits" {
             // Raises one limit and switches another one off; works with the usual size only.
-            clicks = vec![Pos2::new(81.0, 508.0), Pos2::new(230.0, 488.0)];
+            clicks = if tablets {
+                vec![Pos2::new(114.0, 508.0), Pos2::new(400.0, 440.0)]
+            } else {
+                vec![Pos2::new(81.0, 508.0), Pos2::new(230.0, 488.0)]
+            };
         }
     }
     let viewport =

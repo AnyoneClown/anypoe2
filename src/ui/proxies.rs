@@ -6,8 +6,8 @@ use super::theme::{regular, theme};
 use super::widgets::{button, elided, icon_button, link, note, put, stroke, Icon, Tone, ROUND};
 use super::{format, Action};
 use crate::app::State;
-use crate::connection::{read_sources, Health, RouteStatus, Source, MOST_PROXIES, TOO_MANY};
-use crate::ratelimit::Usage;
+use crate::net::Usage;
+use crate::net::{read_sources, Health, RouteStatus, Source, MOST_PROXIES, TOO_MANY};
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Margin, Rect, RichText, Sense, StrokeKind, Ui};
 use std::time::Instant;
 

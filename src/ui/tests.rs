@@ -2,14 +2,18 @@
 
 use super::*;
 use crate::app::Status;
-use crate::connection::{Health, Network, RouteStatus};
+use crate::item::Measure;
+use crate::net::{Health, Network, RouteStatus, Usage};
 use crate::pricing::{estimate, Conditions, PriceResult, QuerySpec};
-use crate::ratelimit::Usage;
-use crate::rates::Rates;
-use crate::trade::{unix_now, Listing};
+use crate::settings::{Settings, Side, Sort};
+use crate::trade::{unix_now, Listing, Rates};
+use eframe::egui::pos2;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
 
 const SIZE: egui::Vec2 = vec2(460.0, 820.0);
+
+/// Three modifiers that trade knows and one that it does not.
+const TABLET: &str = "Item Class: Tablet\nRarity: Rare\nPlanar Challenge\nBreach Tablet\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\nAdds an Otherworldly Breach to a Map\n7 uses remaining\n--------\n{ Prefix Modifier }\n20(15-25)% increased Pack Size in Map\n{ Prefix Modifier }\nRunic Monsters in your Maps are Duplicated\n{ Suffix Modifier }\nRerolling Favours at Ritual Altars in Map costs 20(30-20)% reduced Tribute\n{ Suffix Modifier }\nSomething that was added to the game yesterday\n";
 
 struct Screen {
     app: App,
@@ -48,25 +52,61 @@ impl Screen {
             indexed: Some(unix_now() - 60 * i as i64),
             instant: true,
             corrupted: false,
-            values: [42, 20, 0, 0, 0],
+            values: [42, 20, 0, 0, 0].into_iter().enumerate().map(|(i, value)| (Measure::Property(i), value)).collect(),
         };
-        let listings: Vec<Listing> = (0..12).map(listing).collect();
+        let listings: Vec<Arc<Listing>> = (0..12).map(listing).map(Arc::new).collect();
         let settings = state.settings.clone();
         let entry = &mut state.entries[0];
-        entry.result = Some(PriceResult {
-            spec: QuerySpec::new(&entry.stone, 100, &settings),
+        let conditions = Conditions::new(&entry.item, None, &settings);
+        let result = PriceResult {
+            spec: QuerySpec::new(&entry.item, 100, 0, &settings),
             url: String::new(),
             total: Some(12),
             stage: 0,
-            own: [0; 5],
-            estimate: estimate(&listings.iter().collect::<Vec<_>>(), &[0; 5], &rates, &settings, 0),
+            own: Vec::new(),
+            estimate: estimate(&listings, &[], &rates, &settings, 0),
             listings: listings.clone(),
-            found_at: std::time::Instant::now(),
-        });
-        entry.conditions = Some(Conditions::new(&entry.stone, None, &settings));
-        entry.priced_at = Some(Instant::now());
+            found_at: Instant::now(),
+        };
+        entry.set_result(result, conditions, &settings);
         entry.status = Status::Done;
         state.rates = Some(rates);
+        drop(state);
+        screen.wait();
+        screen
+    }
+
+    /// The same with a rare tablet on top, which has a price too.
+    fn with_tablet(settings: Settings) -> Self {
+        let mut screen = Self::with_stones(settings);
+        let mut state = screen.app.shared.lock();
+        assert!(state.add(TABLET));
+        let (rates, settings) = (state.rates.clone().unwrap(), state.settings.clone());
+        let entry = &mut state.entries[0];
+        let listing = |i: usize| Listing {
+            seller: format!("Seller {i}"),
+            amount: 20.0 + i as f64,
+            currency: "chaos".into(),
+            indexed: None,
+            instant: false,
+            corrupted: true,
+            values: entry.item.measures(),
+        };
+        let listings: Vec<Arc<Listing>> = (0..12).map(listing).map(Arc::new).collect();
+        let conditions = Conditions::new(&entry.item, None, &settings);
+        let result = PriceResult {
+            spec: QuerySpec::new(&entry.item, 90, 1, &settings),
+            own: Vec::new(),
+            url: String::new(),
+            total: Some(12),
+            stage: 1,
+            estimate: estimate(&listings, &[], &rates, &settings, 1),
+            listings,
+            found_at: Instant::now(),
+        };
+        entry.set_result(result, conditions, &settings);
+        // While anything is queued, the footer tells about that instead of the number of items.
+        state.entries.iter_mut().for_each(|entry| entry.status = Status::Done);
         drop(state);
         screen.wait();
         screen
@@ -131,6 +171,12 @@ impl Screen {
         self.press_button(pos, PointerButton::Primary);
     }
 
+    /// Points at something for long enough to see its hint.
+    fn hover(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        (0..20).for_each(|_| self.frame(Vec::new()));
+    }
+
     fn press_button(&mut self, pos: Pos2, button: PointerButton) {
         self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {
@@ -164,7 +210,7 @@ fn a_row_opens_and_closes_the_details() {
     assert_eq!(screen.state().selected, None);
     assert!(!screen.sees("Tier 15"));
     screen.click("Second Stone");
-    assert!(screen.sees("In the queue. The newest waystone is priced first."));
+    assert!(screen.sees("In the queue. The newest item is priced first."));
 }
 
 #[test]
@@ -175,7 +221,7 @@ fn a_removed_waystone_comes_back() {
     screen.click("Undo");
     assert!(screen.sees("Second Stone"));
     screen.click("Clear");
-    assert!(screen.sees("No waystones yet"));
+    assert!(screen.sees("Nothing to price yet"));
     screen.click("Undo");
     assert_eq!(screen.state().entries.len(), 3);
 }
@@ -191,7 +237,7 @@ fn limits_are_changed_by_hand() {
     screen.click_at(limit);
     screen.click("Search with these limits");
     let state = screen.state();
-    assert_eq!(state.entries[0].custom, Some([0, 20, 0, 0, 0]));
+    assert_eq!(state.entries[0].custom, Some(vec![(Measure::Property(1), 20)]));
     assert!(state.entries[0].is_queued());
 }
 
@@ -203,6 +249,117 @@ fn a_modifier_is_marked_as_dangerous() {
     assert!(screen.state().settings.warn_mods.contains("Monsters are #% Armoured"));
     screen.click("Monsters are 15% Armoured");
     assert!(screen.state().settings.warn_mods.is_empty());
+}
+
+#[test]
+fn a_tablet_shows_its_type_and_uses() {
+    let screen = Screen::with_tablet(Settings::default());
+    for text in ["Breach Tablet", "Planar Challenge", "Uses left", "≥ 6", "≥ 18%", "≤ −18%", "required", "With 2 of 3 modifiers", "4 items"]
+    {
+        assert!(screen.sees(text), "{text}");
+    }
+    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("7 uses  Pack Size 20%")));
+}
+
+#[test]
+fn the_list_shows_one_type_at_a_time() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    let all = screen.find("All");
+    // The chips after it are for the waystones and for the tablets.
+    let (stones, tablets) = (all + vec2(66.0, 0.0), all + vec2(132.0, 0.0));
+    screen.click_at(tablets);
+    assert!(!screen.sees("Second Stone") && screen.sees("Breach Tablet") && screen.sees("1 of 4 items"));
+    assert!(!screen.sees("Monster Rarity"), "the properties of waystones do not matter here");
+    screen.click_at(stones);
+    assert!(screen.sees("Second Stone") && !screen.sees("Planar Challenge") && screen.sees("3 of 4 items"));
+    // The same chip again brings everything back.
+    screen.click_at(stones);
+    assert!(screen.sees("Second Stone") && screen.sees("Breach Tablet") && screen.sees("4 items"));
+    screen.click_at(stones);
+    screen.click("All");
+    assert!(screen.sees("4 items"));
+}
+
+#[test]
+fn limits_of_a_tablet_are_changed_by_hand() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    let measures = screen.state().entries[0].item.measures();
+    let [uses, pack, reroll] = [0, 1, 3].map(|i| measures[i].0);
+    screen.click_at(screen.find("≥ 6") + vec2(28.0, 0.0));
+    assert!(screen.sees("≥ 7"));
+    let limit = screen.find("≤ −18%");
+    // It is alone in its line, so its plus is far away. More of what is reduced is worse.
+    screen.click_at(pos2(SIZE.x - 23.0, limit.y));
+    assert!(screen.sees("≤ −16%"));
+    // A modifier without a number is either needed or not.
+    screen.click("required");
+    assert!(!screen.sees("required"));
+    screen.click("any");
+    assert!(screen.sees("required"));
+    screen.click("required");
+    screen.click("Search with these limits");
+    assert_eq!(screen.state().entries[0].custom, Some(vec![(uses, 7), (pack, 18), (reroll, -16)]));
+    screen.click("Reset");
+    assert!(screen.sees("≤ −18%") && screen.sees("required") && !screen.sees("Reset"));
+}
+
+#[test]
+fn a_tablet_found_without_one_of_its_modifiers_says_so() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    assert!(screen.sees("With 2 of 3 modifiers"));
+    // The game says "reduced", and trade calls the same a negative increase.
+    screen.hover(screen.find("Reroll Cost"));
+    assert!(screen.sees("Rerolling Favours at Ritual Altars in Map costs 20% reduced Tribute"));
+    assert!(screen.sees("They may lack 1 of the modifiers."));
+    // Limits chosen by hand are what a listing must have.
+    screen.click_at(screen.find("≥ 6") + vec2(28.0, 0.0));
+    assert!(screen.sees("All of these will be needed"));
+    screen.click("Reset");
+    assert!(!screen.sees("All of these will be needed"));
+    // The listings that are left out do not hide it.
+    screen.state().entries[0].result.as_mut().unwrap().estimate.unknown_currency = 2;
+    screen.wait();
+    assert!(screen.sees("With 2 of 3 modifiers") && screen.sees("2 skipped"));
+}
+
+#[test]
+fn a_unique_tablet_that_is_not_known_says_so() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    let notice = "Compared with other unique ones";
+    for (name, known) in [("Visions of Paradise", true), ("Something New", false)] {
+        let text = format!("Item Class: Tablet\nRarity: Unique\n{name}\nRitual Tablet\n--------\n5 uses remaining\n");
+        assert!(screen.state().add(&text));
+        screen.wait();
+        assert_eq!((screen.sees(name), screen.sees(notice)), (true, !known), "{name}");
+    }
+}
+
+#[test]
+fn a_modifier_of_a_tablet_is_left_out_of_the_search() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    screen.click("Modifiers 4");
+    let line = "Rerolling Favours at Ritual Altars in Map costs 20% reduced Tribute";
+    screen.click(line);
+    assert!(screen.sees("left out"));
+    let settings = screen.state().settings.clone();
+    assert_eq!(settings.ignored_mods.len(), 1);
+    assert!(screen.state().entries[0].is_outdated());
+    // Trade does not know this one, and it is not a warning of the waystones either.
+    assert!(screen.sees("not on trade"));
+    screen.click("Something that was added to the game yesterday");
+    assert!(screen.state().settings.warn_mods.is_empty());
+
+    screen.open_settings("Search");
+    screen.size.y = 1400.0;
+    screen.wait();
+    assert!(screen.sees("Modifiers of tablets left out of the search"));
+    screen.click("Remove");
+    assert!(screen.state().settings.ignored_mods.is_empty());
+    screen.click("Save");
+    assert!(screen.state().settings.ignored_mods.is_empty(), "the page does not bring it back");
+    screen.click(line);
+    screen.click(line);
+    assert!(screen.state().settings.ignored_mods.is_empty());
 }
 
 #[test]
@@ -295,10 +452,10 @@ fn a_price_of_weaker_waystones_says_so() {
     let mut state = screen.state();
     let (rates, settings) = (state.rates.clone().unwrap(), state.settings.clone());
     let result = state.entries[0].result.as_mut().unwrap();
-    result.own = [43, 20, 0, 0, 0];
+    result.own = vec![(Measure::Property(0), 43), (Measure::Property(1), 20)];
     result.stage = 1;
-    let last = result.listings.last_mut().unwrap();
-    (last.values, last.amount) = (result.own, 60.0);
+    let last = Arc::make_mut(result.listings.last_mut().unwrap());
+    (last.values, last.amount) = (result.own.clone(), 60.0);
     result.estimate_again(&rates, &settings);
     drop(state);
     screen.wait();
@@ -314,7 +471,7 @@ fn a_price_of_weaker_waystones_says_so() {
 fn a_long_price_note_does_not_widen_the_details() {
     let mut screen = Screen::with_stones(Settings::default());
     let before = screen.find("Trade");
-    screen.state().entries[0].stone.note = Some("~price 1 greater-orb-of-transmutation and then some more words".into());
+    screen.state().entries[0].item.note = Some("~price 1 greater-orb-of-transmutation and then some more words".into());
     screen.wait();
     assert_eq!(screen.find("Trade").x, before.x);
 }
@@ -346,11 +503,12 @@ fn the_stone_stays_in_sight_when_its_price_moves_it() {
     let settings = state.settings.clone();
     let rates = state.rates.clone().unwrap();
     let result = |factor: f64| {
-        let listings: Vec<Listing> = listings.iter().map(|l| Listing { amount: l.amount * factor, ..l.clone() }).collect();
-        let estimate = estimate(&listings.iter().collect::<Vec<_>>(), &[0; 5], &rates, &settings, 0);
+        let times = |l: &Arc<Listing>| Arc::new(Listing { amount: l.amount * factor, ..Listing::clone(l) });
+        let listings: Vec<Arc<Listing>> = listings.iter().map(times).collect();
+        let estimate = estimate(&listings, &[], &rates, &settings, 0);
         PriceResult {
             spec: spec.clone(),
-            own: [0; 5],
+            own: Vec::new(),
             url: String::new(),
             total: None,
             stage: 0,
@@ -359,7 +517,7 @@ fn the_stone_stays_in_sight_when_its_price_moves_it() {
             found_at: Instant::now(),
         }
     };
-    for entry in state.entries.iter_mut().filter(|e| e.stone.name.starts_with("Dear")) {
+    for entry in state.entries.iter_mut().filter(|e| e.item.name.starts_with("Dear")) {
         (entry.status, entry.result) = (Status::Done, Some(result(5.0)));
     }
     assert!(state.add("Item Class: Waystones\nRarity: Rare\nCheap One\nWaystone (Tier 15)\n--------\nPack Size: +20%\n"));
@@ -403,7 +561,7 @@ fn a_panel_dragged_during_the_settings_can_be_put_back() {
 fn defaults_come_back_except_what_is_personal() {
     let warn_mods = std::collections::BTreeSet::from(["Monsters are #% Armoured".to_string()]);
     let personal = Settings { league: "Standard".into(), account: "Me".into(), warn_mods, ..Default::default() };
-    let changed = Settings { compare_by: vec!["pack".into()], sort: Sort::Tier, undercut: 10, ..personal.clone() };
+    let changed = Settings { compare_by: vec!["pack".into()], sort: Sort::Kind, undercut: 10, ..personal.clone() };
     let mut screen = Screen::with_stones(changed);
     screen.open_settings("Pricing");
     screen.click("Reset to defaults");
@@ -568,6 +726,18 @@ fn every_page_fits_in_every_look() {
             let mut pages = vec![screen.texts.clone()];
             screen.click("Modifiers 1");
             pages.push(screen.texts.clone());
+            // Every type of tablets, and the longest names of their modifiers.
+            for tablet in crate::item::table::types() {
+                assert!(screen.state().add(&TABLET.replace("Breach Tablet", tablet.name())));
+            }
+            screen.wait();
+            pages.push(screen.texts.clone());
+            let mut priced = Screen::with_tablet(screen.state().settings.clone());
+            priced.size.y = height;
+            priced.wait();
+            pages.push(priced.texts.clone());
+            priced.click("Modifiers 4");
+            pages.push(priced.texts.clone());
             for tab in ["Search", "Pricing", "Panel", "Hotkeys", "Proxies"] {
                 screen.open_settings(tab);
                 pages.push(screen.texts.clone());

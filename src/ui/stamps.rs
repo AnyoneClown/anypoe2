@@ -1,29 +1,65 @@
 //! Draws the prices over the inventory and the stash. Their windows are not egui's, because they
 //! have to be transparent and let clicks through, so the picture is made pixel by pixel.
+//!
+//! When a price arrives, all the others in the same window are still the same. So every cell is drawn
+//! once, kept, and only copied to its place after that; see [`StampPainter`].
 
 use super::format::currency_names;
-use super::orbs;
 use super::theme::{Theme, THEMES};
-use crate::marks::{Stamp, Tone};
+use crate::marks::{Label, Stamp, Tone};
+use crate::pictures::{self, pictures_version};
 use crate::settings::ThemeName;
 use ab_glyph::{point, Font, FontRef, Glyph, PxScale, ScaleFont};
 use eframe::egui::{Color32, ColorImage};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// A cell that was not needed this many times in a row is forgotten.
+const KEPT_FOR: u32 = 8;
+
 /// Pixels as Windows wants them: 0xAARRGGBB with the colours already multiplied by the alpha.
+#[derive(Default)]
 pub struct Picture {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
 }
 
+fn packed(color: Color32) -> u32 {
+    u32::from_be_bytes([color.a(), color.r(), color.g(), color.b()])
+}
+
+/// Puts a colour over a pixel.
+fn over(below: u32, color: u32) -> u32 {
+    let left = 255 - (color >> 24);
+    if left == 0 || below == 0 {
+        return color;
+    }
+    let mix = |shift: u32| ((((below >> shift) & 0xff) * left + 127) / 255 + ((color >> shift) & 0xff)).min(255) << shift;
+    mix(24) | mix(16) | mix(8) | mix(0)
+}
+
 impl Picture {
+    fn new(width: i32, height: i32) -> Self {
+        Self { width, height, pixels: vec![0; (width.max(0) * height.max(0)) as usize] }
+    }
+
+    /// The part of a row between two columns, as far as it is inside the picture.
+    fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [u32] {
+        if !(0..self.height).contains(&y) {
+            return &mut [];
+        }
+        let (left, right) = (left.clamp(0, self.width), right.clamp(0, self.width));
+        let start = (y * self.width) as usize;
+        &mut self.pixels[start + left as usize..start + right.max(left) as usize]
+    }
+
     fn blend(&mut self, x: i32, y: i32, color: Color32, coverage: f32) {
-        if !(0..self.width).contains(&x) || !(0..self.height).contains(&y) {
+        if coverage <= 0.0 {
             return;
         }
-        let pixel = &mut self.pixels[(y * self.width + x) as usize];
-        let coverage = coverage.clamp(0.0, 1.0);
+        let Some(pixel) = self.row(y, x, x.saturating_add(1)).first_mut() else { return };
+        let coverage = coverage.min(1.0);
         let left = 1.0 - coverage * color.a() as f32 / 255.0;
         let mix = |shift: u32, new: u8| {
             let old = (*pixel >> shift & 0xff) as f32;
@@ -34,36 +70,9 @@ impl Picture {
 
     /// From the left top corner up to, but not including, the right bottom one.
     fn fill(&mut self, [left, top, right, bottom]: [i32; 4], color: Color32) {
+        let color = packed(color);
         for y in top..bottom {
-            for x in left..right {
-                self.blend(x, y, color, 1.0);
-            }
-        }
-    }
-
-    /// Draws a picture in a square. Every pixel is the average of those it covers, or small pictures
-    /// would look ragged.
-    fn image(&mut self, image: &ColorImage, left: i32, top: i32, side: i32) {
-        let [width, height] = image.size;
-        // Which pixels of the original one pixel covers, and how much of each.
-        let covered = |at: i32, size: usize| {
-            let step = size as f32 / side as f32;
-            let (from, to) = (at as f32 * step, (at + 1) as f32 * step);
-            let last = (to.ceil() as usize).min(size);
-            (from as usize..last).map(move |i| (i, (to.min(i as f32 + 1.0) - from.max(i as f32)).max(0.0) / step))
-        };
-        for y in 0..side {
-            for x in 0..side {
-                let mut sum = [0.0; 4];
-                for (row, tall) in covered(y, height) {
-                    for (column, wide) in covered(x, width) {
-                        let pixel = image.pixels[row * width + column].to_array();
-                        sum.iter_mut().zip(pixel).for_each(|(sum, value)| *sum += value as f32 * tall * wide);
-                    }
-                }
-                let [r, g, b, a] = sum.map(|value| value.round() as u8);
-                self.blend(left + x, top + y, Color32::from_rgba_premultiplied(r, g, b, a), 1.0);
-            }
+            self.row(y, left, right).iter_mut().for_each(|pixel| *pixel = over(*pixel, color));
         }
     }
 
@@ -73,6 +82,47 @@ impl Picture {
         self.fill([left, top + width, left + width, bottom - width], color);
         self.fill([right - width, top + width, right, bottom - width], color);
     }
+
+    fn put(&mut self, other: &Picture, left: i32, top: i32) {
+        for (y, line) in (top..).zip(other.pixels.chunks_exact(other.width.max(1) as usize)) {
+            // What sticks out on the left does not fit into the row.
+            let line = &line[(-left).clamp(0, other.width) as usize..];
+            self.row(y, left, left + other.width).iter_mut().zip(line).for_each(|(pixel, color)| *pixel = over(*pixel, *color));
+        }
+    }
+}
+
+/// A picture with another size. Every pixel is the average of those it covers, or small pictures
+/// would look ragged.
+fn scaled(image: &ColorImage, side: i32) -> Picture {
+    // Which pixels of the original one pixel covers, and how much of each.
+    let covered = |size: usize| -> Vec<Vec<(usize, f32)>> {
+        let step = size as f32 / side as f32;
+        let one = |at: i32| {
+            let (from, to) = (at as f32 * step, (at + 1) as f32 * step);
+            let last = (to.ceil() as usize).min(size);
+            (from as usize..last).map(|i| (i, (to.min(i as f32 + 1.0) - from.max(i as f32)).max(0.0) / step)).collect()
+        };
+        (0..side).map(one).collect()
+    };
+    let [width, height] = image.size;
+    let (columns, rows) = (covered(width), covered(height));
+    let mut picture = Picture::new(side, side);
+    for (pixels, rows) in picture.pixels.chunks_exact_mut(side.max(1) as usize).zip(&rows) {
+        for (pixel, columns) in pixels.iter_mut().zip(&columns) {
+            let mut sum = [0.0; 4];
+            for (row, tall) in rows {
+                for (column, wide) in columns {
+                    let color = image.pixels[row * width + column].to_array();
+                    let share = tall * wide;
+                    sum.iter_mut().zip(color).for_each(|(sum, value)| *sum += value as f32 * share);
+                }
+            }
+            let [r, g, b, a] = sum.map(|value| value.round() as u8);
+            *pixel = packed(Color32::from_rgba_premultiplied(r, g, b, a));
+        }
+    }
+    picture
 }
 
 fn font() -> &'static FontRef<'static> {
@@ -98,18 +148,85 @@ fn letters(text: &str, size: f32, mut x: f32, baseline: f32) -> (Vec<Glyph>, f32
     (glyphs, x)
 }
 
-pub fn draw(width: i32, height: i32, stamps: &[Stamp], theme: ThemeName) -> Picture {
-    let theme = THEMES.iter().find(|t| t.name == theme).unwrap_or(&THEMES[0]);
-    let mut picture = Picture { width, height, pixels: vec![0; (width.max(0) * height.max(0)) as usize] };
-    for stamp in stamps {
-        draw_one(&mut picture, stamp, theme);
+/// One cell as it looks with one price.
+struct Cell {
+    taken: bool,
+    picture: Picture,
+    /// The number of the last drawing that needed it.
+    used: u32,
+}
+
+/// What everything drawn depends on besides the prices: the theme and the pictures known.
+type Look = (ThemeName, usize);
+
+/// Draws the prices of one window and remembers how each of them looks.
+#[derive(Default)]
+pub struct StampPainter {
+    look: Option<Look>,
+    /// The same price may be needed in cells that differ by a pixel, or both taken and not.
+    cells: HashMap<Label, Vec<Cell>>,
+    /// The orbs in the sizes needed.
+    orbs: HashMap<(String, i32), Picture>,
+    /// How many times it has drawn.
+    drawings: u32,
+}
+
+impl StampPainter {
+    /// `canvas` is what the window shows, row by row, and is as wide as `width`. Everything that was
+    /// on it disappears.
+    pub fn draw(&mut self, canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) {
+        let look = (theme, pictures_version());
+        if self.look != Some(look) {
+            *self = Self { look: Some(look), ..Self::default() };
+        }
+        self.drawings = self.drawings.wrapping_add(1);
+        let now = self.drawings;
+        let theme = THEMES.iter().find(|t| t.name == theme).unwrap_or(&THEMES[0]);
+        canvas.fill(0);
+        for stamp in stamps {
+            let known = self.cells.get_mut(&stamp.label);
+            let fits = |cell: &&mut Cell| {
+                (cell.taken, cell.picture.width, cell.picture.height) == (stamp.taken, stamp.area.width, stamp.area.height)
+            };
+            if let Some(cell) = known.and_then(|cells| cells.iter_mut().find(fits)) {
+                cell.used = now;
+                copy(canvas, width, stamp, &cell.picture);
+                continue;
+            }
+            let picture = draw_cell(stamp, theme, &mut self.orbs);
+            copy(canvas, width, stamp, &picture);
+            self.cells.entry(stamp.label.clone()).or_default().push(Cell { taken: stamp.taken, picture, used: now });
+        }
+        self.cells.retain(|_, cells| {
+            cells.retain(|cell| now.wrapping_sub(cell.used) < KEPT_FOR);
+            !cells.is_empty()
+        });
     }
+}
+
+/// The cells never overlap, so nothing has to be mixed.
+fn copy(canvas: &mut [u32], width: i32, stamp: &Stamp, cell: &Picture) {
+    let (left, right) = (stamp.area.left, stamp.area.left + cell.width);
+    if left < 0 || right > width || stamp.area.top < 0 || cell.width <= 0 {
+        return;
+    }
+    let rows = canvas.chunks_exact_mut(width as usize).skip(stamp.area.top as usize);
+    for (row, line) in rows.zip(cell.pixels.chunks_exact(cell.width as usize)) {
+        row[left as usize..right as usize].copy_from_slice(line);
+    }
+}
+
+/// The same for a picture that is needed only once.
+pub fn draw(width: i32, height: i32, stamps: &[Stamp], theme: ThemeName) -> Picture {
+    let mut picture = Picture::new(width, height);
+    StampPainter::default().draw(&mut picture.pixels, width, stamps, theme);
     picture
 }
 
-fn draw_one(picture: &mut Picture, stamp: &Stamp, t: &Theme) {
-    let (area, label) = (stamp.area, &stamp.label);
-    let size = area.height as f32;
+fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture>) -> Picture {
+    let (width, height, label) = (stamp.area.width, stamp.area.height, &stamp.label);
+    let mut picture = Picture::new(width, height);
+    let size = height as f32;
     let color = match label.tone {
         _ if stamp.taken => t.good,
         Tone::Sure => t.accent,
@@ -118,7 +235,7 @@ fn draw_one(picture: &mut Picture, stamp: &Stamp, t: &Theme) {
         Tone::Unknown => t.bad,
     };
     let edge = ((size * if stamp.taken { 0.06 } else { 0.036 }).round() as i32).max(1);
-    let outer = [area.left + 1, area.top + 1, area.left + area.width - 1, area.top + area.height - 1];
+    let outer = [1, 1, width - 1, height - 1];
     let [left, top, right, bottom] = outer;
     picture.fill([left, bottom - (size * 0.42).round() as i32, right, bottom], t.chrome.gamma_multiply(0.92));
     picture.frame(outer, edge, color);
@@ -127,7 +244,7 @@ fn draw_one(picture: &mut Picture, stamp: &Stamp, t: &Theme) {
 
     // The number and the orb on one line, as large as fits. The better orbs look like the usual ones,
     // so a letter is written for them, and without a picture the whole name.
-    let orb = orbs::picture(&label.currency);
+    let orb = pictures::picture(&label.currency);
     let name = currency_names(&label.currency).0;
     let unit = if orb.is_some() { name.split_once(' ').map_or("", |(letter, _)| letter) } else { name };
     let (big, small, side) = (size * 0.32, size * 0.22, if orb.is_some() { size * 0.38 } else { 0.0 });
@@ -143,7 +260,9 @@ fn draw_one(picture: &mut Picture, stamp: &Stamp, t: &Theme) {
     if let Some(orb) = orb {
         // Its middle is at the middle of the digits.
         let (side, middle) = (side * shrink, baseline - big * shrink * 0.35);
-        picture.image(&orb, (end + before_orb * shrink).round() as i32, (middle - side / 2.0).round() as i32, side.round() as i32);
+        let size = side.round() as i32;
+        let orb = orbs.entry((label.currency.clone(), size)).or_insert_with(|| scaled(&orb, size));
+        picture.put(orb, (end + before_orb * shrink).round() as i32, (middle - side / 2.0).round() as i32);
     }
     // Mixing the two up would be expensive, so Divine Orbs stand out.
     let ink = if label.currency == "divine" { t.accent } else { t.text };
@@ -152,6 +271,7 @@ fn draw_one(picture: &mut Picture, stamp: &Stamp, t: &Theme) {
         let corner = outline.px_bounds().min;
         outline.draw(|x, y, coverage| picture.blend(corner.x as i32 + x as i32, corner.y as i32 + y as i32, ink, coverage));
     }
+    picture
 }
 
 #[cfg(test)]
@@ -171,12 +291,12 @@ mod tests {
         let mut encoder = png::Encoder::new(&mut png, 64, 64);
         encoder.set_color(png::ColorType::Rgba);
         encoder.write_header().unwrap().write_image_data(&[255, 0, 0, 255].repeat(64 * 64)).unwrap();
-        Icon { currency: "red".into(), png }
+        Icon { name: "red".into(), png }
     }
 
     #[test]
     fn a_picture_takes_the_place_of_the_name() {
-        orbs::set_pictures(vec![red()]);
+        pictures::set_pictures(vec![red()]);
         let reds = |amount: &str, currency: &str| {
             let picture = draw(70, 70, &[stamp(amount, currency, 0, 70)], ThemeName::Ember);
             let places = (0..70 * 70).filter(|i| picture.pixels[*i as usize] == 0xffff0000).map(|i| (i % 70, i / 70));
@@ -192,11 +312,7 @@ mod tests {
 
     #[test]
     fn a_picture_keeps_its_light_at_any_size() {
-        let scaled = |pixels: Vec<Color32>, side: i32| {
-            let mut picture = Picture { width: side, height: side, pixels: vec![0; (side * side) as usize] };
-            picture.image(&ColorImage::new([64, 64], pixels), 0, 0, side);
-            picture.pixels
-        };
+        let scaled = |pixels: Vec<Color32>, side: i32| scaled(&ColorImage::new([64, 64], pixels), side).pixels;
         // The sides at which an edge falls inside a pixel, and those at which it does not.
         for side in [10, 13, 16, 27, 32, 40, 64, 80] {
             let plain = scaled(vec![Color32::from_rgba_premultiplied(100, 50, 20, 128); 64 * 64], side);
@@ -211,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_price_stays_in_its_cell() {
-        orbs::set_pictures(vec![red()]);
+        pictures::set_pictures(vec![red()]);
         for cell in [26, 35, 53, 105] {
             // The last one is made up for this test and has a picture.
             for (amount, currency) in [("2", "divine"), ("~1250", "exalted"), ("99", "perfect-chaos-orb"), ("…", ""), ("~1250", "red")] {

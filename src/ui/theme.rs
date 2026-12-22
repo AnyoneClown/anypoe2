@@ -1,11 +1,11 @@
 //! Colours, fonts and the common look of egui widgets.
 
-use crate::parser::Rarity;
+use crate::item::Rarity;
 use crate::pricing::Confidence;
 use crate::settings::ThemeName;
 use eframe::egui::{self, vec2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub struct Theme {
     pub name: ThemeName,
@@ -124,12 +124,29 @@ pub fn rarity_color(rarity: Rarity) -> Color32 {
     }
 }
 
+/// The colour of the sign on a tablet of this type.
+pub fn tablet_color(base: &str) -> Color32 {
+    rgb(match base {
+        "Abyss Tablet" => 0x86c95c,
+        "Breach Tablet" => 0xb277e8,
+        "Delirium Tablet" => 0xaab3e6,
+        "Expedition Tablet" => 0x6ea4dc,
+        "Irradiated Tablet" => 0xe0a349,
+        "Overseer Tablet" => 0xe8694c,
+        "Ritual Tablet" => 0xd24a5f,
+        "Temple Tablet" => 0xe58a80,
+        _ => 0xb0a99c,
+    })
+}
+
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    // Shared, or every text would allocate the name again.
+    static NAME: LazyLock<Arc<str>> = LazyLock::new(|| "semibold".into());
+    FontId::new(size, FontFamily::Name(NAME.clone()))
 }
 
 pub const SEMIBOLD: &[u8] = include_bytes!("../../assets/Exo2-SemiBold.ttf");
@@ -250,6 +267,13 @@ mod tests {
             }
             assert!(contrast(t.on_accent, t.accent) >= 4.5);
         }
+    }
+
+    #[test]
+    fn every_type_of_tablets_has_its_own_color() {
+        let colors: std::collections::HashSet<Color32> = crate::item::table::types().iter().map(|t| tablet_color(t.name())).collect();
+        assert_eq!(colors.len(), crate::item::table::types().len());
+        assert!(!colors.contains(&tablet_color("Another Tablet")));
     }
 
     #[test]

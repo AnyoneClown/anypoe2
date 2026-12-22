@@ -1,11 +1,21 @@
 //! Numbers, prices and times as people read them.
 
-use crate::rates::Rates;
+use crate::item::Measure;
+use crate::trade::Rates;
 
 /// At most one digit after the point, and none when it is zero.
 pub fn number(value: f64) -> String {
     let text = format!("{value:.1}");
     text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
+}
+
+/// The value of a property or a modifier: `29`, `+7%` of something is `7%`, and 25% less is `−25%`.
+pub fn measure(measure: Measure, value: i32) -> String {
+    if measure.is_flag() {
+        return "yes".into();
+    }
+    let percent = measure.stat().is_some_and(|s| s.text.contains("#%"));
+    format!("{}{}{}", if value < 0 { "−" } else { "" }, value.abs(), if percent { "%" } else { "" })
 }
 
 /// Large values are shown in Divine Orbs once their rate is known.

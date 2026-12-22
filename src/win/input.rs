@@ -4,8 +4,8 @@ use super::marks::{is_wheel, Prices};
 use super::{clipboard, cursor, find_game, game_is_active, open_url, panel, wide};
 use crate::app::Shared;
 use crate::hotkey::{key_code, Hotkey};
-use crate::marks::{matched, Answer, Item};
-use crate::parser;
+use crate::item;
+use crate::marks::{matched, Answer, Item, Known, Tabs};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ const TIMER_PRICES: usize = 3;
 const TICK_MS: u32 = 1000;
 /// The game answers Ctrl+C within a frame or two. After this long it is not going to.
 const COPY_MS: u32 = 500;
-/// How often the prices over the waystones follow the keys, while it matters what is open.
+/// How often the prices over the items follow the keys, while it matters what is open.
 const PRICES_MS: u32 = 30;
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -74,7 +74,7 @@ struct Input {
     /// Where the cursor was at every press, and what the clipboard has brought since the first one.
     presses: Vec<(POINT, Instant)>,
     answers: Vec<Answer>,
-    /// The prices over the waystones, and whether their timer is running.
+    /// The prices over the items, and whether their timer is running.
     prices: Prices,
     following: bool,
     /// The player knows already that the chosen kind of the stash tab is wrong.
@@ -175,9 +175,9 @@ impl Input {
             price_marks: s.price_marks,
         };
         let inventory_key = key_code(&s.inventory_key).unwrap_or(b'I' as u32);
-        let (stash_tab, in_folder) = (s.stash_tab, s.stash_folder);
+        let tabs = Tabs::of(s);
         drop(state);
-        self.prices.set_options(inventory_key, stash_tab, in_folder);
+        self.prices.set_options(inventory_key, tabs);
         self.warned_about_tab = false;
         if !self.options.price_marks {
             self.prices.marks.clear();
@@ -295,7 +295,7 @@ impl Input {
                 match url {
                     Some(url) if open_url(&url) => {}
                     Some(_) => self.shared.lock().notify("Could not open the browser"),
-                    None => self.shared.lock().notify("The selected waystone has no price yet"),
+                    None => self.shared.lock().notify("The selected item has no price yet"),
                 }
             }
             Command::Clear => self.shared.lock().clear(),
@@ -311,7 +311,7 @@ impl Input {
         self.last_used = Instant::now();
     }
 
-    // ---------- prices over the waystones ----------
+    // ---------- prices over the items ----------
 
     /// Shows or hides the prices. The keys are followed only while it matters what is open.
     fn update_prices(&mut self, active: bool) {
@@ -379,9 +379,10 @@ impl Input {
             None => (Item::Unread, Some("The clipboard is busy, press again")),
             Some(text) => {
                 let mut state = self.shared.lock();
-                match state.add(&text).then_some(state.selected).flatten() {
-                    Some(id) => (Item::Waystone(id), None),
-                    None => (Item::Other, Some("This is not a waystone")),
+                let added = state.add(&text);
+                match state.selected().filter(|_| added) {
+                    Some(entry) => (Item::Known(Known::of(entry)), None),
+                    None => (Item::Other, Some("This is neither a waystone nor a tablet")),
                 }
             }
         };
@@ -402,7 +403,7 @@ impl Input {
                 "The game runs as administrator and does not accept key presses from Waystone Pricer. \
                  Start it without administrator rights, or run Waystone Pricer as administrator too."
             } else {
-                "Nothing was copied. Point at a waystone and press again."
+                "Nothing was copied. Point at a waystone or a tablet and press again."
             }));
         }
         self.finish_copying();
@@ -418,8 +419,8 @@ impl Input {
                 self.show_answer(Some("No price here: set the kind of your stash tab in Settings, Panel"));
             }
         }
-        // A stone that was on the clipboard before is not worth restoring.
-        let saved = self.saved_text.take().filter(|text| self.overwritten && parser::parse(text).is_none());
+        // An item that was on the clipboard before is not worth restoring.
+        let saved = self.saved_text.take().filter(|text| self.overwritten && item::parse(text).is_none());
         if let Some(saved) = saved {
             if clipboard::write(&saved) {
                 self.own_change = clipboard::sequence();

@@ -1,0 +1,55 @@
+//! Items and listings for the tests of this module.
+
+use crate::item::{table, Item, Kind, Limits, Measure, ModLine, Rarity, Tablet, Values, Waystone};
+use crate::pricing::QuerySpec;
+use crate::trade::{Listing, Rates};
+
+pub const MODS: [&str; 4] = [
+    "7% increased Pack Size in Map",
+    "Map contains 2 additional Shrines",
+    "Rerolling Favours at Ritual Altars in Map costs 25% reduced Tribute",
+    "Runic Monsters in your Maps are Duplicated",
+];
+
+pub fn rates() -> Rates {
+    Rates::fixed(&[("divine", 300.0), ("chaos", 11.0)])
+}
+
+pub fn listing(seller: &str, amount: f64, currency: &str) -> Listing {
+    Listing { seller: seller.into(), amount, currency: currency.into(), indexed: None, instant: true, corrupted: false, values: Vec::new() }
+}
+
+pub fn properties(values: Values) -> Limits {
+    values.into_iter().enumerate().map(|(i, value)| (Measure::Property(i), value)).collect()
+}
+
+/// The limits of a search for waystones; 0 is no limit.
+pub fn mins(spec: &QuerySpec) -> Values {
+    std::array::from_fn(|i| spec.limit(Measure::Property(i)).unwrap_or(0))
+}
+
+pub fn item(kind: Kind) -> Item {
+    Item {
+        identity: String::new(),
+        name: "X".into(),
+        rarity: Rarity::Rare,
+        corrupted: false,
+        unidentified: false,
+        mods: Some(6),
+        mod_lines: Vec::new(),
+        note: None,
+        kind,
+    }
+}
+
+pub fn stone(values: Values) -> Item {
+    item(Kind::Waystone(Waystone { tier: 15, revives: None, values }))
+}
+
+/// A rare Breach Tablet with these modifiers.
+pub fn tablet(uses: i32, mods: &[&str]) -> Item {
+    let base = table::type_named("Breach Tablet").unwrap();
+    let line = |text: &&str| ModLine { text: text.to_string(), template: String::new(), stat: table::read(text) };
+    let kind = Kind::Tablet(Tablet { base, title: base.name(), unique: None, uses: Some(uses) });
+    Item { mod_lines: mods.iter().map(line).collect(), ..item(kind) }
+}

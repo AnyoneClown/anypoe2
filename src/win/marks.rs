@@ -3,9 +3,10 @@
 
 use super::{client_rect, cursor, find_game, panel, wide};
 use crate::app::Shared;
-use crate::marks::{Area, Container, Item, Layout, Marks, Pressed, Stamp, Target};
-use crate::settings::{StashTab, ThemeName};
-use crate::ui::{draw_stamps, pictures_version, Picture};
+use crate::marks::{Area, Container, Item, Layout, Marks, Pressed, Stamp, Tab, Tabs, Target};
+use crate::pictures::pictures_version;
+use crate::settings::ThemeName;
+use crate::ui::StampPainter;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::time::Instant;
@@ -20,8 +21,7 @@ pub(super) struct Prices {
     inventory: Sheet,
     stash: Sheet,
     keys: Keys,
-    stash_tab: StashTab,
-    in_folder: bool,
+    tabs: Tabs,
     /// Windows reports the mouse wheel to this program.
     hears_wheel: bool,
 }
@@ -76,39 +76,41 @@ impl Prices {
             inventory: Sheet::new("Waystone Pricer prices"),
             stash: Sheet::new("Waystone Pricer stash prices"),
             keys: Keys::default(),
-            stash_tab: StashTab::Off,
-            in_folder: false,
+            tabs: Tabs::default(),
             hears_wheel: false,
         }
     }
 
-    pub fn set_options(&mut self, inventory_key: u32, stash_tab: StashTab, in_folder: bool) {
+    pub fn set_options(&mut self, inventory_key: u32, tabs: Tabs) {
         self.keys.inventory = inventory_key;
-        if (self.stash_tab, self.in_folder) != (stash_tab, in_folder) {
-            (self.stash_tab, self.in_folder) = (stash_tab, in_folder);
-            if let Some(layout) = self.layout() {
-                self.marks.move_to(&layout);
-            }
+        let old = std::mem::replace(&mut self.tabs, tabs);
+        if old != tabs {
+            let game = game_area();
+            self.marks.change_tabs(old, tabs, |tab| Some(Layout::of(game?, tab)));
         }
     }
 
-    /// The interface of the running game.
+    /// The interface of the running game with the tab that was open the last time.
     fn layout(&self) -> Option<Layout> {
-        let r = find_game().and_then(client_rect)?;
-        let game = Area { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top };
-        Some(Layout::of(game, self.stash_tab, self.in_folder))
+        Some(Layout::of(game_area()?, self.marks.tab()))
     }
 
-    /// What was copied at which place of the screen. Returns `false` when a waystone lies above the
-    /// cells of the stash: then the player has chosen the wrong kind of tab.
+    /// What was copied at which place of the screen. Returns `false` when a waystone or a tablet lies
+    /// above the cells of the stash: then the player has chosen the wrong kind of tab.
     pub fn put(&mut self, places: &[(POINT, Item)]) -> bool {
-        let Some(layout) = self.layout() else { return true };
+        let Some(game) = game_area() else { return true };
         let mut fits = true;
         for (point, item) in places {
-            match (layout.target(point.x, point.y), item) {
-                (Target::Cell(container, cell), Item::Waystone(id)) => self.marks.put(container, cell, (point.x, point.y), *id),
+            let tab = if let Item::Known(known) = item { self.tabs.holding(known.is_tablet) } else { self.marks.tab() };
+            match (Layout::of(game, tab).target(point.x, point.y), item) {
+                (Target::Cell(container, cell), Item::Known(known)) => {
+                    if container == Container::Stash {
+                        self.marks.open_tab(tab);
+                    }
+                    self.marks.put(container, cell, (point.x, point.y), *known);
+                }
                 (Target::Cell(container, cell), Item::Other) => self.marks.put_other(container, cell),
-                (Target::Tabs, Item::Waystone(_)) => fits = false,
+                (Target::Tabs, Item::Known(_)) => fits = false,
                 _ => {}
             }
         }
@@ -137,28 +139,39 @@ impl Prices {
             arrow: arrows.contains(&true) && !windows,
             walk: walk.contains(&true) && alone,
         });
-        if let Some(target) = self.under_cursor().filter(|_| click) {
-            self.marks.on_click(target, ctrl, Instant::now());
+        if click {
+            self.on_click(ctrl);
         }
+    }
+
+    fn on_click(&mut self, ctrl: bool) {
+        let open = self.marks.tab();
+        let Some(target) = self.under_cursor(open) else { return };
+        for tab in [self.tabs.waystones, self.tabs.tablets].into_iter().filter(|tab| *tab != open) {
+            if let Some(Target::Cell(Container::Stash, cell)) = self.under_cursor(tab) {
+                self.marks.on_unknown_click(tab, cell, ctrl);
+            }
+        }
+        self.marks.on_click(target, ctrl, Instant::now());
     }
 
     /// The game has become the active window. If this was done with a click, the game gets it too.
     pub fn on_return(&mut self) {
-        if let Some(target) = self.under_cursor().filter(|_| is_held(click_button())) {
-            self.marks.on_click(target, is_held(VK_CONTROL), Instant::now());
+        if is_held(click_button()) {
+            self.on_click(is_held(VK_CONTROL));
         }
     }
 
     pub fn on_wheel(&mut self) {
-        if let Some(target) = self.under_cursor() {
+        if let Some(target) = self.under_cursor(self.marks.tab()) {
             self.marks.on_wheel(target, is_held(VK_CONTROL));
         }
     }
 
-    /// `None` over the panel and outside the game.
-    fn under_cursor(&self) -> Option<Target> {
+    /// What the cursor points at if this tab is open. `None` over the panel and outside the game.
+    fn under_cursor(&self, tab: Tab) -> Option<Target> {
         let point = cursor();
-        let layout = self.layout().filter(|layout| layout.contains(point.x, point.y))?;
+        let layout = Some(Layout::of(game_area()?, tab)).filter(|layout| layout.contains(point.x, point.y))?;
         let over_panel = panel::is_visible() && panel::is_under_cursor();
         (!over_panel).then(|| layout.target(point.x, point.y))
     }
@@ -196,6 +209,12 @@ impl Prices {
     }
 }
 
+/// Where the running game is on the screen.
+fn game_area() -> Option<Area> {
+    let r = find_game().and_then(client_rect)?;
+    Some(Area { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
+}
+
 /// Whether this news about the mouse is a turn of its wheel.
 pub(super) fn is_wheel(data: LPARAM) -> bool {
     unsafe {
@@ -215,13 +234,22 @@ struct Sheet {
     /// Created with the first price.
     window: HWND,
     visible: bool,
+    painter: StampPainter,
+    bitmap: Option<Bitmap>,
     /// What the window shows, so that it is drawn only when something changes.
     drawn: (Area, Vec<Stamp>, Option<ThemeName>, usize),
 }
 
 impl Sheet {
     fn new(name: &'static str) -> Self {
-        Self { name, window: null_mut(), visible: false, drawn: (Area::default(), Vec::new(), None, 0) }
+        Self {
+            name,
+            window: null_mut(),
+            visible: false,
+            painter: StampPainter::default(),
+            bitmap: None,
+            drawn: (Area::default(), Vec::new(), None, 0),
+        }
     }
 
     fn show(&mut self, content: Option<(Area, Vec<Stamp>)>, theme: ThemeName) {
@@ -231,8 +259,7 @@ impl Sheet {
             if self.window.is_null() {
                 self.window = unsafe { create_window(self.name) };
             }
-            let picture = draw_stamps(area.width, area.height, &wanted.1, theme);
-            if !unsafe { paint(self.window, area, &picture) } {
+            if !self.paint(area, &wanted.1, theme) {
                 return self.hide();
             }
             self.drawn = wanted;
@@ -243,6 +270,17 @@ impl Sheet {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             self.visible = unsafe { SetWindowPos(self.window, after, 0, 0, 0, 0, flags) } != 0;
         }
+    }
+
+    /// Gives the window its picture, place and size in one step.
+    fn paint(&mut self, area: Area, stamps: &[Stamp], theme: ThemeName) -> bool {
+        let size = (area.width, area.height);
+        if self.bitmap.as_ref().is_none_or(|bitmap| bitmap.size != size) {
+            self.bitmap = Bitmap::new(size);
+        }
+        let Some(bitmap) = &mut self.bitmap else { return false };
+        self.painter.draw(bitmap.pixels(), area.width, stamps, theme);
+        bitmap.show_in(self.window, area)
     }
 
     fn hide(&mut self) {
@@ -258,32 +296,91 @@ unsafe fn create_window(name: &str) -> HWND {
     CreateWindowExW(style, class.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null())
 }
 
-/// Gives the window its picture, place and size in one step.
-unsafe fn paint(window: HWND, area: Area, picture: &Picture) -> bool {
-    let mut info: BITMAPINFO = zeroed();
-    info.bmiHeader = BITMAPINFOHEADER {
-        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: picture.width,
-        biHeight: -picture.height, // the first line is the top one
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
-        ..zeroed()
-    };
-    let mut bits = null_mut();
-    let dc = CreateCompatibleDC(null_mut());
-    let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-    let mut done = false;
-    if !bitmap.is_null() {
-        std::ptr::copy_nonoverlapping(picture.pixels.as_ptr(), bits.cast(), picture.pixels.len());
-        let old = SelectObject(dc, bitmap);
-        let place = POINT { x: area.left, y: area.top };
-        let size = SIZE { cx: picture.width, cy: picture.height };
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        done = UpdateLayeredWindow(window, null_mut(), &place, &size, dc, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA) != 0;
-        SelectObject(dc, old);
-        DeleteObject(bitmap);
+/// Memory that Windows can show in a window. It is kept for as long as the size stays the same.
+struct Bitmap {
+    dc: HDC,
+    handle: HBITMAP,
+    /// What was selected in `dc` before it.
+    previous: HGDIOBJ,
+    pixels: *mut u32,
+    size: (i32, i32),
+}
+
+impl Bitmap {
+    fn new(size: (i32, i32)) -> Option<Self> {
+        let (width, height) = size;
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        unsafe {
+            let mut info: BITMAPINFO = zeroed();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // the first line is the top one
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..zeroed()
+            };
+            let mut bits = null_mut();
+            let dc = CreateCompatibleDC(null_mut());
+            let handle = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if handle.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            Some(Self { dc, handle, previous: SelectObject(dc, handle), pixels: bits.cast(), size })
+        }
     }
-    DeleteDC(dc);
-    done
+
+    fn pixels(&mut self) -> &mut [u32] {
+        let (width, height) = self.size;
+        // Windows gave this much memory in `new`, and it belongs to the bitmap until `drop`.
+        unsafe {
+            GdiFlush(); // it may still be copying the previous picture
+            std::slice::from_raw_parts_mut(self.pixels, width as usize * height as usize)
+        }
+    }
+
+    fn show_in(&self, window: HWND, area: Area) -> bool {
+        let place = POINT { x: area.left, y: area.top };
+        let size = SIZE { cx: self.size.0, cy: self.size.1 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        unsafe { UpdateLayeredWindow(window, null_mut(), &place, &size, self.dc, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA) != 0 }
+    }
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.handle);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_gets_its_picture() {
+        // It is never shown: this only checks that Windows accepts the picture.
+        let window = unsafe { create_window("Waystone Pricer test") };
+        let area = Area { left: 10, top: 20, width: 30, height: 40 };
+        let mut bitmap = Bitmap::new((30, 40)).unwrap();
+        for color in [0xff102030, 0] {
+            assert_eq!(bitmap.pixels().len(), 30 * 40);
+            bitmap.pixels().fill(color);
+            assert!(bitmap.pixels().iter().all(|pixel| *pixel == color));
+            assert!(bitmap.show_in(window, area));
+        }
+        let mut place = unsafe { zeroed() };
+        unsafe { GetWindowRect(window, &mut place) };
+        assert_eq!((place.left, place.top, place.right, place.bottom), (10, 20, 40, 60));
+        unsafe { DestroyWindow(window) };
+        assert!(Bitmap::new((0, 40)).is_none());
+    }
 }

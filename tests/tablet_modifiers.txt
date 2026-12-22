@@ -1,0 +1,99 @@
+1 extra packs of Monsters around Vaal Beacons in Map
+10% increased Rarity of Items found in Map
+12% increased Effectiveness of Rare Breach Monsters in Map
+15% increased Experience gain in Map
+16% increased Quantity of Items dropped by Map Bosses
+17% chance to add a Vaal Beacon Unique Monster to the Map
+2 additional Rare Monsters are spawned from Abysses in Map
+20% increased Expedition Monster Rarity in Map
+20% increased Pack Size for Monsters around Vaal Beacons in Map
+20% increased Quantity of Expedition Logbooks dropped by Runic Monsters in Map
+22% increased Stack size of Simulacrum Splinters found in Map
+24% increased Quantity of Waystones dropped by Map Bosses
+25% increased chance for Abyssal monsters in Map to have Abyssal Modifiers
+25% increased chance for Desecrated Currency from Abysses in Map
+30% increased Gold found in Map
+35% increased Quantity of Waystones found in Map
+37% increased chance Vaal Beacons summon additional Monsters in Map
+45% chance for an extra packs of Monsters around Vaal Beacons in Map
+45% increased Quantity of Hiveblood found in Map
+45% increased Quantity of Wombgifts found in Map
+45% increased chance Vaal Beacon Chests are Rare in Map
+47% increased Rarity of Items dropped by Map Bosses
+6% increased Pack Size in Map
+7% chance to gain an additional Crystal from Vaal Beacons in Map
+7% increased Expedition Explosive Area of Effect in Map
+Abyss Pits in Map are twice as likely to have Rewards
+Abyssal Monsters have 10% increased Effectiveness for each closed Pit, up to 100%
+Abysses in Map have 15% increased chance to lead to an Abyssal Depths
+Abysses in Map spawn 25% increased Monsters
+Breach Hives in Map have 3 additional waves of Hiveborn Monsters
+Breaches in Map have 10% increased Pack Size
+Breaches in Map have 5% reduced Pack Size
+Can Reroll Favours at Ritual Altars in your Maps twice as many times
+Can only be applied to Precursor Tower Maps Completing the Tower makes all nearby Maps accessible
+Deferring Favours at Ritual Altars in Map costs 25% reduced Tribute
+Delirium Encounters in Map are 22% more likely to spawn Unique Bosses
+Delirium Fog in Map applies 22% increased Deliriousness to Players
+Delirium Fog in Map applies 3% reduced Deliriousness to Players
+Delirium Fog in Map dissipates 25% slower
+Delirium Fog in Map lasts 9 additional seconds before dissipating
+Delirium Fog in Map spawns 19% increased Mirror Shards
+Delirium Fog in Map spawns 22% increased Fracturing Mirrors
+Delirium Fog in your Maps never dissipates
+Delirium Monsters in Map have 22% increased Pack Size
+Expedition Monsters in your Maps spawn with half of their Life missing
+Expeditions contain 1 Additional Bosses encased in ice in Map
+Expeditions contain 1 Additional Verisium Sentries in Map
+Expeditions contain 1 Vaal Relics in Map
+Expeditions contain 1 buried Strongboxes in Map
+Expeditions have +35% Surpassing chance to Duplicate Runic Monsters in Map
+Expeditions have +35% Surpassing chance to contain an additional Verisium Remnant
+Favours Deferred at Ritual Altars in Map reappear 32% sooner
+Favours Rerolled at Ritual Altars in Map have 4% chance to cost no Tribute
+Favours at Ritual Altars in Area costs 12% increased Tribute
+If Map was not previously Irradiated, completing Map adds Irradiation instead
+Map Bosses are Hunted by Azmeri Spirits
+Map Bosses grant 60% increased Experience
+Map Bosses have 1 additional Modifiers
+Map also counts as a Water Map
+Map contains 1 additional Abysses
+Map contains 1 additional Azmeri Spirits
+Map contains 1 additional Essences
+Map contains 1 additional Shrines
+Map contains 1 additional Strongboxes
+Map contains 1 additional Summoning Circles
+Map contains 16 additional Abysses
+Map contains 2 additional Rare Chests
+Map contains 20% increased number of Runic Monster Markers
+Map has 1 additional random Modifiers
+Map has 17% increased Monster Rarity
+Map has 30% chance to contain four additional Abysses
+Map has 30% increased number of Rare Monsters
+Map has 35% increased Magic Monsters
+Map has 85% increased chance to contain Azmeri Spirits
+Map has 85% increased chance to contain Essences
+Map has 85% increased chance to contain Rogue Exiles
+Map has 85% increased chance to contain Shrines
+Map has 85% increased chance to contain Strongboxes
+Map has 85% increased chance to contain a Summoning Circle
+Map is inhabited by 1 additional Rogue Exiles
+Map is overrun by the Abyssal
+Monsters Sacrificed at Ritual Altars in Map grant 24% increased Tribute
+Monsters from Verisium Remnants drop 20% increased Verisium
+Monsters have 12% increased Effectiveness
+Rerolling Favours at Ritual Altars in Map costs 25% reduced Tribute
+Revived Monsters from Ritual Altars in Map have 32% increased chance to be Rare
+Revived Monsters from Ritual Altars in Map have 52% increased chance to be Magic
+Ritual Altars in Map allow rerolling Favours 2 additional times
+Ritual Favours in Map have 52% increased chance to be Omens
+Runic Monsters in your Maps are Duplicated
+Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 4 seconds
+The first 1 unearthed Runic Monsters will be Rare Monsters in Map
+Unique Monsters have 1 additional Rare Modifiers
+Unstable Breaches in Map have 35% increased chance to contain Vruun, Marshal of Xesht
+Unstable Breaches in Map spawn 1 additional Rare Monsters when Stabilised
+Unstable Breaches in Map spawn 3 additional Rare Monsters when Stabilised
+Unstable Breaches in Map take 120 additional seconds to collapse after timer is filled
+Verisium Remnants have +30% chance to add an additional Runic Modifier in Map
+Wombgifts have 20% chance to drop one Level higher in Map

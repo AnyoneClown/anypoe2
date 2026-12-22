@@ -1,8 +1,9 @@
 //! The building blocks of the interface. Icons are painted, so they need neither a font nor files.
 
 use super::format;
-use super::orbs::orb;
-use super::theme::{regular, semibold, theme};
+use super::orbs::{orb, tablet};
+use super::theme::{regular, semibold, tablet_color, theme};
+use crate::item::Tablet;
 use crate::pricing::Confidence;
 use crate::settings::Choice;
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -155,6 +156,48 @@ pub fn logo(painter: &Painter, c: Pos2, r: f32) {
     let stone = [(0.0, -1.0), (0.72, -0.55), (0.72, 0.55), (0.0, 1.0), (-0.72, 0.55), (-0.72, -0.55)];
     painter.add(Shape::convex_polygon(at(c, r, &stone), t.accent.gamma_multiply(0.22), stroke((r * 0.14).max(1.2), t.accent)));
     painter.add(Shape::convex_polygon(at(c, r, &[(0.0, -0.5), (0.3, 0.0), (0.0, 0.5), (-0.3, 0.0)]), t.accent, Stroke::NONE));
+}
+
+// ---------- tablets ----------
+
+/// A plain tablet with a sign in the colour of its type.
+pub fn slab(painter: &Painter, c: Pos2, r: f32, base: &str, opacity: f32) {
+    let color = |hex: u32| Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).gamma_multiply(opacity);
+    let sign = tablet_color(base).gamma_multiply(opacity);
+    let side = [(0.62, -0.95), (0.85, -0.8), (0.85, 0.95), (0.62, 0.8)];
+    painter.add(Shape::convex_polygon(at(c, r, &side), color(0x2b3331), Stroke::NONE));
+    let face = [(-0.72, -0.95), (0.62, -0.95), (0.62, 0.8), (0.4, 0.95), (-0.72, 0.95), (-0.85, 0.75), (-0.85, -0.8)];
+    painter.add(Shape::convex_polygon(at(c, r, &face), color(0x59635f), stroke((r * 0.07).max(0.8), color(0x87928d))));
+    let center = c + vec2(-0.1, 0.0) * r;
+    painter.circle_stroke(center, r * 0.44, stroke((r * 0.11).max(1.0), sign));
+    painter.circle_filled(center, r * 0.17, sign);
+}
+
+/// The picture of a tablet on a tile with a glow in the colour of its type.
+pub fn tablet_tile(painter: &Painter, rect: Rect, item: &Tablet) {
+    let t = theme();
+    let (base, name) = (item.base.name(), item.unique.unwrap_or(item.base).name());
+    let color = tablet_color(base);
+    painter.rect_filled(rect, ROUND, t.inset);
+    let inside = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
+    for part in [0.62, 0.5, 0.38, 0.26] {
+        inside.circle_filled(rect.center(), rect.width() * part, color.gamma_multiply(0.07));
+    }
+    painter.rect_stroke(rect, ROUND, stroke(1.0, t.line.lerp_to_gamma(color, 0.35)), StrokeKind::Inside);
+    tablet(painter, rect.center(), rect.width() - 4.0, name, base, 1.0);
+}
+
+/// How many maps a tablet is still good for, in rows of five. `most` is how many a new one has.
+pub fn pips(painter: &Painter, center_top: Pos2, uses: i32, most: i32) {
+    let t = theme();
+    const SIZE: Vec2 = vec2(8.0, 4.0);
+    const GAP: f32 = 3.0;
+    for i in 0..most.max(uses).clamp(0, 10) {
+        let (row, column) = (i / 5, i % 5);
+        let left = center_top.x - (SIZE.x * 5.0 + GAP * 4.0) / 2.0;
+        let min = pos2(left + column as f32 * (SIZE.x + GAP), center_top.y + row as f32 * (SIZE.y + GAP));
+        painter.rect_filled(Rect::from_min_size(min, SIZE), 1, if i < uses { t.accent } else { t.line });
+    }
 }
 
 // ---------- currency ----------

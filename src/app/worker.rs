@@ -1,343 +1,26 @@
-//! The list of waystones and the thread that prices them one by one.
+//! The thread that prices the items one by one, and does everything else that needs the network.
 
-use crate::connection::{Connection, Health, Network};
-use crate::parser::{self, Values, Waystone};
-use crate::pricing::{Conditions, Engine, PriceResult, CACHE_TIME};
-use crate::rates::Rates;
-use crate::settings::{Settings, Sort};
-use crate::trade::{LoadIcons, Market, TradeClient, TradeError};
-use crate::ui::set_pictures;
-use eframe::egui;
+use super::entry::Status;
+use super::leagues::choose_league;
+use super::{Shared, State};
+use crate::item::{Item, Limits};
+use crate::net::{Connection, Health};
+use crate::pictures::set_pictures;
+use crate::pricing::{Conditions, Engine, PriceResult};
+use crate::retry::{pause, Retry};
+use crate::settings::Settings;
+use crate::trade::{LoadIcons, Market, Rates, TradeClient, TradeError};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Pauses after failed requests, in seconds: every next failure in a row waits longer.
 const RETRY_PAUSES: [u64; 5] = [2, 5, 15, 30, 60];
-/// After every failed attempt to load the pictures of the currencies.
+/// After every failed attempt to load the pictures of the currencies and tablets.
 const ICON_PAUSES: [u64; 3] = [20, 120, 600];
 const LEAGUE_PAUSES: [u64; 4] = [30, 60, 300, 900];
-/// A stone that cannot be priced after this many tries is not tried again by itself.
+/// An item that cannot be priced after this many tries is not tried again by itself.
 const MAX_ATTEMPTS: usize = 5;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Status {
-    Pending,
-    Working,
-    Done,
-    Failed(String),
-}
-
-pub struct Entry {
-    pub id: u64,
-    pub stone: Waystone,
-    pub status: Status,
-    /// Stays visible while the stone is being priced again.
-    pub result: Option<PriceResult>,
-    pub priced_at: Option<Instant>,
-    /// Search minimums chosen by hand.
-    pub custom: Option<Values>,
-    /// What the result was found with.
-    pub conditions: Option<Conditions>,
-    /// Grows when the stone is queued again; the answer to the previous request is then dropped.
-    version: u64,
-    attempts: usize,
-    /// The queue does not touch the stone before this moment.
-    not_before: Option<Instant>,
-}
-
-impl Entry {
-    pub fn is_queued(&self) -> bool {
-        matches!(self.status, Status::Pending | Status::Working)
-    }
-
-    /// The suggested price in Exalted Orbs.
-    pub fn price_ex(&self) -> Option<f64> {
-        Some(self.result.as_ref()?.estimate.price.as_ref()?.ex)
-    }
-
-    fn queue(&mut self) {
-        self.status = Status::Pending;
-        self.version += 1;
-        self.attempts = 0;
-        self.not_before = None;
-    }
-
-    fn is_old(&self) -> bool {
-        self.priced_at.is_none_or(|at| at.elapsed() >= CACHE_TIME)
-    }
-
-    /// The price was found with conditions that are no longer set.
-    pub fn is_outdated(&self, settings: &Settings) -> bool {
-        self.conditions.as_ref().is_some_and(|c| *c != Conditions::new(&self.stone, self.custom, settings))
-    }
-
-    /// A new search can tell something new about this stone.
-    pub fn needs_search(&self, settings: &Settings) -> bool {
-        !self.is_queued() && (matches!(self.status, Status::Failed(_)) || self.is_old() || self.is_outdated(settings))
-    }
-}
-
-/// A message in the footer that disappears by itself.
-#[derive(Clone)]
-pub struct Notice {
-    pub text: String,
-    pub at: Instant,
-    /// The notice is about removed stones that can still be brought back.
-    pub undo: bool,
-}
-
-#[derive(Default)]
-pub struct State {
-    /// Newest first.
-    pub entries: Vec<Entry>,
-    pub selected: Option<u64>,
-    pub settings: Settings,
-    pub leagues: Vec<String>,
-    pub rates: Option<Rates>,
-    /// The addresses requests are sent from, and how much of their limits is used up.
-    pub network: Network,
-    /// Something in `network` has changed, or all proxies must be checked again.
-    network_changed: bool,
-    check_proxies: bool,
-    /// An attempt to load the pictures of the currencies has ended, and whether it has brought them all.
-    icons_answer: Option<bool>,
-    /// Until when the queue waits for the trade limit.
-    pub waiting_until: Option<Instant>,
-    pub notice: Option<Notice>,
-    /// What does not work right now; shown until it is fixed.
-    pub hotkey_problem: Option<String>,
-    pub trade_problem: Option<String>,
-    pub game_found: bool,
-    /// What the last Clear or Remove took away.
-    removed: Vec<Entry>,
-    next_id: u64,
-}
-
-impl State {
-    pub fn notify(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), at: Instant::now(), undo: false });
-    }
-
-    pub fn selected(&self) -> Option<&Entry> {
-        self.entries.iter().find(|e| Some(e.id) == self.selected)
-    }
-
-    fn entry(&mut self, id: u64, version: u64) -> Option<&mut Entry> {
-        self.entries.iter_mut().find(|e| e.id == id && e.version == version)
-    }
-
-    /// The stones in the order the list shows them.
-    pub fn sorted(&self) -> Vec<&Entry> {
-        let mut entries: Vec<&Entry> = self.entries.iter().collect();
-        let place = |e: &Entry| {
-            if e.price_ex().is_some() {
-                1
-            } else if e.is_queued() {
-                0
-            } else {
-                2
-            }
-        };
-        // The stones just added stay on top, and those that cannot be priced go to the bottom.
-        let by_price =
-            |a: &&Entry, b: &&Entry| place(a).cmp(&place(b)).then(b.price_ex().unwrap_or(0.0).total_cmp(&a.price_ex().unwrap_or(0.0)));
-        match self.settings.sort {
-            Sort::Newest => {}
-            Sort::Price => entries.sort_by(by_price),
-            Sort::Tier => entries.sort_by(|a, b| b.stone.tier.cmp(&a.stone.tier).then_with(|| by_price(a, b))),
-        }
-        entries
-    }
-
-    /// Adds a stone and selects it. The same stone is not added twice, but its price is refreshed
-    /// if it is no longer current. Returns `false` when the text is not a waystone.
-    pub fn add(&mut self, text: &str) -> bool {
-        let Some(stone) = parser::parse(text) else { return false };
-        if let Some(known) = self.entries.iter_mut().find(|e| e.stone.identity == stone.identity) {
-            known.stone = stone; // the price note may have changed
-            if known.needs_search(&self.settings) {
-                known.queue();
-            }
-            self.selected = Some(known.id);
-            return true;
-        }
-        self.next_id += 1;
-        self.selected = Some(self.next_id);
-        let entry = Entry {
-            id: self.next_id,
-            stone,
-            status: Status::Pending,
-            result: None,
-            priced_at: None,
-            custom: None,
-            conditions: None,
-            version: 0,
-            attempts: 0,
-            not_before: None,
-        };
-        self.entries.insert(0, entry);
-        true
-    }
-
-    /// Prices one stone again, with search minimums chosen by hand if there are any.
-    pub fn search_again(&mut self, id: u64, custom: Option<Values>) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            entry.custom = custom;
-            entry.queue();
-        }
-    }
-
-    /// Queues the stones whose price is old, outdated or was not found.
-    pub fn reprice(&mut self) {
-        for entry in self.entries.iter_mut().filter(|e| e.needs_search(&self.settings)) {
-            entry.queue();
-        }
-    }
-
-    /// Prices are recalculated at once from the listings already found. New searches are only made
-    /// after a change of league; otherwise it is up to the user, because the trade limit is small.
-    pub fn apply_settings(&mut self, settings: Settings) {
-        let old = std::mem::replace(&mut self.settings, settings);
-        if self.settings.league != old.league {
-            self.rates = None;
-            for entry in self.entries.iter_mut().chain(&mut self.removed) {
-                entry.result = None;
-                entry.conditions = None;
-                entry.queue();
-            }
-            return;
-        }
-        self.estimate_again();
-    }
-
-    fn set_rates(&mut self, rates: Rates) {
-        if self.rates.as_ref() == Some(&rates) {
-            return;
-        }
-        if rates.is_complete() && self.rates.as_ref().is_some_and(|old| !old.is_complete()) {
-            // Without the rates close listings looked useless, so weaker stones were searched for.
-            // The close ones are usually still in the cache.
-            let loosened = |e: &&mut Entry| e.status == Status::Done && e.result.as_ref().is_some_and(|r| r.stage > 0);
-            self.entries.iter_mut().filter(loosened).for_each(Entry::queue);
-        }
-        self.rates = Some(rates);
-        self.estimate_again();
-    }
-
-    fn estimate_again(&mut self) {
-        let rates = self.rates.clone().unwrap_or_default();
-        for result in self.entries.iter_mut().chain(&mut self.removed).filter_map(|e| e.result.as_mut()) {
-            result.estimate_again(&rates, &self.settings);
-        }
-    }
-
-    /// Asks the pricing thread to check every proxy and to read the lists again.
-    pub fn check_proxies(&mut self) {
-        self.check_proxies = true;
-    }
-
-    pub fn remove(&mut self, id: u64) {
-        let Some(index) = self.entries.iter().position(|e| e.id == id) else { return };
-        if self.selected == Some(id) {
-            // The next stone in the list, or the previous one at its end.
-            let shown = self.sorted();
-            let place = shown.iter().position(|e| e.id == id).unwrap_or(0);
-            let neighbour = shown.get(place + 1).or(place.checked_sub(1).and_then(|i| shown.get(i)));
-            self.selected = neighbour.map(|e| e.id);
-        }
-        let entry = self.entries.remove(index);
-        let text = format!("Removed {}", entry.stone.name);
-        self.removed = vec![entry];
-        self.notice = Some(Notice { text, at: Instant::now(), undo: true });
-    }
-
-    pub fn clear(&mut self) {
-        if self.entries.is_empty() {
-            return;
-        }
-        self.removed = std::mem::take(&mut self.entries);
-        self.selected = None;
-        let text = format!("Cleared {}", plural(self.removed.len(), "waystone"));
-        self.notice = Some(Notice { text, at: Instant::now(), undo: true });
-    }
-
-    /// Brings back what the last `remove` or `clear` took away.
-    pub fn undo(&mut self) {
-        self.notice = None;
-        for mut entry in std::mem::take(&mut self.removed) {
-            if self.entries.iter().any(|e| e.stone.identity == entry.stone.identity) {
-                continue; // added again in the meantime
-            }
-            if entry.is_queued() {
-                entry.queue();
-            }
-            self.selected.get_or_insert(entry.id);
-            self.entries.push(entry);
-        }
-        self.entries.sort_by_key(|e| std::cmp::Reverse(e.id)); // newest first
-    }
-
-    /// The stone is in the list or can still be brought back.
-    pub fn remembers(&self, id: u64) -> bool {
-        self.entries.iter().chain(&self.removed).any(|e| e.id == id)
-    }
-
-    /// Too late to undo once the notice about it is gone.
-    pub fn dismiss_notice(&mut self) {
-        self.notice = None;
-        self.removed.clear();
-    }
-
-    /// How many stones are priced and what they are worth together, in Exalted Orbs.
-    pub fn total(&self) -> (usize, f64) {
-        self.entries.iter().filter_map(Entry::price_ex).fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
-    }
-}
-
-pub fn plural(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
-#[derive(Default)]
-pub struct Shared {
-    state: Mutex<State>,
-    wake: Condvar,
-    context: OnceLock<egui::Context>,
-}
-
-impl Shared {
-    pub fn new(settings: Settings) -> Arc<Self> {
-        let shared = Self::default();
-        {
-            let mut state = shared.lock();
-            state.settings = settings;
-            state.network_changed = true; // nothing is known about it yet
-        }
-        Arc::new(shared)
-    }
-
-    pub fn lock(&self) -> MutexGuard<'_, State> {
-        // A panic in another thread does not make the list unusable.
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn attach(&self, context: &egui::Context) {
-        let _ = self.context.set(context.clone());
-    }
-
-    /// Wakes the pricing thread and redraws the window.
-    pub fn changed(&self) {
-        self.wake.notify_all();
-        self.redraw_after(Duration::ZERO);
-    }
-
-    fn redraw_after(&self, delay: Duration) {
-        if let Some(context) = self.context.get() {
-            context.request_repaint_after(delay);
-        }
-    }
-}
 
 /// Works for as long as the program is open.
 pub fn run_worker(shared: Arc<Shared>) {
@@ -352,8 +35,8 @@ enum Task {
     Price {
         id: u64,
         version: u64,
-        stone: Box<Waystone>,
-        custom: Option<Values>,
+        item: Box<Item>,
+        custom: Option<Limits>,
         settings: Box<Settings>,
     },
     Rates(String),
@@ -373,12 +56,10 @@ struct Worker<M> {
     /// The same about the proxies alone. The own connection may count as working although trade
     /// refuses it, and then it takes a proxy to go on.
     proxies_work: bool,
-    /// When to load the pictures of the currencies; `None` while they are being loaded and after that.
-    icons_at: Option<Instant>,
-    icon_failures: usize,
-    /// When to ask for the league list; `None` once it is known.
-    leagues_at: Option<Instant>,
-    league_failures: usize,
+    /// The pictures of the currencies and tablets. While they are being loaded, nothing is due.
+    icons: Retry,
+    /// The list of leagues.
+    leagues: Retry,
     /// Temporary failures in a row, and until when to stay silent because of them.
     failures: usize,
     silent_until: Option<Instant>,
@@ -388,18 +69,14 @@ struct Worker<M> {
 
 impl<M: Market> Worker<M> {
     fn new(shared: Arc<Shared>, engine: Engine<M>) -> Self {
-        let connection = Connection::of(&Settings::default());
-        let now = Some(Instant::now());
         Self {
             shared,
             engine,
-            connection,
+            connection: Settings::default().connection(),
             connected: true,
             proxies_work: false,
-            icons_at: now,
-            icon_failures: 0,
-            leagues_at: now,
-            league_failures: 0,
+            icons: Retry::new(&ICON_PAUSES),
+            leagues: Retry::new(&LEAGUE_PAUSES),
             failures: 0,
             silent_until: None,
             refusals: 0,
@@ -408,9 +85,7 @@ impl<M: Market> Worker<M> {
 
     /// There is a new connection, so what has failed before may work now.
     fn skip_pauses(&mut self, now: Instant) {
-        if self.leagues_at.is_some() {
-            (self.leagues_at, self.league_failures) = (Some(now), 0);
-        }
+        self.leagues.start_over(now);
         self.engine.skip_rates_pause(now);
     }
 
@@ -438,7 +113,7 @@ impl<M: Market> Worker<M> {
     fn next_task(&mut self, state: &mut State, now: Instant) -> Result<Task, Option<Instant>> {
         if std::mem::take(&mut state.network_changed) {
             state.network = self.engine.market.network();
-            // Whatever the queue is waiting for, another address may be free. A stone woken for nothing
+            // Whatever the queue is waiting for, another address may be free. An item woken for nothing
             // sends no request, and the pause after a failure is kept in `silent_until`.
             state.entries.iter_mut().for_each(|e| e.not_before = None);
             let working = || state.network.routes.iter().filter(|r| r.health == Health::Works);
@@ -449,10 +124,13 @@ impl<M: Market> Worker<M> {
             (self.connected, self.proxies_work) = (connected, proxies_work);
         }
         if let Some(complete) = state.icons_answer.take() {
-            self.icons_at = (!complete).then(|| now + pause(&ICON_PAUSES, self.icon_failures));
-            self.icon_failures += 1;
+            if complete {
+                self.icons.at = None;
+            } else {
+                self.icons.fails(now);
+            }
         }
-        let connection = Connection::of(&state.settings);
+        let connection = state.settings.connection();
         if connection != self.connection || std::mem::take(&mut state.check_proxies) {
             return Ok(Task::Connect(connection));
         }
@@ -460,17 +138,17 @@ impl<M: Market> Worker<M> {
         if next_check.is_some_and(|at| at <= now) {
             return Ok(Task::CheckProxies);
         }
-        let leagues_due = self.leagues_at.is_some_and(|at| at <= now);
-        let mut wait_until = self.leagues_at.into_iter().chain(next_check).min();
+        let leagues_due = self.leagues.is_due(now);
+        let mut wait_until = self.leagues.at.into_iter().chain(next_check).min();
         let mut limited_until: Option<Instant> = None;
         // The saved league may be over, so the list comes first, unless it does not load.
-        if leagues_due && self.league_failures == 0 {
+        if leagues_due && !self.leagues.has_failed() {
             return Ok(Task::Leagues);
         }
         if !state.settings.league.is_empty() {
             let silent = self.silent_until.filter(|until| *until > now);
             let settings = &state.settings;
-            // The newest stone comes first: it is the one the player is looking at. One that has to
+            // The newest item comes first: it is the one the player is looking at. One that has to
             // wait for the limit does not hold up the others: they may already be answerable.
             for entry in state.entries.iter_mut().filter(|e| e.status == Status::Pending) {
                 match entry.not_before.max(silent).filter(|at| *at > now) {
@@ -480,8 +158,8 @@ impl<M: Market> Worker<M> {
                         return Ok(Task::Price {
                             id: entry.id,
                             version: entry.version,
-                            stone: Box::new(entry.stone.clone()),
-                            custom: entry.custom,
+                            item: Box::new(entry.item.clone()),
+                            custom: entry.custom.clone(),
                             settings: Box::new(settings.clone()),
                         });
                     }
@@ -496,7 +174,7 @@ impl<M: Market> Worker<M> {
         if leagues_due {
             return Ok(Task::Leagues);
         }
-        match self.icons_at {
+        match self.icons.at {
             // Without a connection they have to wait for one, and it will be announced.
             Some(at) if at <= now => {
                 if let Some(load) = self.engine.market.icons() {
@@ -520,19 +198,20 @@ impl<M: Market> Worker<M> {
 
     fn perform(&mut self, task: Task) {
         match task {
-            Task::Price { id, version, stone, custom, settings } => {
+            Task::Price { id, version, item, custom, settings } => {
                 // Most answers need a request and take longer than this; those that do not would
                 // only make the row flicker.
                 self.shared.redraw_after(Duration::from_millis(60));
                 let engine = &mut self.engine;
-                let outcome = catch_unwind(AssertUnwindSafe(|| engine.price(&stone, custom, &settings)));
-                let rates = engine.rates(&settings.league);
+                let outcome = catch_unwind(AssertUnwindSafe(|| engine.price(&item, custom.as_deref(), &settings)));
+                // Not newer ones: with those, nobody would notice that this price needs another search.
+                let rates = engine.known_rates(&settings.league);
                 let answer = match outcome {
                     Ok(Ok(result)) => (Some(result), None),
                     Ok(Err(stop)) => (stop.so_far.map(|r| *r), Some(stop.error)),
                     Err(_) => (None, Some(TradeError::Rejected("internal error".into()))),
                 };
-                self.finish(id, version, Conditions::new(&stone, custom, &settings), &settings.league, rates, answer);
+                self.finish(id, version, Conditions::new(&item, custom.as_deref(), &settings), &settings.league, rates, answer);
             }
             Task::Rates(league) => {
                 let rates = self.engine.rates(&league);
@@ -558,7 +237,7 @@ impl<M: Market> Worker<M> {
                 state.entries.iter_mut().for_each(|e| e.not_before = None);
             }
             Task::Icons(load) => {
-                self.icons_at = None;
+                self.icons.at = None;
                 let shared = self.shared.clone();
                 std::thread::spawn(move || {
                     let (icons, complete) = load();
@@ -590,14 +269,15 @@ impl<M: Market> Worker<M> {
         version: u64,
         conditions: Conditions,
         league: &str,
-        rates: Rates,
+        rates: Option<Rates>,
         (result, error): (Option<PriceResult>, Option<TradeError>),
     ) {
         let now = Instant::now();
         let mut state = self.shared.lock();
         state.network = self.engine.market.network();
-        if state.settings.league == league {
-            state.set_rates(rates.clone());
+        let is_current = state.settings.league == league;
+        if let Some(rates) = rates.filter(|_| is_current) {
+            state.set_rates(rates);
         }
 
         let finished = error.is_none();
@@ -619,7 +299,8 @@ impl<M: Market> Worker<M> {
                 message = Some(text);
             }
             Some(TradeError::Rejected(text)) => {
-                (self.failures, self.refusals) = (0, self.refusals + 1);
+                // What was wrong with a search in another league says nothing about this one.
+                (self.failures, self.refusals) = (0, self.refusals + is_current as usize);
                 state.trade_problem = None; // trade does answer, and the row tells about the rest
                 failed = Some(text);
             }
@@ -630,16 +311,14 @@ impl<M: Market> Worker<M> {
             }
         }
 
-        let settings = state.settings.clone();
+        let (settings, rates) = (state.settings.clone(), state.rates.clone().unwrap_or_default());
         if let Some(entry) = state.entry(id, version) {
             // Half of an answer is better than none, but not than the previous price.
             let useful = |r: &PriceResult| finished || (entry.result.is_none() && r.estimate.price.is_some());
             if let Some(mut result) = result.filter(useful) {
                 // The price settings may have changed while the request was on its way.
                 result.estimate_again(&rates, &settings);
-                entry.priced_at = Some(result.found_at);
-                entry.result = Some(result);
-                entry.conditions = Some(conditions);
+                entry.set_result(result, conditions, &settings);
             }
             if let Some(text) = message {
                 entry.attempts += 1;
@@ -668,76 +347,41 @@ impl<M: Market> Worker<M> {
         let mut state = self.shared.lock();
         let problem = match answer {
             Ok(leagues) if !leagues.is_empty() => {
-                self.leagues_at = None;
+                self.leagues.at = None;
                 let detected = choose_league(&mut state, leagues);
-                let settings = state.settings.clone();
                 drop(state);
                 if detected {
-                    let _ = settings.save(); // not worth a message: it will be detected again
+                    let _ = self.shared.save_settings(); // not worth a message: it will be detected again
                 }
                 return;
             }
             Ok(_) => "trade has no leagues right now".into(),
             Err(TradeError::Limited(until)) => {
-                self.leagues_at = Some(until);
+                self.leagues.at = Some(until);
                 return;
             }
             Err(TradeError::Temporary(text) | TradeError::Rejected(text) | TradeError::Refused(text)) => text,
         };
         // Refused requests are counted, so the next one is sent much later.
-        self.league_failures += if refused { LEAGUE_PAUSES.len() } else { 1 };
-        self.leagues_at = Some(Instant::now() + pause(&LEAGUE_PAUSES, self.league_failures - 1));
+        let failed = if refused { Retry::fails_badly } else { Retry::fails };
+        failed(&mut self.leagues, Instant::now());
         if state.settings.league.is_empty() {
             state.trade_problem = Some(format!("Could not load the leagues: {problem}"));
         }
     }
 }
 
-fn pause(pauses: &[u64], failures: usize) -> Duration {
-    Duration::from_secs(pauses[failures.min(pauses.len() - 1)])
-}
-
-/// Private leagues are not in the public list. Their names end like this: `Friends (PL12345)`.
-pub fn is_private_league(name: &str) -> bool {
-    let number = name.trim_end().strip_suffix(')').and_then(|n| n.rsplit_once("(PL"));
-    number.is_some_and(|(_, digits)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// Keeps the saved league while it exists. Returns whether another one was chosen.
-fn choose_league(state: &mut State, leagues: Vec<String>) -> bool {
-    let saved = state.settings.league.clone();
-    let keep = leagues.contains(&saved) || is_private_league(&saved);
-    let permanent = ["Standard", "Hardcore", "HC ", "SSF", "Ruthless"];
-    let current = leagues.iter().find(|l| !permanent.iter().any(|word| l.contains(word))).unwrap_or(&leagues[0]).clone();
-    state.leagues = leagues;
-    if state.settings.league.is_empty() {
-        state.trade_problem = None;
-    }
-    if keep {
-        return false;
-    }
-    if !saved.is_empty() {
-        state.notify(format!("{saved} is over, now comparing in {current}"));
-    }
-    state.apply_settings(Settings { league: current, ..state.settings.clone() });
-    true
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::state::tests::text;
     use super::*;
-    use crate::connection::RouteStatus;
+
+    use crate::item::Measure;
+    use crate::net::{Network, RouteStatus};
+    use crate::pricing::CACHE_TIME;
     use crate::trade::{Listing, SearchResult};
     use serde_json::Value;
     use std::collections::VecDeque;
-
-    fn text(name: &str) -> String {
-        format!("Item Class: Waystones\nRarity: Rare\n{name}\nWaystone (Tier 15)\n--------\nPack Size: +20%\n")
-    }
-
-    fn names(s: &State) -> Vec<&str> {
-        s.entries.iter().map(|e| e.stone.name.as_str()).collect()
-    }
 
     /// Answers searches with the prepared errors first, and then with five listings.
     #[derive(Default)]
@@ -746,6 +390,10 @@ mod tests {
         errors: VecDeque<TradeError>,
         /// The rates do not load, and everybody asks for Divine Orbs.
         no_rates: bool,
+        /// The same, but the rates do load once something has been searched for.
+        late_rates: bool,
+        /// Whoever is found by the second search or a later one asks for Exalted Orbs all the same.
+        weaker_in_exalted: bool,
         leagues: VecDeque<Result<Vec<String>, TradeError>>,
         searches: usize,
         /// The proxies in use, and how many times all of them were checked.
@@ -768,20 +416,24 @@ mod tests {
             }
         }
         fn fetch(&mut self, _: &str, ids: &[String]) -> Result<Vec<Listing>, TradeError> {
+            let in_divine = (self.no_rates || self.late_rates) && !(self.weaker_in_exalted && self.searches > 1);
             let listing = |id: &String| Listing {
                 seller: id.clone(),
-                amount: if self.no_rates { 1.0 } else { 10.0 },
-                currency: if self.no_rates { "divine" } else { "exalted" }.into(),
+                amount: if in_divine { 1.0 } else { 10.0 },
+                currency: if in_divine { "divine" } else { "exalted" }.into(),
                 indexed: None,
                 instant: true,
                 corrupted: false,
-                values: [90; 5],
+                values: (0..5).map(|i| (Measure::Property(i), 90)).collect(),
             };
             Ok(ids.iter().map(listing).collect())
         }
         fn rates(&mut self, _: &str) -> Result<Rates, TradeError> {
             if self.no_rates {
                 return Err(TradeError::Temporary("no connection".into()));
+            }
+            if self.late_rates && self.searches == 0 {
+                return Err(TradeError::Limited(Instant::now()));
             }
             Ok(Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]))
         }
@@ -813,7 +465,7 @@ mod tests {
         }
         let market = Script { errors: errors.into(), ..Script::default() };
         let mut worker = Worker::new(shared, Engine::new(market));
-        worker.leagues_at = None;
+        worker.leagues.at = None;
         worker
     }
 
@@ -837,18 +489,6 @@ mod tests {
         fn statuses(&self) -> Vec<Status> {
             self.shared.lock().entries.iter().map(|e| e.status.clone()).collect()
         }
-    }
-
-    #[test]
-    fn same_stone_is_added_once() {
-        let mut s = State::default();
-        assert!(s.add(&text("A")) && s.add(&text("B")) && s.add(&text("A")));
-        assert_eq!(names(&s), ["B", "A"]);
-        assert_eq!(s.selected, Some(1)); // pressing again shows the stone already in the list
-        assert!(s.add(&(text("A") + "--------\nNote: ~b/o 3 exalted\n")));
-        assert_eq!(s.entries.len(), 2);
-        assert_eq!(s.entries[1].stone.note.as_deref(), Some("~b/o 3 exalted"));
-        assert!(!s.add("not a waystone"));
     }
 
     #[test]
@@ -900,7 +540,7 @@ mod tests {
         w.engine.market.no_rates = true;
         w.engine.market.works = vec![false];
         w.engine.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
-        w.leagues_at = Some(Instant::now());
+        w.leagues.at = Some(Instant::now());
         assert!(w.drain().is_some());
         assert_eq!((w.statuses(), w.shared.lock().leagues.len()), (vec![Status::Pending], 0));
 
@@ -914,7 +554,7 @@ mod tests {
 
         // The same is true for a proxy the player adds, or a check the player asks for.
         w.engine.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
-        w.leagues_at = Some(Instant::now());
+        w.leagues.at = Some(Instant::now());
         assert!(w.drain().is_some());
         w.engine.market.leagues.clear();
         w.shared.lock().check_proxies();
@@ -922,7 +562,7 @@ mod tests {
 
         // Trade refuses the own connection, which counts as working, and then a list brings a proxy.
         w.engine.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
-        w.leagues_at = Some(Instant::now());
+        w.leagues.at = Some(Instant::now());
         assert!(w.drain().is_some());
         w.engine.market.leagues.clear();
         for (works, waits) in [(vec![true, false], true), (vec![true, true], false)] {
@@ -994,7 +634,7 @@ mod tests {
     fn answer_for_a_removed_or_requeued_stone_is_dropped() {
         let w = &mut worker(vec![], &["A"]);
         let task = w.next().ok().unwrap();
-        w.shared.lock().search_again(1, Some([0; 5]));
+        w.shared.lock().search_again(1, Some(Vec::new()));
         w.perform(task);
         assert_eq!(w.statuses(), [Status::Pending]);
         assert!(w.shared.lock().entries[0].result.is_none());
@@ -1011,16 +651,16 @@ mod tests {
         let undercut = Settings { undercut: 20, ..s.settings.clone() };
         s.apply_settings(undercut);
         assert_eq!(s.entries[0].price_ex(), Some(8.0)); // at once and without a search
-        assert!(!s.entries[0].is_outdated(&s.settings));
+        assert!(!s.entries[0].is_outdated());
 
         // These stones have no Item Rarity, so nothing changes for them.
         let other = Settings { compare_by: vec!["pack".into()], ..s.settings.clone() };
         s.apply_settings(other);
-        assert!(!s.entries[0].is_outdated(&s.settings));
+        assert!(!s.entries[0].is_outdated());
 
         let loose = Settings { similarity: 70, ..s.settings.clone() };
         s.apply_settings(loose);
-        assert!(s.entries[0].is_outdated(&s.settings) && s.entries[0].status == Status::Done);
+        assert!(s.entries[0].is_outdated() && s.entries[0].status == Status::Done);
         s.add(&text("A"));
         assert_eq!((&s.entries[0].status, &s.entries[1].status), (&Status::Done, &Status::Pending));
         s.reprice();
@@ -1032,7 +672,7 @@ mod tests {
         drop(s);
         w.drain();
         let s = shared.lock();
-        assert!(s.entries.iter().all(|e| e.status == Status::Done && !e.is_outdated(&s.settings)));
+        assert!(s.entries.iter().all(|e| e.status == Status::Done && !e.is_outdated()));
     }
 
     #[test]
@@ -1052,6 +692,52 @@ mod tests {
         // Loosened only because the close listings had no known price.
         assert_eq!(state.entries[0].result.as_ref().unwrap().stage, 0);
         assert_eq!(w.engine.market.searches, searches);
+    }
+
+    #[test]
+    fn rates_that_load_during_a_search_correct_its_price_too() {
+        let mut w = worker(vec![], &["A"]);
+        (w.engine.market.late_rates, w.engine.market.weaker_in_exalted) = (true, true);
+        assert_eq!(w.drain(), None);
+        let state = w.shared.lock();
+        assert_eq!((state.entries[0].price_ex(), state.entries[0].result.as_ref().unwrap().stage), (Some(300.0), 0));
+    }
+
+    #[test]
+    fn late_rates_correct_what_is_brought_back_too() {
+        let mut w = worker(vec![], &["A"]);
+        (w.engine.market.no_rates, w.engine.market.weaker_in_exalted) = (true, true);
+        w.drain();
+        let shared = w.shared.clone();
+        assert_eq!(shared.lock().entries[0].price_ex(), Some(10.0));
+        assert!(shared.lock().entries[0].result.as_ref().unwrap().stage > 0);
+        shared.lock().clear();
+        w.engine.market.no_rates = false;
+        w.engine.skip_rates_pause(Instant::now());
+        w.drain();
+        shared.lock().undo();
+        assert_eq!(w.drain(), None);
+        let state = shared.lock();
+        assert_eq!((state.entries[0].price_ex(), state.entries[0].result.as_ref().unwrap().stage), (Some(300.0), 0));
+    }
+
+    #[test]
+    fn refusals_in_another_league_do_not_stop_the_queue() {
+        let unknown = || TradeError::Rejected("Unknown league".into());
+        let forbidden = || TradeError::Refused("trade answered 403".into());
+        // One of them comes before the league is corrected, and one after that.
+        for (errors, stops) in [([unknown(), unknown()], false), ([forbidden(), forbidden()], true)] {
+            let mut w = worker(errors.into(), &["A", "B", "C"]);
+            let first = w.next().ok().unwrap();
+            w.perform(first);
+            let second = w.next().ok().unwrap();
+            let league = Settings { league: "Other".into(), ..w.shared.lock().settings.clone() };
+            w.shared.lock().apply_settings(league);
+            w.perform(second);
+            w.drain();
+            let failed = w.statuses().iter().all(|s| matches!(s, Status::Failed(_)));
+            assert_eq!((failed, w.statuses().iter().all(|s| *s == Status::Done)), (stops, !stops));
+        }
     }
 
     #[test]
@@ -1083,15 +769,15 @@ mod tests {
             shared.lock().search_again(1, None);
             w.next_task(&mut shared.lock(), Instant::now())
         };
-        let Ok(Task::Price { id, version, stone, settings, .. }) = task else { panic!("there must be a stone to price") };
+        let Ok(Task::Price { id, version, item, settings, .. }) = task else { panic!("there must be a stone to price") };
         let nothing = {
-            let mut result = w.engine.price(&stone, None, &settings).unwrap();
+            let mut result = w.engine.price(&item, None, &settings).unwrap();
             result.listings.clear();
             result
         };
         let limited = TradeError::Limited(Instant::now() + Duration::from_secs(60));
-        let conditions = Conditions::new(&stone, None, &settings);
-        w.finish(id, version, conditions, "Standard", Rates::default(), (Some(nothing), Some(limited)));
+        let conditions = Conditions::new(&item, None, &settings);
+        w.finish(id, version, conditions, "Standard", Some(Rates::default()), (Some(nothing), Some(limited)));
         assert_eq!((w.statuses(), shared.lock().entries[0].price_ex()), (vec![Status::Pending], Some(10.0)));
     }
 
@@ -1114,53 +800,9 @@ mod tests {
     }
 
     #[test]
-    fn removed_stones_can_be_brought_back() {
-        let mut s = State::default();
-        for name in ["A", "B", "C"] {
-            s.add(&text(name));
-        }
-        s.selected = Some(2);
-        s.remove(2);
-        assert_eq!((names(&s), s.selected), (vec!["C", "A"], Some(1)));
-        s.undo();
-        assert_eq!(names(&s), ["C", "B", "A"]);
-        s.remove(1);
-        assert_eq!((names(&s), s.selected), (vec!["C", "B"], Some(2))); // there is no next one
-        s.undo();
-
-        s.clear();
-        assert!(s.entries.is_empty() && s.selected.is_none());
-        s.add(&text("B"));
-        s.undo();
-        assert_eq!(names(&s), ["B", "C", "A"]); // the B added again is the newest
-
-        s.clear();
-        s.add(&text("D"));
-        s.undo();
-        assert_eq!(names(&s), ["D", "B", "C", "A"]);
-
-        s.clear();
-        s.dismiss_notice();
-        s.undo();
-        assert!(s.entries.is_empty());
-    }
-
-    #[test]
-    fn league_is_detected_but_a_valid_choice_is_kept() {
-        let list = || ["HC Runes", "Standard", "Hardcore", "Runes"].map(String::from).to_vec();
-        for (saved, chosen, notice) in
-            [("", "Runes", false), ("Old League", "Runes", true), ("Standard", "Standard", false), ("Us (PL123)", "Us (PL123)", false)]
-        {
-            let mut s = State { settings: Settings { league: saved.into(), ..Settings::default() }, ..State::default() };
-            assert_eq!(choose_league(&mut s, list()), saved != chosen);
-            assert_eq!((s.settings.league.as_str(), s.notice.is_some()), (chosen, notice));
-        }
-    }
-
-    #[test]
     fn saved_league_is_used_while_the_list_does_not_load() {
         let mut w = worker(vec![], &["A"]);
-        w.leagues_at = Some(Instant::now());
+        w.leagues.at = Some(Instant::now());
         w.engine.market.leagues = [Err(TradeError::Temporary("no connection".into()))].into();
         assert!(w.drain().is_some_and(|at| at > Instant::now() + Duration::from_secs(20)));
         assert_eq!(w.statuses(), [Status::Done]);

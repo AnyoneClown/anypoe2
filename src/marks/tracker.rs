@@ -1,217 +1,14 @@
-//! Prices over the inventory and the stash of the game: which cell holds which waystone, and when
-//! they are shown.
-//!
-//! GGG allows a program to read the screen only once for every key press, so this one never looks at
-//! it. Where a waystone lies is known from the cursor at the moment it was copied, and what is open
-//! is concluded from the keys and clicks that open and close it.
+//! Remembers which item lies in which cell, and concludes what is open from keys and clicks.
 
-use crate::app::{Entry, State};
-use crate::pricing::Confidence;
+use super::label::{Label, Stamp};
+use super::layout::{Cell, Container, Grid, Layout, Tab, Tabs, Target};
+use super::Known;
+use crate::app::State;
 use crate::settings::StashTab;
 use std::time::{Duration, Instant};
 
-/// How long the price stays after its waystone has been clicked: it is needed for the price dialog.
+/// How long the price stays after its item has been clicked: it is needed for the price dialog.
 const TAKEN_TIME: Duration = Duration::from_secs(20);
-/// The game answers within a frame or two, so presses this far apart are certainly answered separately.
-const APART: Duration = Duration::from_millis(250);
-
-/// A rectangle in screen pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Area {
-    pub left: i32,
-    pub top: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-/// Column and row.
-pub type Cell = (i32, i32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Container {
-    /// The inventory of the character.
-    Inventory,
-    Stash,
-}
-
-/// Cells of the same size on the screen.
-#[derive(Clone, Copy, Debug)]
-pub struct Grid {
-    left: f32,
-    top: f32,
-    cell: f32,
-    columns: i32,
-    rows: i32,
-}
-
-impl Grid {
-    fn cell_at(&self, x: i32, y: i32) -> Option<Cell> {
-        let at = |value: i32, from: f32| ((value as f32 + 0.5 - from) / self.cell).floor() as i32;
-        let (column, row) = (at(x, self.left), at(y, self.top));
-        ((0..self.columns).contains(&column) && (0..self.rows).contains(&row)).then_some((column, row))
-    }
-
-    /// How many columns and rows there are.
-    pub fn size(&self) -> (i32, i32) {
-        (self.columns, self.rows)
-    }
-
-    pub fn whole(&self) -> Area {
-        self.area(0, 0, self.columns, self.rows)
-    }
-
-    /// Relative to the whole grid.
-    pub fn place(&self, (column, row): Cell) -> Area {
-        let (whole, cell) = (self.whole(), self.area(column, row, 1, 1));
-        Area { left: cell.left - whole.left, top: cell.top - whole.top, ..cell }
-    }
-
-    fn area(&self, column: i32, row: i32, columns: i32, rows: i32) -> Area {
-        let x = |column: i32| (self.left + column as f32 * self.cell).round() as i32;
-        let y = |row: i32| (self.top + row as f32 * self.cell).round() as i32;
-        let (left, top) = (x(column), y(row));
-        Area { left, top, width: x(column + columns) - left, height: y(row + rows) - top }
-    }
-}
-
-/// What a click means for the prices.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Target {
-    Cell(Container, Cell),
-    /// The search field under the stash.
-    Search,
-    /// The names of the tabs, their list, or the buttons of the waystone tab.
-    Tabs,
-    /// The world between the stash and the inventory: the character walks away.
-    World,
-    Nothing,
-}
-
-/// The interface of the game grows with the height of its window. In units of 1/1600 of the height:
-const UNITS: f32 = 1600.0;
-/// the width of the stash and of the inventory, which keep to the edges of the window,
-const PANEL: f32 = 985.0;
-/// the right edge of the list of tabs next to the stash,
-const TAB_LIST: f32 = 1200.0;
-/// the search field: left, top, right and bottom,
-const SEARCH: [f32; 4] = [607.0, 1304.0, 963.0, 1349.0];
-/// and how much lower everything in a tab is when the tab is in a folder.
-const FOLDER: f32 = 52.5;
-
-/// Where the game draws what matters here. The numbers were measured on screenshots with heights
-/// from 1080 to 2160 and are right to a pixel. With a controller the interface is different.
-#[derive(Clone, Copy, Debug)]
-pub struct Layout {
-    game: Area,
-    left: f32,
-    top: f32,
-    right: f32,
-    unit: f32,
-    inventory: Grid,
-    /// `None` when the player wants no prices there.
-    stash: Option<Grid>,
-}
-
-impl Layout {
-    pub fn of(game: Area, tab: StashTab, in_folder: bool) -> Self {
-        let height = game.height as f32;
-        // On wider screens the game leaves black bars at both sides.
-        let bar = (game.width as f32 - height * 2.4).max(0.0) / 2.0;
-        let (left, top, unit) = (game.left as f32 + bar, game.top as f32, height / UNITS);
-        let right = (game.left + game.width) as f32 - bar;
-        let grid = |x: f32, y: f32, cell: f32, columns, rows| Grid { left: x, top: top + y * unit, cell: cell * unit, columns, rows };
-        let folder = if in_folder { FOLDER } else { 0.0 };
-        let stash = match tab {
-            StashTab::Off => None,
-            StashTab::Waystones => Some(grid(left + 62.7 * unit, 507.6 + folder, 72.0, 12, 8)),
-            StashTab::Normal => Some(grid(left + 25.0 * unit, 186.7 + folder, 700.0 / 9.0, 12, 12)),
-            StashTab::Quad => Some(grid(left + 25.0 * unit, 186.7 + folder, 350.0 / 9.0, 24, 24)),
-        };
-        Self { game, left, top, right, unit, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash }
-    }
-
-    pub fn grid(&self, container: Container) -> Option<&Grid> {
-        match container {
-            Container::Inventory => Some(&self.inventory),
-            Container::Stash => self.stash.as_ref(),
-        }
-    }
-
-    pub fn contains(&self, x: i32, y: i32) -> bool {
-        let Area { left, top, width, height } = self.game;
-        (left..left + width).contains(&x) && (top..top + height).contains(&y)
-    }
-
-    pub fn target(&self, x: i32, y: i32) -> Target {
-        for container in [Container::Inventory, Container::Stash] {
-            if let Some(cell) = self.grid(container).and_then(|grid| grid.cell_at(x, y)) {
-                return Target::Cell(container, cell);
-            }
-        }
-        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (from_left, from_right, from_top) = ((x - self.left) / self.unit, (self.right - x) / self.unit, (y - self.top) / self.unit);
-        let [left, top, right, bottom] = SEARCH;
-        if (left..right).contains(&from_left) && (top..bottom).contains(&from_top) {
-            return Target::Search;
-        }
-        match self.stash {
-            Some(_) if from_right < PANEL => Target::Nothing,
-            Some(_) if from_left >= TAB_LIST => Target::World,
-            Some(_) if from_left >= PANEL => Target::Tabs,
-            Some(stash) if y < stash.top => Target::Tabs,
-            _ => Target::Nothing,
-        }
-    }
-}
-
-// ---------- what is written ----------
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tone {
-    Sure,
-    Unsure,
-    Waiting,
-    Unknown,
-}
-
-/// The price of one waystone, in the currency it should be listed for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Label {
-    pub amount: String,
-    /// As trade calls it; empty when there is no price.
-    pub currency: String,
-    pub tone: Tone,
-}
-
-impl Label {
-    fn of(entry: &Entry) -> Self {
-        let priced = entry.result.as_ref().and_then(|r| Some((&r.estimate, r.estimate.price.as_ref()?)));
-        let sign = |text: &str, tone| Self { amount: text.into(), currency: String::new(), tone };
-        match priced {
-            Some((estimate, price)) => {
-                let unsure = estimate.from_weaker || matches!(estimate.confidence, Confidence::None | Confidence::Low);
-                Self {
-                    amount: format!("{}{}", if unsure { "~" } else { "" }, price.amount),
-                    currency: price.currency.clone(),
-                    tone: if unsure { Tone::Unsure } else { Tone::Sure },
-                }
-            }
-            None if entry.is_queued() => sign("…", Tone::Waiting),
-            None => sign("?", Tone::Unknown),
-        }
-    }
-}
-
-/// One cell to draw.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stamp {
-    pub area: Area,
-    pub label: Label,
-    /// The waystone has just been clicked.
-    pub taken: bool,
-}
-
-// ---------- where and when ----------
 
 /// What the player has just pressed in the game.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -235,6 +32,14 @@ enum Place {
     Page(u32),
 }
 
+#[cfg(test)]
+impl Place {
+    fn page(self) -> u32 {
+        let Self::Page(page) = self else { panic!("not in the stash") };
+        page
+    }
+}
+
 /// The stash, as far as is known.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Stash {
@@ -251,6 +56,7 @@ struct Mark {
     cell: Cell,
     /// The number of the entry.
     id: u64,
+    is_tablet: bool,
     /// The entry was removed from the list, but can still be brought back.
     removed: bool,
     /// Where the cursor was.
@@ -260,14 +66,17 @@ struct Mark {
 #[derive(Default)]
 pub struct Marks {
     marks: Vec<Mark>,
-    /// The last clicked cell of the inventory. Its waystone has probably left it.
+    /// The last clicked cell of the inventory. Its item has probably left it.
     taken: Option<(Cell, Instant)>,
     /// The inventory is open, as far as is known.
     open: bool,
     stash: Stash,
-    last_page: u32,
-    /// The cells clicked while the stash seemed to be closed.
-    doubtful: Vec<Cell>,
+    /// Which tab was open the last time something was priced in the stash.
+    tab: Tab,
+    /// In which tab the page with each number was; the numbers begin with 1.
+    pages: Vec<Tab>,
+    /// The cells clicked while the stash seemed to be closed, for every tab they may be in.
+    doubtful: Vec<(Tab, Cell)>,
     /// The player has hidden the prices together with the panel.
     hidden: bool,
     /// A message or a search is being typed, so letters mean nothing.
@@ -291,9 +100,22 @@ impl Marks {
         matches!(self.stash, Stash::Page(_))
     }
 
-    /// A waystone was copied in this cell, so what it lies in is certainly open. The stash opens the
+    /// The tab whose cells are looked at now.
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// Something that is kept in this tab was copied in the stash, so this tab is open.
+    pub fn open_tab(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.change_tab(); // unnoticed until now
+            self.tab = tab;
+        }
+    }
+
+    /// An item was copied in this cell, so what it lies in is certainly open. The stash opens the
     /// inventory too.
-    pub fn put(&mut self, container: Container, cell: Cell, point: (i32, i32), id: u64) {
+    pub fn put(&mut self, container: Container, cell: Cell, point: (i32, i32), item: Known) {
         if !self.needs_keys() {
             // The keys were not followed until now.
             (self.typing, self.dialog) = (false, None);
@@ -302,34 +124,37 @@ impl Marks {
         let place = match container {
             Container::Inventory => Place::Inventory,
             Container::Stash => {
-                let page = self.find_page(cell, id);
+                let page = self.find_page(cell, item);
                 self.stash = Stash::Page(page);
                 Place::Page(page)
             }
         };
         self.remove(place, cell);
-        self.marks.push(Mark { place, cell, id, removed: false, point });
+        self.marks.push(Mark { place, cell, id: item.id, is_tablet: item.is_tablet, removed: false, point });
         if place == Place::Inventory && self.taken.is_some_and(|(c, _)| c == cell) {
             self.taken = None;
         }
         (self.open, self.hidden) = (true, false);
     }
 
-    /// A known waystone in its place tells which page this is. Another one in that place tells that
-    /// the tab has changed unnoticed: a waystone does not leave the stash without a click.
-    fn find_page(&mut self, cell: Cell, id: u64) -> u32 {
+    /// A known item in its place tells which page this is, unless there may be more of the same.
+    /// Another one in that place tells that the tab has changed unnoticed: an item does not leave
+    /// the stash without a click.
+    fn find_page(&mut self, cell: Cell, item: Known) -> u32 {
         let shown = if let Stash::Page(page) = self.stash { Some(page) } else { None };
         // What lies in the cell now tells whether that click was a step.
-        let doubtful = self.doubtful.contains(&cell);
-        self.doubtful.retain(|c| *c != cell);
-        let known = shown.into_iter().chain((1..=self.last_page).rev()).find(|page| self.stored(*page, cell) == Some(id));
+        let spot = (self.tab, cell);
+        let doubtful = self.doubtful.contains(&spot);
+        self.doubtful.retain(|s| *s != spot);
+        let pages = if item.is_distinct { self.pages_of(self.tab) } else { Vec::new() };
+        let known = shown.into_iter().chain(pages.into_iter().rev()).find(|page| self.stored(*page, cell) == Some(item.id));
         let Some(known) = known else {
             if doubtful {
-                self.remove_from_stash(cell);
+                self.remove_from_stash(self.tab, cell);
             }
             return shown.filter(|page| self.stored(*page, cell).is_none()).unwrap_or_else(|| {
-                self.last_page += 1;
-                self.last_page
+                self.pages.push(self.tab);
+                self.pages.len() as u32
             });
         };
         if let Some(shown) = shown.filter(|shown| *shown != known) {
@@ -338,7 +163,15 @@ impl Marks {
         known
     }
 
-    /// The waystone in this cell of a page.
+    fn tab_of(&self, page: u32) -> Tab {
+        self.pages[page as usize - 1]
+    }
+
+    fn pages_of(&self, tab: Tab) -> Vec<u32> {
+        (1..=self.pages.len() as u32).filter(|page| self.tab_of(*page) == tab).collect()
+    }
+
+    /// The item in this cell of a page.
     fn stored(&self, page: u32, cell: Cell) -> Option<u64> {
         self.marks.iter().find(|m| (m.place, m.cell) == (Place::Page(page), cell) && !m.removed).map(|m| m.id)
     }
@@ -361,7 +194,7 @@ impl Marks {
         self.marks.iter().filter(move |m| m.place == Place::Page(page) && !m.removed)
     }
 
-    /// Different waystones lie in the same cell of the two pages, so these are two tabs.
+    /// Different items lie in the same cell of the two pages, so these are two tabs.
     fn contradict(&self, a: u32, b: u32) -> bool {
         self.marks_of(a).any(|m| self.stored(b, m.cell).is_some_and(|id| id != m.id))
     }
@@ -383,25 +216,61 @@ impl Marks {
         self.marks.retain(|m| (m.place, m.cell) != (place, cell));
     }
 
-    /// Drops the marks in this cell of every page.
-    fn remove_from_stash(&mut self, cell: Cell) {
-        self.marks.retain(|m| m.place == Place::Inventory || m.cell != cell);
+    /// Drops the marks in this cell of every page of the tab.
+    fn remove_from_stash(&mut self, tab: Tab, cell: Cell) {
+        let pages = self.pages_of(tab);
+        self.marks.retain(|m| m.cell != cell || !pages.iter().any(|page| m.place == Place::Page(*page)));
     }
 
-    /// The player has corrected what kind of tab the stash shows, so its prices find new cells.
-    pub fn move_to(&mut self, layout: &Layout) {
+    /// The player has corrected what kinds of tabs there are, so the prices in the stash find new
+    /// cells. `layout` is `None` when the game is not running.
+    pub fn change_tabs(&mut self, old: Tabs, new: Tabs, layout: impl Fn(Tab) -> Option<Layout>) {
         self.doubtful.clear();
-        if layout.grid(Container::Stash).is_none() {
-            self.stash = Stash::Closed;
-        }
-        self.marks.retain_mut(|mark| match (mark.place, layout.target(mark.point.0, mark.point.1)) {
-            (Place::Inventory, _) => true,
-            (Place::Page(_), Target::Cell(Container::Stash, cell)) => {
+        // What is known to lie in the open tab tells which of the two tabs it is.
+        let holds = |tablets: bool| {
+            let Stash::Page(page) = self.stash else { return false };
+            self.marks.iter().any(|m| m.place == Place::Page(page) && m.is_tablet == tablets)
+        };
+        let (holds_waystones, holds_tablets) = (holds(false), holds(true));
+        let is_known = holds_waystones != holds_tablets || old.waystones != old.tablets || new.waystones == new.tablets;
+        let is_waystones = if holds_waystones != holds_tablets { holds_waystones } else { self.tab == old.waystones };
+        // The pages with prices and their new tabs. Waystones and tablets that seemed to lie in one
+        // tab may turn out to lie in two, and then their page becomes two as well.
+        let mut pages: Vec<(u32, Tab)> = Vec::new();
+        self.marks.retain_mut(|mark| {
+            let Place::Page(page) = mark.place else { return true };
+            let tab = new.holding(mark.is_tablet);
+            if tab != old.holding(mark.is_tablet) {
+                let target = layout(tab).map(|l| l.target(mark.point.0, mark.point.1));
+                let Some(Target::Cell(Container::Stash, cell)) = target else { return false };
                 mark.cell = cell;
-                true
             }
-            _ => false,
+            if !pages.contains(&(page, tab)) {
+                pages.push((page, tab));
+            }
+            true
         });
+        pages.sort_by_key(|(page, _)| *page); // the newer ones still come last
+        let number = |page: u32, tab: Tab| pages.iter().position(|known| *known == (page, tab)).map(|i| i as u32 + 1);
+        for mark in &mut self.marks {
+            if let Place::Page(page) = mark.place {
+                mark.place = Place::Page(number(page, new.holding(mark.is_tablet)).unwrap_or_default());
+            }
+        }
+        // Two of the old cells may be one now. What was priced there last is what lies there.
+        let cells: Vec<(Place, Cell)> = self.marks.iter().map(|m| (m.place, m.cell)).collect();
+        let mut later = cells.iter().enumerate().map(|(i, cell)| cells[i + 1..].contains(cell));
+        self.marks.retain(|_| !later.next().unwrap_or_default());
+        let [first, second] = if is_waystones { [new.waystones, new.tablets] } else { [new.tablets, new.waystones] };
+        self.tab = if first.kind == StashTab::Off { second } else { first };
+        self.stash = match self.stash {
+            Stash::Closed => Stash::Closed,
+            _ if self.tab.kind == StashTab::Off => Stash::Closed,
+            Stash::Page(page) if is_known => number(page, first).map_or(Stash::Unknown, Stash::Page),
+            // Either of the two tabs may be open.
+            _ => Stash::Unknown,
+        };
+        self.pages = pages.into_iter().map(|(_, tab)| tab).collect();
     }
 
     pub fn set_hidden(&mut self, hidden: bool) {
@@ -476,13 +345,21 @@ impl Marks {
         match self.stash {
             // This tab may have more pages, but not one that contradicts what is shown.
             Stash::Page(page) => {
-                let same: Vec<u32> = (1..=self.last_page).filter(|other| !self.contradict(page, *other)).collect();
+                let same: Vec<u32> = self.pages_of(self.tab_of(page)).into_iter().filter(|other| !self.contradict(page, *other)).collect();
                 self.marks.retain(|m| m.cell != cell || !same.iter().any(|page| m.place == Place::Page(*page)));
             }
+            _ => self.on_unknown_click(self.tab, cell, ctrl),
+        }
+    }
+
+    /// A click in a cell of the stash that may show this tab, or another one, or be closed.
+    pub fn on_unknown_click(&mut self, tab: Tab, cell: Cell, ctrl: bool) {
+        match self.stash {
+            Stash::Page(_) => {}
             // This may be a step in the world.
-            Stash::Closed if !ctrl => self.doubtful.push(cell),
+            Stash::Closed if !ctrl => self.doubtful.push((tab, cell)),
             // Nobody knows in which tab this was, and no price is better than a wrong one.
-            _ => self.remove_from_stash(cell),
+            _ => self.remove_from_stash(tab, cell),
         }
     }
 
@@ -521,7 +398,7 @@ impl Marks {
         }
         self.dialog = self.dialog.filter(|at| now.duration_since(*at) < TAKEN_TIME);
         self.marks.retain(|m| state.remembers(m.id));
-        self.marks.iter_mut().for_each(|m| m.removed = !state.entries.iter().any(|e| e.id == m.id));
+        self.marks.iter_mut().for_each(|m| m.removed = state.find(m.id).is_none());
     }
 
     /// Everything to draw now in one of the grids.
@@ -533,7 +410,7 @@ impl Marks {
             (Container::Stash, _) => None,
         };
         let stamp = |mark: &Mark| {
-            let entry = state.entries.iter().find(|e| e.id == mark.id)?;
+            let entry = state.find(mark.id)?;
             let taken = container == Container::Inventory && self.taken.is_some_and(|(cell, _)| cell == mark.cell);
             Some(Stamp { area: grid.place(mark.cell), label: Label::of(entry), taken })
         };
@@ -541,175 +418,12 @@ impl Marks {
     }
 }
 
-/// What a copied item turned out to be.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Item {
-    /// The number of its entry.
-    Waystone(u64),
-    Other,
-    /// The clipboard could not be read.
-    Unread,
-}
-
-/// A change of the clipboard after a press.
-#[derive(Clone, Copy, Debug)]
-pub struct Answer {
-    /// The number Windows gives to every change.
-    pub number: u32,
-    pub item: Item,
-    pub at: Instant,
-}
-
-/// Finds out what was copied at which place.
-///
-/// The game may skip a press, and two quick answers may be read as one. Then it is not known which
-/// press got which answer, and a price in a wrong cell would be worse than none. This concerns only
-/// the presses that followed each other quickly.
-pub fn matched<P: Copy>(presses: &[(P, Instant)], answers: &[Answer]) -> Vec<(P, Item)> {
-    let mut found = Vec::new();
-    let mut left = answers;
-    let mut series = presses.chunk_by(|a, b| b.1.duration_since(a.1) < APART).peekable();
-    while let Some(presses) = series.next() {
-        let end = series.peek().map(|next| next[0].1);
-        let count = left.iter().take_while(|a| end.is_none_or(|end| a.at < end)).count();
-        let (answers, later) = left.split_at(count);
-        left = later;
-        let repeated = answers.windows(2).any(|pair| pair[0].number == pair[1].number);
-        if !repeated && presses.len() == answers.len() {
-            found.extend(presses.iter().zip(answers).map(|((place, _), answer)| (*place, answer.item)));
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const FULL_HD: Area = Area { left: 0, top: 0, width: 1920, height: 1080 };
-
-    fn layout(game: Area, tab: StashTab, in_folder: bool) -> (Layout, Grid) {
-        let layout = Layout::of(game, tab, in_folder);
-        (layout, *layout.grid(Container::Stash).unwrap())
-    }
-
-    #[test]
-    fn the_inventory_is_where_others_have_measured_it() {
-        // Left, top and the size of a cell, as measured on screenshots.
-        let whole = |game| Layout::of(game, StashTab::Off, false).inventory.whole();
-        for (width, height, left, top, cell) in
-            [(1920, 1080, 1272, 591, 52.65), (3440, 1440, 2576, 788, 70.2), (3840, 2160, 2544, 1181, 105.3), (1920, 1200, 1200, 656, 58.5)]
-        {
-            let whole = whole(Area { width, height, ..FULL_HD });
-            assert!((whole.left - left).abs() <= 1 && (whole.top - top).abs() <= 1, "{whole:?} at {width}x{height}");
-            assert!((whole.width as f32 - cell * 12.0).abs() <= 1.0 && (whole.height as f32 - cell * 5.0).abs() <= 1.0);
-        }
-        // A window in another place, and one that is wider than the game can fill.
-        assert_eq!(whole(Area { left: -100, top: 50, ..FULL_HD }).left, whole(FULL_HD).left - 100);
-        let wide = whole(Area { width: 5120, height: 1440, ..FULL_HD });
-        assert_eq!(wide.left + 864, 5120 - 832);
-    }
-
-    #[test]
-    fn the_stash_is_where_it_was_measured() {
-        // The first and the last line in both directions, as seen on screenshots.
-        for (width, height, tab, in_folder, [left, top, right, bottom]) in [
-            (2560, 1440, StashTab::Normal, false, [22, 168, 862, 1008]),
-            (3840, 2160, StashTab::Normal, false, [34, 253, 1294, 1513]),
-            (1920, 1080, StashTab::Normal, true, [17, 162, 647, 792]),
-            (1920, 1080, StashTab::Quad, false, [17, 126, 647, 756]),
-            (2560, 1440, StashTab::Waystones, false, [56, 457, 834, 975]),
-            (1920, 1080, StashTab::Waystones, false, [42, 342, 625, 732]),
-        ] {
-            let whole = layout(Area { width, height, ..FULL_HD }, tab, in_folder).1.whole();
-            let found = [whole.left, whole.top, whole.left + whole.width, whole.top + whole.height];
-            let near = found.iter().zip([left, top, right, bottom]).all(|(found, seen)| (found - seen).abs() <= 1);
-            assert!(near, "{found:?} for {tab:?} at {width}x{height}");
-        }
-        assert!(Layout::of(FULL_HD, StashTab::Off, false).grid(Container::Stash).is_none());
-    }
-
-    #[test]
-    fn the_cell_under_the_cursor_is_found() {
-        for (container, tab) in [
-            (Container::Inventory, StashTab::Off),
-            (Container::Stash, StashTab::Waystones),
-            (Container::Stash, StashTab::Normal),
-            (Container::Stash, StashTab::Quad),
-        ] {
-            let layout = Layout::of(FULL_HD, tab, false);
-            let grid = layout.grid(container).unwrap();
-            let whole = grid.whole();
-            for (column, row) in (0..grid.columns).flat_map(|column| (0..grid.rows).map(move |row| (column, row))) {
-                let place = grid.place((column, row));
-                let (left, top) = (whole.left + place.left, whole.top + place.top);
-                for (x, y) in [
-                    (left + 1, top + 1),
-                    (left + place.width / 2, top + place.height / 2),
-                    (left + place.width - 2, top + place.height - 2),
-                ] {
-                    assert_eq!(layout.target(x, y), Target::Cell(container, (column, row)));
-                }
-            }
-            let (right, bottom) = (whole.left + whole.width, whole.top + whole.height);
-            for (x, y) in [(whole.left - 2, 700), (right + 2, 700), (whole.left + 200, whole.top - 2), (whole.left + 200, bottom + 2)] {
-                assert!(!matches!(layout.target(x, y), Target::Cell(..)));
-            }
-        }
-    }
-
-    #[test]
-    fn a_click_beside_the_cells_is_understood() {
-        // Seen on a screenshot of the waystone tab, 2000 pixels wide.
-        let game = Area { width: 2000, height: 1125, ..FULL_HD };
-        let layout = layout(game, StashTab::Waystones, false).0;
-        for (x, y, target) in [
-            (190, 115, Target::Tabs),     // the name of a tab
-            (456, 255, Target::Tabs),     // a button with a tier
-            (316, 335, Target::Tabs),     // one of the tabs below them
-            (655, 72, Target::Tabs),      // the cross that closes the stash
-            (770, 330, Target::Tabs),     // the list of the tabs
-            (520, 933, Target::Search),   // the search field
-            (30, 500, Target::Nothing),   // the edge
-            (180, 850, Target::Nothing),  // the empty place under the cells
-            (120, 1000, Target::Nothing), // life
-            (1000, 500, Target::World),
-            (1650, 300, Target::Nothing), // the equipment
-        ] {
-            assert_eq!(layout.target(x, y), target, "{x}, {y}");
-        }
-        let off = Layout::of(game, StashTab::Off, false);
-        assert_eq!(
-            [(190, 115), (1000, 500), (520, 933)].map(|(x, y)| off.target(x, y)),
-            [Target::Nothing, Target::Nothing, Target::Search]
-        );
-        let moved = Layout::of(Area { left: -100, top: 50, ..game }, StashTab::Waystones, false);
-        assert!(moved.contains(-100, 50) && moved.contains(1899, 1174));
-        for (x, y) in [(-101, 300), (1900, 300), (300, 49), (300, 1175)] {
-            assert!(!moved.contains(x, y));
-        }
-    }
-
-    #[test]
-    fn answers_find_their_presses() {
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        let answer = |number, item, ms| Answer { number, item, at: at(ms) };
-        let (seven, eight) = (Item::Waystone(7), Item::Waystone(8));
-        let quick = [("a", at(0)), ("b", at(100)), ("c", at(200))];
-        let answers = [answer(1, seven, 20), answer(2, Item::Other, 120), answer(3, eight, 220)];
-        assert_eq!(matched(&quick, &answers), [("a", seven), ("b", Item::Other), ("c", eight)]);
-        // One press was skipped, or two answers were read as one.
-        assert_eq!(matched(&quick, &[answers[0], answers[2]]), []);
-        assert_eq!(matched(&quick[..2], &[answer(5, seven, 120), answer(5, seven, 121)]), []);
-        assert_eq!(matched::<&str>(&[], &[]), []);
-
-        // A skipped press spoils only its own series.
-        let slow = [("a", at(0)), ("b", at(300)), ("c", at(700)), ("d", at(750))];
-        assert_eq!(matched(&slow, &[answer(1, seven, 320), answer(2, eight, 720)]), [("b", seven)]);
-        // Late answers do not go to the wrong press.
-        assert_eq!(matched(&slow[..2], &[answer(1, seven, 310), answer(2, eight, 320)]), []);
-    }
+    use crate::marks::layout::tests::{layout, of, FULL_HD};
+    use crate::marks::Area;
+    use crate::settings::Settings;
 
     fn state(names: &[&str]) -> State {
         let mut state = State::default();
@@ -727,8 +441,16 @@ mod tests {
     const ARROW: Pressed = Pressed { arrow: true, ..NOTHING };
     const WALK: Pressed = Pressed { walk: true, ..NOTHING };
 
+    fn waystone(id: u64) -> Known {
+        Known { id, is_tablet: false, is_distinct: true }
+    }
+
+    fn tablet(id: u64) -> Known {
+        Known { is_tablet: true, ..waystone(id) }
+    }
+
     fn put(marks: &mut Marks, cell: Cell, id: u64) {
-        marks.put(Container::Inventory, cell, (0, 0), id);
+        marks.put(Container::Inventory, cell, (0, 0), waystone(id));
     }
 
     fn click(marks: &mut Marks, cell: Cell, ctrl: bool, now: Instant) {
@@ -812,7 +534,7 @@ mod tests {
     }
 
     fn shown_in(marks: &mut Marks, state: &State, now: Instant, container: Container) -> Vec<(i32, bool)> {
-        let layout = Layout::of(FULL_HD, StashTab::Waystones, false);
+        let layout = of(FULL_HD, StashTab::Waystones);
         let grid = layout.grid(container).unwrap();
         let column = |left: i32| (left as f32 / grid.cell).round() as i32;
         marks.tidy(state, now);
@@ -888,7 +610,7 @@ mod tests {
     fn prices_in_the_stash_are_shown_with_their_tab() {
         let (state, now) = (state(&["A", "B", "C"]), Instant::now());
         let mut marks = Marks::default();
-        let store = |marks: &mut Marks, cell, id| marks.put(Container::Stash, cell, (0, 0), id);
+        let store = |marks: &mut Marks, cell, id| marks.put(Container::Stash, cell, (0, 0), waystone(id));
         let columns = |marks: &mut Marks| shown_in(marks, &state, now, Container::Stash).iter().map(|(c, _)| *c).collect::<Vec<_>>();
         type Change = fn(&mut Marks, Instant);
         let other_tab: [(&str, Change); 8] = [
@@ -948,7 +670,7 @@ mod tests {
 
     /// Prices a waystone in the first row of the stash.
     fn store(marks: &mut Marks, column: i32, id: u64) {
-        marks.put(Container::Stash, (column, 0), (0, 0), id);
+        marks.put(Container::Stash, (column, 0), (0, 0), waystone(id));
     }
 
     fn stored(marks: &mut Marks, state: &State) -> Vec<i32> {
@@ -1301,14 +1023,156 @@ mod tests {
         for (id, cell) in [(1, (2, 6)), (2, (7, 9))] {
             let (x, y) = point(cell);
             let Target::Cell(container, cell) = wrong.target(x, y) else { panic!("{cell:?}") };
-            marks.put(container, cell, (x, y), id);
+            marks.put(container, cell, (x, y), waystone(id));
         }
         put(&mut marks, (5, 0), 3);
-        marks.move_to(&normal.0);
+        let tabs = |kind| Tabs { waystones: Tab { kind, in_folder: false }, tablets: Tab { kind: StashTab::Quad, in_folder: false } };
+        let find = |tab| Some(Layout::of(FULL_HD, tab));
+        marks.change_tabs(tabs(StashTab::Waystones), tabs(StashTab::Normal), find);
         let cells: Vec<_> = marks.marks.iter().map(|m| m.cell).collect();
         assert_eq!(cells, [(2, 6), (7, 9), (5, 0)]);
-        marks.move_to(&Layout::of(FULL_HD, StashTab::Off, false));
+        marks.change_tabs(tabs(StashTab::Normal), tabs(StashTab::Off), find);
         assert_eq!(shown(&mut marks, &state, now), [(5, false)]);
         assert_eq!(marks.marks.len(), 1);
+    }
+
+    #[test]
+    fn the_last_of_two_prices_stays_when_their_cells_become_one() {
+        let tabs = |kind| Tabs { waystones: Tab { kind, in_folder: false }, tablets: Tab { kind: StashTab::Off, in_folder: false } };
+        let quad = layout(FULL_HD, StashTab::Quad, false).0;
+        let mut marks = Marks::default();
+        // The second waystone has replaced the first one, but the cursor was over another part of it.
+        for (id, (x, y)) in [(1, (25, 140)), (2, (60, 140)), (3, (90, 140))] {
+            let Target::Cell(container, cell) = quad.target(x, y) else { panic!("{id}") };
+            marks.put(container, cell, (x, y), waystone(id));
+        }
+        assert_eq!(marks.marks.len(), 3);
+        marks.change_tabs(tabs(StashTab::Quad), tabs(StashTab::Normal), |tab| Some(Layout::of(FULL_HD, tab)));
+        assert_eq!(entries(&marks), [(0, 2), (1, 3)]);
+    }
+
+    #[test]
+    fn waystones_and_tablets_may_lie_in_different_tabs() {
+        let now = Instant::now();
+        let tabs = Tabs {
+            waystones: Tab { kind: StashTab::Waystones, in_folder: false },
+            tablets: Tab { kind: StashTab::Normal, in_folder: true },
+        };
+        assert_eq!(tabs, Tabs::of(&Settings { tablet_folder: true, ..Settings::default() }));
+        let mut marks = Marks::default();
+        let store = |marks: &mut Marks, item: Known, column: i32| {
+            marks.open_tab(tabs.holding(item.is_tablet));
+            marks.put(Container::Stash, (column, 0), (0, 0), item);
+        };
+        store(&mut marks, waystone(1), 0);
+        store(&mut marks, waystone(2), 1);
+        // Nobody has noticed how the tab was changed, but this one cannot hold a tablet.
+        store(&mut marks, tablet(3), 1);
+        store(&mut marks, tablet(4), 2);
+        assert_eq!((marks.tab(), entries(&marks)), (tabs.tablets, vec![(1, 3), (2, 4)]));
+        // The cells of one tab have nothing to do with those of the other.
+        marks.on_click(Target::Cell(Container::Stash, (1, 0)), false, now);
+        assert_eq!(entries(&marks), [(2, 4)]);
+        store(&mut marks, waystone(1), 0);
+        assert_eq!((marks.tab(), entries(&marks)), (tabs.waystones, vec![(0, 1), (1, 2)]));
+
+        // While it is not known which tab is open, a click may be in either of them.
+        marks.on_click(Target::Tabs, false, now);
+        marks.on_unknown_click(tabs.tablets, (2, 0), false);
+        marks.on_click(Target::Cell(Container::Stash, (0, 0)), false, now);
+        store(&mut marks, tablet(5), 5);
+        assert_eq!(entries(&marks), [(5, 5)]);
+        store(&mut marks, waystone(2), 1);
+        assert_eq!(entries(&marks), [(1, 2)]);
+
+        // Both kinds are found to lie in one tab, and then again in two.
+        let one = Tabs { tablets: tabs.waystones, ..tabs };
+        let find = |tab| Some(Layout::of(FULL_HD, tab));
+        marks.marks.iter_mut().for_each(|m| m.point = (100, 400));
+        marks.change_tabs(tabs, one, find);
+        assert_eq!((marks.marks.len(), marks.pages.clone()), (2, vec![tabs.waystones; 2]));
+        marks.change_tabs(one, tabs, find);
+        let kept = |marks: &Marks| marks.marks.iter().map(|m| (m.id, marks.tab_of(m.place.page()))).collect::<Vec<_>>();
+        assert_eq!(kept(&marks), [(5, tabs.tablets), (2, tabs.waystones)]);
+    }
+
+    #[test]
+    fn every_price_follows_the_tab_of_its_own_kind() {
+        let tab = |kind, in_folder| Tab { kind, in_folder };
+        let normal = tab(StashTab::Normal, false);
+        let both = Tabs { waystones: normal, tablets: normal };
+        let layout = |tab| Layout::of(FULL_HD, tab);
+        let find = |tab| Some(layout(tab));
+        let priced = |items: &[(Known, Cell)]| {
+            let mut marks = Marks::default();
+            marks.open_tab(normal);
+            for (item, cell) in items {
+                let layout = layout(normal);
+                let grid = layout.grid(Container::Stash).unwrap();
+                let (whole, place) = (grid.whole(), grid.place(*cell));
+                marks.put(Container::Stash, *cell, (whole.left + place.left + 20, whole.top + place.top + 20), *item);
+            }
+            marks
+        };
+        let ids = |marks: &Marks| marks.marks.iter().map(|m| (m.id, m.cell)).collect::<Vec<_>>();
+
+        // Only the tab of the waystones is corrected, and there are no tablets at all.
+        let mut marks = priced(&[(waystone(1), (0, 1)), (waystone(2), (3, 4))]);
+        marks.change_tabs(both, Tabs { waystones: tab(StashTab::Normal, true), ..both }, find);
+        assert_eq!(ids(&marks), [(1, (0, 0)), (2, (3, 3))]);
+        assert_eq!((marks.pages.clone(), marks.stash), (vec![tab(StashTab::Normal, true)], Stash::Page(1)));
+        // The same with tablets only: it is their tab that is open.
+        let mut marks = priced(&[(tablet(1), (0, 1))]);
+        marks.change_tabs(both, Tabs { waystones: tab(StashTab::Quad, false), ..both }, find);
+        assert_eq!((ids(&marks), marks.tab(), marks.stash), (vec![(1, (0, 1))], normal, Stash::Page(1)));
+
+        // The tablets of the same page go to a page of their own, and the waystones stay as they
+        // are, even if the game has another size now.
+        let mut marks = priced(&[(waystone(1), (0, 1)), (tablet(2), (1, 1)), (waystone(3), (2, 1))]);
+        let quad = Tabs { tablets: tab(StashTab::Quad, false), ..both };
+        marks.change_tabs(both, quad, |tab| Some(Layout::of(Area { width: 2560, height: 1440, ..FULL_HD }, tab)));
+        assert_eq!((marks.pages.clone(), marks.marks[0].cell, marks.marks[2].cell), (vec![normal, quad.tablets], (0, 1), (2, 1)));
+        assert!(marks.marks[0].place == marks.marks[2].place && marks.marks[0].place != marks.marks[1].place);
+        assert_eq!(marks.stash, Stash::Unknown, "either of them may be open");
+
+        // One of the tabs is not followed any more, but the stash is still open.
+        let mut marks = priced(&[(waystone(1), (0, 1))]);
+        marks.change_tabs(both, Tabs { tablets: tab(StashTab::Off, false), ..both }, find);
+        assert_eq!((marks.stash, marks.tab(), marks.marks.len()), (Stash::Page(1), normal, 1));
+        marks.change_tabs(Tabs { tablets: tab(StashTab::Off, false), ..both }, both, find);
+        marks.change_tabs(both, Tabs { waystones: tab(StashTab::Off, false), ..both }, find);
+        assert_eq!((marks.stash, marks.tab(), marks.marks.len()), (Stash::Unknown, normal, 0));
+        let off = Tabs { waystones: tab(StashTab::Off, false), tablets: tab(StashTab::Off, false) };
+        marks.change_tabs(both, off, find);
+        assert_eq!(marks.stash, Stash::Closed);
+    }
+
+    #[test]
+    fn items_that_read_the_same_do_not_tell_which_tab_is_open() {
+        let (plain, now) = (Known { is_distinct: false, ..tablet(1) }, Instant::now());
+        let mut marks = Marks::default();
+        let put = |marks: &mut Marks, item: Known, column: i32| marks.put(Container::Stash, (column, 0), (0, 0), item);
+        put(&mut marks, plain, 0);
+        put(&mut marks, tablet(2), 1);
+        put(&mut marks, plain, 0);
+        assert_eq!(entries(&marks), [(0, 1), (1, 2)]);
+        // Another tab has the same tablet in the same cell.
+        marks.on_click(Target::Tabs, false, now);
+        put(&mut marks, plain, 0);
+        assert_eq!(entries(&marks), [(0, 1)]);
+        put(&mut marks, tablet(3), 1);
+        assert_eq!(entries(&marks), [(0, 1), (1, 3)]);
+        // This one there is only once.
+        marks.on_click(Target::Tabs, false, now);
+        put(&mut marks, tablet(2), 1);
+        assert_eq!(entries(&marks), [(0, 1), (1, 2)]);
+
+        let mut state = State::default();
+        for (rarity, name, distinct) in [("Normal", "", false), ("Magic", "Teeming ", true), ("Unique", "Visions of Paradise\n", false)] {
+            let base = if rarity == "Unique" { "Ritual Tablet" } else { "Breach Tablet" };
+            assert!(state.add(&format!("Item Class: Tablet\nRarity: {rarity}\n{name}{base}\n--------\n10 uses remaining\n")));
+            let known = Known::of(&state.entries[0]);
+            assert_eq!((known.is_tablet, known.is_distinct), (true, distinct), "{rarity}");
+        }
     }
 }

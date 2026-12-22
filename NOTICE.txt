@@ -1,6 +1,6 @@
-The look of the panel, the item text labels in ten languages, the parsing of the item text and the test
-waystone are based on Exiled Exchange 2 (https://github.com/kvan7/Exiled-Exchange-2), which is
-distributed under this license:
+The look of the panel, the item text labels in ten languages, the parsing of the item text, the test
+waystone, and the names and modifiers of tablets (src/item/tablets.txt) are based on Exiled Exchange 2
+(https://github.com/kvan7/Exiled-Exchange-2), which is distributed under this license:
 
 MIT License
 

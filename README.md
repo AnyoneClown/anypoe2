@@ -1,50 +1,52 @@
 # Waystone Pricer
 
-Tells you what to ask for your Path of Exile 2 waystones. The panel stands over the game next to your inventory, like the one of [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2), but it is made for waystones only: point at one after another, and the whole tab is priced in one list.
+Tells you what to ask for your Path of Exile 2 waystones and tablets. The panel stands over the game next to your inventory, like the one of [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2), but it is made for these two only: point at one after another, and the whole tab is priced in one list.
 
-| The list and the details | Dangerous modifiers | Settings | Proxies |
-| --- | --- | --- | --- |
-| ![A list of priced waystones with the details of the selected one](docs/panel.png) | ![The modifiers of a waystone, one of them marked as dangerous](docs/modifiers.png) | ![The panel settings](docs/settings.png) | ![The own connection and five proxies, one of them at its limit](docs/proxies.png) |
+| Tablets | Waystones | Dangerous modifiers | Settings | Proxies |
+| --- | --- | --- | --- | --- |
+| ![Tablets of several types in the list, and a rare Breach Tablet with its uses and modifiers](docs/tablets.png) | ![A list of priced waystones with the details of the selected one](docs/panel.png) | ![The modifiers of a waystone, one of them marked as dangerous](docs/modifiers.png) | ![The panel settings](docs/settings.png) | ![The own connection and five proxies, one of them at its limit](docs/proxies.png) |
 
 ## How to use it
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. Start `waystone-pricer.exe` (see [Building](#building)). The current league is selected automatically; another one, including a private league, can be set in the settings.
-3. Open your inventory or stash, point at a waystone and press **Ctrl+Q**. The waystone appears in the list, and its price follows as soon as the listings arrive. The price is also written [over the waystone itself](#prices-over-the-waystones).
-4. Go on with the other waystones. There is no need to wait: they form a queue, and the newest one is priced first.
+3. Open your inventory or stash, point at a waystone or a tablet and press **Ctrl+Q**. It appears in the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+4. Go on with the others. There is no need to wait: they form a queue, and the newest one is priced first.
 
-**Ctrl+Shift+Q** hides and shows the panel together with the prices over the waystones. Hotkeys only work while the game is the active window, and all of them can be changed.
+**Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. Hotkeys only work while the game is the active window, and all of them can be changed.
 
 If the game runs as administrator, start this program as administrator too.
 
 ### In the panel
 
-- Click a waystone to see its details. Middle-click removes it; **Undo** at the bottom of the panel brings it back.
-- The buttons at the top choose which properties are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for those that were not found.
-- In the details, the five tiles set how much of each property a listing must have: `−` and `+` move the limit, a click switches it off. **Search with these limits** applies them to this waystone only.
+- Click an item to see its details. Middle-click removes it; **Undo** at the bottom of the panel brings it back.
+- With items of several types in the list, the pictures above it show one type at a time. **Clear** and **Reprice** still concern the whole list.
+- The buttons at the top choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for those that were not found.
+- In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search with these limits** applies them to this item only, and every limit that is on must then be met.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
-- On the **Modifiers** tab, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
+- On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
+- On the **Modifiers** tab of a tablet, click a modifier nobody pays for. From then on it is left out of the search for every tablet. The **Search** tab of the settings lists these modifiers and takes them back.
 - Drag the panel by its title to move it. To place it lower, first reduce its height in the settings, on the **Panel** tab.
 
-### Prices over the waystones
+### Prices over the items
 
 ![Waystones in an inventory, each with a frame, its price and the picture of the currency](docs/inventory.png)
 
-Every waystone you price in your inventory or in the stash gets a frame with the price to list it for, so you can put them up for sale one after another without looking at the list. Clicks go through to the game.
+Everything you price in your inventory or in the stash gets a frame with the price to list it for, so you can put the items up for sale one after another without looking at the list. Clicks go through to the game.
 
 | Frame | Meaning |
 | --- | --- |
-| golden | the price; `~` in front of it means that it is a guess, or the price of weaker waystones |
+| golden | the price; `~` in front of it means that it is a guess, or the price of weaker items |
 | grey, `…` | still being searched for |
 | red, `?` | no price was found |
-| green | the waystone you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
+| green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
 
-The tabs of the stash have different cells, so choose the kind of your tab on the **Panel** tab of the settings: **Waystone**, **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their waystones, correct this and they move to the right places; a waystone that got no frame has to be priced once more. Only your own inventory and stash are supported, not the window of a merchant.
+The tabs of the stash have different cells, so choose on the **Panel** tab of the settings in which one you keep the waystones and in which one the tablets: **Waystone** (only for waystones), **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their items, correct this and they move to the right places; an item that got no frame has to be priced once more. Only your own inventory and stash are supported, not the window of a merchant.
 
 The program never looks at the screen, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed:
 
-- **I** and Escape hide the prices. **I**, the next waystone you price, or Ctrl+click on one that has a price shows those in the inventory again. If you open the inventory with another key, set it on the **Panel** tab.
-- A click above the cells of the stash or on the list of its tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced waystones, and all its prices return. This takes no new search while the price is fresh. A waystone you have clicked or changed in the meantime has to be priced again.
+- **I** and Escape hide the prices. **I**, the next item you price, or Ctrl+click on one that has a price shows those in the inventory again. If you open the inventory with another key, set it on the **Panel** tab.
+- A click above the cells of the stash or on the list of its tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced items, and all its prices return. Only an item with modifiers tells which tab it is: plain ones and unique tablets often read the same. This takes no new search while the price is fresh. An item you have clicked or changed in the meantime has to be priced again.
 - After you have priced something in the stash, a click into the world, W, A, S, D or Space hides everything, because the game closes the stash and the inventory when you walk away.
 - Letters do not count while you write in the chat or search the stash.
 
@@ -73,35 +75,41 @@ Logins and links are kept as plain text in `settings.json`. Do not share this fi
 
 ## Where the price comes from
 
-The program looks on the trade site for waystones of the same tier that are not worse than yours in any notable property. This matters: with a few percent less there are often thousands of far cheaper ones. Waystone Drop Chance is not compared until you turn it on with its button at the top.
+The program looks on the trade site for items that are not worse than yours in anything that counts. This matters: with a few percent less there are often thousands of far cheaper ones.
 
-If fewer than three sellers have such waystones, weaker ones are accepted: first with at least 90% of every property, then 75%, then 60%. The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
+- **Waystones** are compared with those of the same tier by their notable properties. Waystone Drop Chance is not compared until you turn it on with its button at the top.
+- **Tablets** are compared with those of the same type that have all the modifiers of yours, with values that are not worse, and as many uses left. Less is better for some values, such as a cost. A unique tablet is compared only with the same one, and one that is not identified with others of its type and rarity.
+
+If fewer than three sellers have such items, weaker ones are accepted: first with at least 90% of every value, then 75%, then 60%. A rare tablet may also lack one of its three or four modifiers from the second of these steps on, and two of four at the last one. The details say this as **With 3 of 4 modifiers**.
+
+The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
 The suggested price is the middle of the five cheapest listings, one for each seller. One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher.
 
 | Bars | Meaning |
 | --- | --- |
-| three, green | enough sellers of waystones that are not worse, with close prices |
-| two, yellow | the prices differ, or the waystones compared are a little weaker |
-| one, red | few listings, very different prices or much weaker waystones: check it yourself with **Trade** |
+| three, green | enough sellers of items that are not worse, with close prices |
+| two, yellow | the prices differ, or the items compared are a little weaker |
+| one, red | few listings, very different prices or much weaker items: check it yourself with **Trade** |
 
-In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Monster Effectiveness and DC is Waystone Drop Chance.
+In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Monster Effectiveness and DC is Waystone Drop Chance. The columns of a tablet are its uses and its modifiers: point at a column to see its name, and at a line to see everything that tablet has.
 
 ## Settings
 
 | Tab | What can be changed |
 | --- | --- |
-| Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker waystones are accepted and how weak, comparing 8-modifier and corrupted waystones only with their own kind, the values too small to matter |
+| Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker items are accepted and how weak, comparing 8-modifier waystones and corrupted items only with their own kind, comparing the uses of tablets, the values too small to matter, the modifiers you have marked |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
-| Panel | three themes, size, opacity, compact list, position, height, prices over the waystones, when to show and hide |
-| Hotkeys | add a waystone, show or hide, open the trade site, clear the list, restoring the clipboard |
+| Panel | three themes, size, opacity, compact list, position, height, prices over the items and the kinds of your stash tabs, when to show and hide |
+| Hotkeys | add an item, show or hide, open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
 They are stored in `settings.json` next to the program.
 
 ## Limitations
 
-- These are the prices people **ask**, not the prices waystones were sold for. Individual modifiers, such as dangerous ones, do not affect the price.
+- These are the prices people **ask**, not the prices items were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
+- A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. Point at the status above the sorting buttons to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
 - There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press.
@@ -119,14 +127,17 @@ Tests: `cargo test`. With the `windows-gnu` toolchain, run `build.ps1` once firs
 
 | Path | What it does |
 | --- | --- |
-| `src/parser.rs` | reads the copied text of an item |
-| `src/trade.rs`, `src/rates.rs` | requests to the trade site, currency rates |
-| `src/connection.rs`, `src/ratelimit.rs` | the own connection and the proxies, the limit of each |
-| `src/pricing.rs` | the search conditions and the price |
-| `src/app.rs` | the list of waystones and the queue |
-| `src/marks.rs` | which cell of the inventory or the stash holds which waystone |
+| `src/item/` | reads the copied text of an item; every kind of items has its rules in a file of its own. `tablets.txt` has the types and modifiers of tablets in every language, and `examples/tablet_data.rs` writes it |
+| `src/net/` | the own connection and the proxies, the limit of each |
+| `src/trade/` | requests to the trade site, currency rates, pictures; the rest of the program knows only the `Market` trait |
+| `src/pricing/` | the search conditions (`query.rs`), the price (`estimate.rs`), and as few searches as possible (`engine.rs`) |
+| `src/app/` | the list of items (`state.rs`) and the thread that prices them (`worker.rs`) |
+| `src/marks/` | which cell of the inventory or the stash holds which item |
+| `src/settings/` | everything the player can choose, and `settings.json` |
 | `src/win/` | hotkeys, clipboard, the windows over the game |
 | `src/ui/` | the interface |
-| `examples/` | pricing from files, pictures of the panel, a check of the hotkeys without the game |
+| `examples/` | pricing from files, pictures of the panel, a check of the hotkeys without the game, and `bench.rs`, which measures the speed |
 
-The Exo 2 font is distributed under the OFL (`assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game.
+To add another kind of items, write its rules in `src/item/` and add it to `Kind`. The compiler points at most of what has to be drawn for it, and the comment at the top of `src/item/mod.rs` lists what else knows only waystones and tablets.
+
+The Exo 2 font is distributed under the OFL (`assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game.

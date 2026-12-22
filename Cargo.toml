@@ -3,7 +3,7 @@ name = "waystone-pricer"
 version = "0.4.1"
 edition = "2021"
 rust-version = "1.88"
-description = "Prices Path of Exile 2 waystones from similar trade listings"
+description = "Prices Path of Exile 2 waystones and tablets from similar trade listings"
 repository = "https://github.com/AnyoneClown/anypoe2"
 publish = false
 

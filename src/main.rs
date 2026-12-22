@@ -5,7 +5,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
-use waystone_pricer::{app, settings::Settings, ui::App, win};
+use waystone_pricer::{app, item, settings::Settings, ui::App, win};
 
 const TITLE: &str = "Waystone Pricer";
 
@@ -13,6 +13,8 @@ fn main() -> ExitCode {
     if win::already_running(TITLE) {
         return ExitCode::SUCCESS;
     }
+    // The first item or the first frame would wait for it otherwise.
+    thread::spawn(item::table::preload);
     let settings = Settings::load();
     let scale = settings.scale as f32 / 100.0;
     let options = eframe::NativeOptions {

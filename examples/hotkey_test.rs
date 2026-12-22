@@ -1,7 +1,7 @@
 //! Checks the running program without the game. Opens a window titled like the game, which answers
-//! Ctrl+C by putting the text of a waystone on the clipboard, then presses the hotkeys and looks at
-//! the panel and at the prices over the inventory and the stash:
-//! `cargo run --example hotkey_test -- stone.txt picture.png`
+//! Ctrl+C by putting the text of a waystone or a tablet on the clipboard, then presses the hotkeys and
+//! looks at the panel and at the prices over the inventory and the stash:
+//! `cargo run --example hotkey_test -- item.txt picture.png`
 //!
 //! The program must be started with `WAYSTONE_GAME_TITLE="Waystone Pricer Test"`. If its hotkeys are
 //! not the usual ones, name them: `add=Alt+Shift+W toggle=Ctrl+D`.
@@ -13,7 +13,8 @@ use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use waystone_pricer::hotkey::{Hotkey, ALT, CTRL, SHIFT};
-use waystone_pricer::marks::{Area, Cell, Container, Layout};
+use waystone_pricer::item;
+use waystone_pricer::marks::{Area, Cell, Container, Layout, Tab};
 use waystone_pricer::settings::StashTab;
 use waystone_pricer::win::{read_clipboard, write_clipboard};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
@@ -79,7 +80,7 @@ impl Drop for Clipboard {
 
 struct Game {
     hwnd: HWND,
-    stone: String,
+    item: String,
     copies: u32,
     /// Ctrl+C that arrived together with other modifiers.
     dirty_copies: u32,
@@ -96,7 +97,7 @@ impl Game {
                     let clean = GetKeyState(VK_SHIFT as i32) >= 0 && GetKeyState(VK_MENU as i32) >= 0;
                     self.dirty_copies += !clean as u32;
                     self.copies += 1;
-                    write_clipboard(&self.stone);
+                    write_clipboard(&self.item);
                 }
                 DispatchMessageW(&msg);
             }
@@ -203,7 +204,7 @@ impl Checks {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let stone = std::fs::read_to_string(args.first().expect("the file with the waystone is missing")).unwrap();
+    let item = std::fs::read_to_string(args.first().expect("the file with the item is missing")).unwrap();
     let image = args.get(1).expect("the file for the picture is missing");
     let no_keys = args.iter().any(|a| a == "--no-keys");
     let hotkey = |name: &str, usual: &str| {
@@ -235,7 +236,7 @@ fn main() {
         let style = WS_POPUP | WS_VISIBLE;
         let hwnd = CreateWindowExW(0, class_name.as_ptr(), title.as_ptr(), style, x, y, w, h, null_mut(), null_mut(), null_mut(), null());
         assert!(!hwnd.is_null(), "the test window could not be created");
-        let mut game = Game { hwnd, stone, copies: 0, dirty_copies: 0 };
+        let mut game = Game { hwnd, item, copies: 0, dirty_copies: 0 };
         ShowWindow(hwnd, SW_MINIMIZE);
         ShowWindow(hwnd, SW_RESTORE);
         SetForegroundWindow(hwnd);
@@ -273,10 +274,12 @@ fn main() {
                 FindWindowW(null(), wide(name).as_ptr())
             };
             let is_shown = |stash| !prices(stash).is_null() && IsWindowVisible(prices(stash)) != 0;
-            checks.check("a waystone outside the inventory gets no price over it", !is_shown(false) && !is_shown(true));
+            checks.check("an item outside the inventory gets no price over it", !is_shown(false) && !is_shown(true));
 
-            // The same waystone lies in the third cell of the second line.
-            let layout = Layout::of(Area { left: x, top: y, width: w, height: h }, StashTab::Waystones, false);
+            // The same item lies in the third cell of the second line.
+            let is_tablet = item::parse(&game.item).expect("the file has no item").tablet().is_some();
+            let kind = if is_tablet { StashTab::Normal } else { StashTab::Waystones };
+            let layout = Layout::of(Area { left: x, top: y, width: w, height: h }, Tab { kind, in_folder: false });
             let find = |container, cell: Cell| {
                 let grid = layout.grid(container).unwrap();
                 let (whole, cell) = (grid.whole(), grid.place(cell));
@@ -288,7 +291,7 @@ fn main() {
             game.run(300);
             let shown = || is_shown(false);
             let prices = prices(false);
-            checks.check("in the inventory the price is over the waystone", shown());
+            checks.check("in the inventory the price is over the item", shown());
             GetWindowRect(prices, &mut rect);
             let place = Area { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top };
             checks.check("exactly over the inventory", place == whole);
@@ -322,14 +325,14 @@ fn main() {
             checks.check("and shows both again", IsIconic(panel) == 0 && shown() && game.is_active());
             checks.check("a click reaches the game", game.click(middle));
             game.run(150);
-            checks.check("the price of a clicked waystone stays for a while", shown() && game.is_active());
+            checks.check("the price of a clicked item stays for a while", shown() && game.is_active());
             game.tap(VK_ESCAPE);
             game.tap(b'I' as u16);
             game.run(150);
             checks.check("and is gone when the inventory is opened again", !shown());
             checks.check("without copying anything", game.copies == 5);
 
-            // Now it lies in the waystone tab of the stash.
+            // Now it lies in the usual tab of the stash.
             let (whole, middle) = find(Container::Stash, (3, 2));
             let add_it = |game: &mut Game| {
                 SetCursorPos(middle.x, middle.y);
@@ -337,7 +340,7 @@ fn main() {
                 game.run(300);
             };
             add_it(&mut game);
-            checks.check("in the stash the price is over the waystone too", is_shown(true));
+            checks.check("in the stash the price is over the item too", is_shown(true));
             let window = FindWindowW(null(), wide("Waystone Pricer stash prices").as_ptr());
             GetWindowRect(window, &mut rect);
             let place = Area { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top };
@@ -358,7 +361,7 @@ fn main() {
             game.tap(b'D' as u16);
             checks.check("a step hides it", before && !is_shown(true));
             add_it(&mut game);
-            checks.check("a clicked waystone leaves no price", is_shown(true) && game.click(middle) && !is_shown(true));
+            checks.check("a clicked item leaves no price", is_shown(true) && game.click(middle) && !is_shown(true));
             checks.check("all this without copying anything", game.copies == 10);
         }
 

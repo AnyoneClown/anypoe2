@@ -7,7 +7,8 @@ use super::widgets::{button, choice, icon, key_caps, link, note, segmented, slid
 use super::{Action, SIDE};
 use crate::app::{is_private_league, State};
 use crate::hotkey::{key_code, Hotkey};
-use crate::parser::PROPS;
+use crate::item::table;
+use crate::item::{Measure, PROPS};
 use crate::settings::*;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Event, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui};
 
@@ -25,9 +26,9 @@ const TABS: [(Tab, &str); 5] =
 
 /// The hotkeys in the order they are shown: title, hint, whether it may be empty.
 const HOTKEYS: [(&str, &str, bool); 4] = [
-    ("Add a waystone", "Prices the waystone under the cursor", false),
-    ("Show or hide the panel", "Together with the prices over the waystones", false),
-    ("Open the search on trade", "For the waystone selected in the list", true),
+    ("Add an item", "Prices the waystone or the tablet under the cursor", false),
+    ("Show or hide the panel", "Together with the prices over the items", false),
+    ("Open the search on trade", "For the item selected in the list", true),
     ("Clear the list", "It can be undone for a few seconds", true),
 ];
 
@@ -148,6 +149,7 @@ impl SettingsPage {
         let mut settings = Settings {
             compare_by: current.compare_by.clone(),
             warn_mods: current.warn_mods.clone(),
+            ignored_mods: current.ignored_mods.clone(),
             proxies: current.proxies.clone(),
             own_connection: current.own_connection,
             sort: current.sort,
@@ -240,7 +242,7 @@ impl SettingsPage {
         text_field(ui, &mut d.account, "Name#1234");
 
         section(ui, "What counts as similar");
-        note(ui, "Yours is compared with waystones that are not worse in any property that counts.", t.faint);
+        note(ui, "Yours is compared with items that are not worse in anything that counts.", t.faint);
         switch(
             ui,
             "Accept weaker ones when there are too few",
@@ -248,14 +250,16 @@ impl SettingsPage {
             &mut d.widen_search,
         );
         if d.widen_search {
-            field(ui, "How weak they may be", "How much of every property they must have. If this is not enough, 15% and then 30% less.");
+            let hint = "How much of every value they must have. If this is not enough, 15% and then 30% less, and a rare tablet may lack one and then two modifiers.";
+            field(ui, "How weak they may be", hint);
             slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
         }
-        switch(ui, "Compare 8 modifiers only with 8 modifiers", "", &mut d.match_eight_mods);
-        switch(ui, "Compare corrupted only with corrupted", "And clean waystones only with clean ones", &mut d.match_corrupted);
+        switch(ui, "Compare corrupted only with corrupted", "And clean items only with clean ones", &mut d.match_corrupted);
+        switch(ui, "Compare 8 modifiers only with 8 modifiers", "For waystones", &mut d.match_eight_mods);
+        switch(ui, "Compare the uses that are left", "For tablets: one that is almost used up costs less", &mut d.tablet_uses);
 
         section(ui, "Ignore small values");
-        note(ui, "A property below its limit hardly changes the price, so it is left out of the search.", t.faint);
+        note(ui, "A property of a waystone below its limit hardly changes the price, so it is left out of the search.", t.faint);
         for prop in &PROPS {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -267,21 +271,34 @@ impl SettingsPage {
             });
         }
 
-        let marked = &state.settings.warn_mods;
-        if marked.is_empty() {
-            return;
-        }
-        section(ui, "Modifiers to warn about");
-        note(ui, "Marked on the Modifiers tab of a waystone. Removing one takes effect at once.", t.faint);
-        for template in marked {
-            ui.add_space(6.0);
-            ui.horizontal_top(|ui| {
-                if link(ui, "Remove").clicked() {
-                    actions.push(Action::ToggleWarning(template.clone()));
-                }
-                ui.vertical(|ui| note(ui, template, t.text));
-            });
-        }
+        let mut marked = |title: &str, hint: &str, lines: Vec<(&str, Action)>| {
+            if lines.is_empty() {
+                return;
+            }
+            section(ui, title);
+            note(ui, hint, t.faint);
+            for (text, remove) in lines {
+                ui.add_space(6.0);
+                ui.horizontal_top(|ui| {
+                    if link(ui, "Remove").clicked() {
+                        actions.push(remove);
+                    }
+                    ui.vertical(|ui| note(ui, text, t.text));
+                });
+            }
+        };
+        let warnings = state.settings.warn_mods.iter().map(|template| (template.as_str(), Action::ToggleWarning(template.clone())));
+        marked(
+            "Modifiers to warn about",
+            "Marked on the Modifiers tab of a waystone. Removing one takes effect at once.",
+            warnings.collect(),
+        );
+        let ignored = (0..table::stats().len()).map(Measure::Modifier).filter(|measure| !state.settings.compares(*measure));
+        marked(
+            "Modifiers of tablets left out of the search",
+            "Marked on the Modifiers tab of a tablet. Removing one from here takes effect at once.",
+            ignored.map(|measure| (measure.label(), Action::ToggleModifier(measure))).collect(),
+        );
     }
 
     fn pricing(&mut self, ui: &mut Ui) {
@@ -317,7 +334,7 @@ impl SettingsPage {
         slider(ui, &mut d.scale, SCALE, 5, percent);
         field(ui, "Opacity", "");
         slider(ui, &mut d.opacity, OPACITY, 5, percent);
-        switch(ui, "Compact list", "One line for each waystone", &mut d.compact);
+        switch(ui, "Compact list", "One line for each item", &mut d.compact);
 
         section(ui, "Place");
         field(
@@ -329,25 +346,23 @@ impl SettingsPage {
         field(ui, "Height", "Of the game window, but never too low for the details");
         slider(ui, &mut d.height, HEIGHT, 5, percent);
 
-        section(ui, "Prices over the waystones");
+        section(ui, "Prices over the items");
         switch(
             ui,
-            "Write prices over the waystones",
-            "Every waystone you price in the inventory or in the stash gets a frame with its price, so that you can list them one after another.",
+            "Write prices over the items",
+            "Everything you price in the inventory or in the stash gets a frame with its price, so that you can list the items one after another.",
             &mut d.price_marks,
         );
         if d.price_marks {
             field(
                 ui,
-                "Tab of the stash",
-                "If there are no frames, or not over their waystones, it is another kind of tab or it is in a folder",
+                "Tab with the waystones",
+                "If there are no frames, or not over their items, it is another kind of tab or it is in a folder",
             );
-            if let Some(tab) = segmented(ui, StashTab::ALL, d.stash_tab, Some(ui.available_width())) {
-                d.stash_tab = tab;
-            }
-            if d.stash_tab != StashTab::Off {
-                switch(ui, "The tab is in a folder", "Then there are two rows of tabs above it", &mut d.stash_folder);
-            }
+            stash_tab(ui, StashTab::ALL, &mut d.stash_tab, &mut d.stash_folder);
+            field(ui, "Tab with the tablets", "It may be the same one, unless that is the special tab for waystones");
+            let usual: Vec<_> = StashTab::ALL.iter().copied().filter(|(tab, _)| *tab != StashTab::Waystones).collect();
+            stash_tab(ui, &usual, &mut d.tablet_tab, &mut d.tablet_folder);
             field(ui, "Inventory key", "The same as in the game: the prices are hidden together with the inventory, also by Escape");
             self.hotkey_field(ui, INVENTORY_KEY, false);
         } else {
@@ -358,7 +373,7 @@ impl SettingsPage {
         section(ui, "Showing and hiding");
         switch(
             ui,
-            "Show when a waystone is added",
+            "Show when an item is added",
             "Otherwise it appears only by its hotkey or when something goes wrong",
             &mut d.open_on_add,
         );
@@ -510,6 +525,16 @@ pub(super) fn switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| toggle(ui, on));
     });
+}
+
+/// The kind of a tab in the stash, and whether it is in a folder.
+fn stash_tab(ui: &mut Ui, kinds: &[(StashTab, &str)], tab: &mut StashTab, in_folder: &mut bool) {
+    if let Some(kind) = segmented(ui, kinds, *tab, Some(ui.available_width())) {
+        *tab = kind;
+    }
+    if *tab != StashTab::Off {
+        switch(ui, "The tab is in a folder", "Then there are two rows of tabs above it", in_folder);
+    }
 }
 
 fn text_field(ui: &mut Ui, text: &mut String, example: &str) {

@@ -1,0 +1,428 @@
+{
+ "result": [
+  {
+   "id": "1",
+   "item": {
+    "baseType": "Breach Tablet",
+    "explicitMods": [
+     {
+      "description": "[ContainsBreach|Breach] Hives in Map have 2 additional waves of Hiveborn Monsters",
+      "hash": "stat.explicit.stat_2734787892"
+     },
+     {
+      "description": "[ContainsBreach|Breaches] in Map have 4% reduced Pack Size",
+      "hash": "stat.explicit.stat_1210760818"
+     },
+     {
+      "description": "Unstable [ContainsBreach|Breaches] in Map take 120 additional seconds to collapse after timer is filled",
+      "hash": "stat.explicit.stat_4104094246"
+     },
+     {
+      "description": "Unstable [ContainsBreach|Breaches] in Map spawn 3 additional [Rarity|Rare] Monsters when Stabilised",
+      "hash": "stat.explicit.stat_3762913035"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds an [ContainsBreach|Otherworldy Breach] to a Map \n5 uses remaining",
+      "hash": "stat.implicit.stat_2219129443"
+     }
+    ],
+    "name": "Wraeclast Besieged",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Unique"
+   },
+   "listing": {
+    "account": {
+     "name": "seller1#0001"
+    },
+    "fee": 7603,
+    "indexed": "2026-12-22T16:10:10Z",
+    "price": {
+     "amount": 3,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "2",
+   "item": {
+    "baseType": "Breach Tablet",
+    "explicitMods": [
+     {
+      "description": "[ContainsBreach|Breach] Hives in Map have 2 additional waves of Hiveborn Monsters",
+      "hash": "stat.explicit.stat_2734787892"
+     },
+     {
+      "description": "[ContainsBreach|Breaches] in Map have 11% reduced Pack Size",
+      "hash": "stat.explicit.stat_1210760818"
+     },
+     {
+      "description": "Unstable [ContainsBreach|Breaches] in Map take 120 additional seconds to collapse after timer is filled",
+      "hash": "stat.explicit.stat_4104094246"
+     },
+     {
+      "description": "Unstable [ContainsBreach|Breaches] in Map spawn 3 additional [Rarity|Rare] Monsters when Stabilised",
+      "hash": "stat.explicit.stat_3762913035"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds an [ContainsBreach|Otherworldy Breach] to a Map \n5 uses remaining",
+      "hash": "stat.implicit.stat_2219129443"
+     }
+    ],
+    "name": "Wraeclast Besieged",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Unique"
+   },
+   "listing": {
+    "account": {
+     "name": "seller2#0001"
+    },
+    "fee": 7603,
+    "indexed": "2026-12-22T16:10:25Z",
+    "price": {
+     "amount": 3,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "3",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "Map contains 20% increased number of [Runic] Monster Markers",
+      "hash": "stat.explicit.stat_1640965354"
+     },
+     {
+      "description": "[ContainsExpedition|Expeditions] contain 1 buried [Strongbox] in Map",
+      "hash": "stat.explicit.stat_181823691"
+     },
+     {
+      "description": "Monsters have 10% increased [MonsterEffectiveness|Effectiveness]",
+      "hash": "stat.explicit.stat_2065500219"
+     },
+     {
+      "description": "Map has 15% increased [MonsterRarity|Monster Rarity]",
+      "hash": "stat.explicit.stat_4142653832"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Transcendental Injunction",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller3#0001"
+    },
+    "fee": 12036,
+    "indexed": "2026-12-21T11:28:25Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "4",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "11% increased [Rarity] of Items found in Map",
+      "hash": "stat.explicit.stat_2306002879"
+     },
+     {
+      "description": "7% increased [ContainsExpedition|Expedition] Explosive Area of Effect in Map",
+      "hash": "stat.explicit.stat_3039133122"
+     },
+     {
+      "description": "Map contains 22% increased number of [Runic] Monster Markers",
+      "hash": "stat.explicit.stat_1640965354"
+     },
+     {
+      "description": "Map has 31% increased [Rarity|Magic] Monsters",
+      "hash": "stat.explicit.stat_3873704640"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Planar Design",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller4#0001"
+    },
+    "fee": 10266,
+    "indexed": "2026-12-21T11:28:25Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "5",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "8% increased [Rarity] of Items found in Map",
+      "hash": "stat.explicit.stat_2306002879"
+     },
+     {
+      "description": "Map contains 3 additional [Rarity|Rare] Chests",
+      "hash": "stat.explicit.stat_231864447"
+     },
+     {
+      "description": "7% increased [ContainsExpedition|Expedition] Explosive Area of Effect in Map",
+      "hash": "stat.explicit.stat_3039133122"
+     },
+     {
+      "description": "[ContainsExpedition|Expeditions] contain 1 [ExpeditionVaalRelic|Vaal Relic] in Map",
+      "hash": "stat.explicit.stat_2852112245"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Transcendental Decree",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller5#0001"
+    },
+    "fee": 12036,
+    "indexed": "2026-12-20T20:04:25Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "6",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "7% increased Pack Size in Map",
+      "hash": "stat.explicit.stat_2017682521"
+     },
+     {
+      "description": "Map contains 16% increased number of [Runic] Monster Markers",
+      "hash": "stat.explicit.stat_1640965354"
+     },
+     {
+      "description": "[ContainsExpedition|Expeditions] contain 2 [ExpeditionVaalRelic|Vaal Relics] in Map",
+      "hash": "stat.explicit.stat_2852112245"
+     },
+     {
+      "description": "Map contains 1 additional [AzmeriSpirit|Azmeri Spirit]",
+      "hash": "stat.explicit.stat_358129101"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Eerie Apex",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller6#0001"
+    },
+    "fee": 14960,
+    "indexed": "2026-12-22T06:47:04Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "7",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "5% increased Pack Size in Map",
+      "hash": "stat.explicit.stat_2017682521"
+     },
+     {
+      "description": "Map contains 18% increased number of [Runic] Monster Markers",
+      "hash": "stat.explicit.stat_1640965354"
+     },
+     {
+      "description": "[ContainsExpedition|Expeditions] contain 1 Additional Boss encased in ice in Map",
+      "hash": "stat.explicit.stat_1183698646"
+     },
+     {
+      "description": "Map has 15% increased [MonsterRarity|Monster Rarity]",
+      "hash": "stat.explicit.stat_4142653832"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Transcendental Law",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller7#0001"
+    },
+    "fee": 11968,
+    "indexed": "2026-12-21T12:00:42Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  },
+  {
+   "id": "8",
+   "item": {
+    "baseType": "Expedition Tablet",
+    "explicitMods": [
+     {
+      "description": "Map contains 3 additional [Rarity|Rare] Chests",
+      "hash": "stat.explicit.stat_231864447"
+     },
+     {
+      "description": "Monsters have 12% increased [MonsterEffectiveness|Effectiveness]",
+      "hash": "stat.explicit.stat_2065500219"
+     },
+     {
+      "description": "Map has 76% increased chance to contain [Shrine|Shrines]",
+      "hash": "stat.explicit.stat_689816330"
+     },
+     {
+      "description": "Map has 85% increased chance to contain [Strongbox|Strongboxes]",
+      "hash": "stat.explicit.stat_4279535856"
+     }
+    ],
+    "identified": true,
+    "implicitMods": [
+     {
+      "description": "Adds a [ContainsExpedition|Kalguuran Expedition] to a Map \n10 uses remaining",
+      "hash": "stat.implicit.stat_1714888636"
+     }
+    ],
+    "name": "Eerie Writ",
+    "properties": [
+     {
+      "displayMode": 0,
+      "name": "Tablet",
+      "type": 109,
+      "values": []
+     }
+    ],
+    "rarity": "Rare"
+   },
+   "listing": {
+    "account": {
+     "name": "seller8#0001"
+    },
+    "fee": 11859,
+    "indexed": "2026-12-21T11:28:25Z",
+    "price": {
+     "amount": 5,
+     "currency": "exalted",
+     "type": "~b/o"
+    }
+   }
+  }
+ ]
+}
