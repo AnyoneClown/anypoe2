@@ -1,7 +1,7 @@
 //! Finds out which item lay under the cursor at which press.
 
 use crate::app::Entry;
-use crate::item::Rarity;
+use crate::item::{Class, Rarity};
 use std::time::{Duration, Instant};
 
 /// The game answers within a frame or two, so presses this far apart are certainly answered separately.
@@ -12,7 +12,8 @@ const APART: Duration = Duration::from_millis(250);
 pub struct Known {
     /// The number of its entry.
     pub id: u64,
-    pub is_tablet: bool,
+    /// It tells in which tab of the stash the item is kept.
+    pub class: Class,
     /// Hardly any other item reads the same, so it tells which tab of the stash is open.
     pub is_distinct: bool,
     /// It has a price already, so it is for sale.
@@ -23,7 +24,7 @@ impl Known {
     pub fn of(entry: &Entry) -> Self {
         let item = &entry.item;
         let is_distinct = matches!(item.rarity, Rarity::Magic | Rarity::Rare) && !item.unidentified;
-        Self { id: entry.id, is_tablet: item.tablet().is_some(), is_distinct, is_listed: item.note.is_some() }
+        Self { id: entry.id, class: item.class(), is_distinct, is_listed: item.note.is_some() }
     }
 }
 
@@ -72,7 +73,7 @@ mod tests {
     use super::*;
 
     fn waystone(id: u64) -> Known {
-        Known { id, is_tablet: false, is_distinct: true, is_listed: false }
+        Known { id, class: Class::Waystone, is_distinct: true, is_listed: false }
     }
 
     #[test]

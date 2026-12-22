@@ -1,14 +1,12 @@
 //! What is priced: waystones and tablets.
 //!
 //! What differs from one kind of items to another is behind [`Rules`]. A new kind is a struct with its
-//! rules, one more variant of [`Kind`] and a line in `Kind::recognise`. The compiler then points at most
-//! of what has to be drawn for it, but not at the rest of what knows only these two kinds:
+//! rules, one more variant of [`Kind`] and of [`Class`], a line in `Kind::recognise` and one in
+//! [`listed`]. The compiler then points at what has to be drawn for it and at its tab of the stash, but
+//! not at:
 //!
-//! - how its listings are read: `values_of` in `trade/listings.rs`;
 //! - what a search asks for, if there is a new [`Measure`]: `to_json` in `pricing/query.rs`;
-//! - how many listings are enough: `Engine::price` in `pricing/engine.rs`;
-//! - which tab of the stash it lies in: `is_tablet` in `marks`, and the settings of the tabs;
-//! - the texts and hints of `ui` and `win/input.rs`.
+//! - the texts and hints of `ui` and `win/input.rs` that name both kinds.
 
 mod measure;
 mod parser;
@@ -20,9 +18,9 @@ mod waystone;
 pub use measure::{Limits, Measure};
 pub use parser::parse;
 pub use tablet::Tablet;
-pub use text::first_int;
 pub use waystone::{PropDef, Values, Waystone, PROPS, PROP_COUNT};
 
+use serde_json::Value;
 use text::{mod_template, Inside, Line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,10 +54,33 @@ pub enum Kind {
     Tablet(Tablet),
 }
 
+/// The kinds without anything that belongs to one item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Class {
+    Waystone,
+    Tablet,
+}
+
+impl Class {
+    pub const ALL: [Self; 2] = [Self::Waystone, Self::Tablet];
+
+    /// The word for one of them.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Waystone => "waystone",
+            Self::Tablet => "tablet",
+        }
+    }
+}
+
 /// What every kind of items has to tell about itself.
 trait Rules {
-    /// The word for one of them.
-    fn noun(&self) -> &'static str;
+    fn class(&self) -> Class;
+    /// Such items are compared by the modifiers themselves, not by the properties these give. There are
+    /// so many modifiers that hardly any two items are alike.
+    fn has_own_modifiers(&self) -> bool {
+        false
+    }
     /// Its place in the filter of the list.
     fn group(&self) -> Group;
     /// The name of the type in the language of the client, if it says more than the name of the item.
@@ -95,6 +116,12 @@ impl Kind {
             Self::Tablet(tablet) => tablet,
         }
     }
+}
+
+/// What an item found on trade can be compared by.
+pub fn listed(item: &Value) -> Limits {
+    // Only tablets are told by their type: waystones have no other properties to mix up with these.
+    Tablet::listed(item).unwrap_or_else(|| Waystone::listed(item))
 }
 
 /// How trade tells the items of one kind from all others. The names are English, because trade knows
@@ -149,8 +176,17 @@ impl Item {
         }
     }
 
+    pub fn class(&self) -> Class {
+        self.kind.rules().class()
+    }
+
     pub fn noun(&self) -> &'static str {
-        self.kind.rules().noun()
+        self.class().noun()
+    }
+
+    /// Its modifiers take part in the search one by one, and there are few items like it.
+    pub fn has_own_modifiers(&self) -> bool {
+        self.kind.rules().has_own_modifiers()
     }
 
     pub fn group(&self) -> Group {

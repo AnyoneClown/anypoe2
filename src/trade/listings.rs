@@ -1,7 +1,7 @@
 //! Reads the listings trade has found.
 
 use super::{items, Listing};
-use crate::item::{first_int, table, Limits, Measure, PROPS};
+use crate::item::listed;
 use serde_json::Value;
 
 pub fn parse_listings(json: &Value) -> Vec<Listing> {
@@ -17,57 +17,10 @@ pub fn parse_listings(json: &Value) -> Vec<Listing> {
                 indexed: listing["indexed"].as_str().and_then(parse_iso),
                 instant: !listing["fee"].is_null(),
                 corrupted: item["corrupted"] == true,
-                values: values_of(item),
+                values: listed(item),
             })
         })
         .collect()
-}
-
-/// What the item is compared by. Only tablets are told by their type: waystones have no other
-/// properties to mix up with these.
-fn values_of(item: &Value) -> Limits {
-    if item["baseType"].as_str().and_then(table::type_named).is_some() {
-        values_of_tablet(item)
-    } else {
-        values_of_waystone(item)
-    }
-}
-
-fn values_of_waystone(item: &Value) -> Limits {
-    let value = |prop: &Value| {
-        let i = PROPS.iter().position(|p| prop["type"].as_i64() == Some(p.listing_type))?;
-        Some((Measure::Property(i), prop["values"][0][0].as_str().and_then(first_int).unwrap_or(0)))
-    };
-    items(&item["properties"]).filter_map(value).collect()
-}
-
-fn values_of_tablet(item: &Value) -> Limits {
-    let mut values = Limits::new();
-    let text = |modifier: &Value| without_links(modifier["description"].as_str().unwrap_or_default());
-    if let Some(uses) = items(&item["implicitMods"]).find_map(|m| text(m).lines().find_map(table::uses_in)) {
-        values.push((Measure::Uses, uses));
-    }
-    for modifier in items(&item["explicitMods"]) {
-        // `stat.explicit.stat_1210760818`
-        let id = modifier["hash"].as_str().and_then(|hash| hash.rsplit_once('_')?.1.parse().ok()).unwrap_or(0);
-        if let Some((stat, value)) = table::read_listed(id, &text(modifier)) {
-            Measure::Modifier(stat).add_to(&mut values, value);
-        }
-    }
-    values
-}
-
-/// `[ContainsBreach|Breaches] in Map have 4% reduced [Pack] Size` → `Breaches in Map have 4% reduced Pack Size`
-fn without_links(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, link)) = rest.split_once('[') {
-        let Some((link, after)) = link.split_once(']') else { break };
-        result += before;
-        result += link.rsplit_once('|').map_or(link, |(_, shown)| shown);
-        rest = after;
-    }
-    result + rest
 }
 
 /// `2026-12-22T01:10:29Z` → Unix time.
@@ -87,6 +40,7 @@ fn parse_iso(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::Measure;
     use serde_json::json;
 
     #[test]
@@ -114,12 +68,6 @@ mod tests {
         let besieged = [("Uses left", 5), ("Hive Waves", 2), ("Breach Pack Size", -4), ("Breach Time", 120), ("Breach Rare Monsters", 3)];
         assert_eq!(values(0), besieged);
         assert!(listings.iter().all(|l| l.value(Measure::Uses).is_some_and(|uses| (1..=10).contains(&uses))));
-    }
-
-    #[test]
-    fn links_in_texts_are_removed() {
-        assert_eq!(without_links("Unstable [ContainsBreach|Breaches] spawn 3 [Rare] Monsters"), "Unstable Breaches spawn 3 Rare Monsters");
-        assert_eq!(without_links("a [broken link"), "a [broken link");
     }
 
     #[test]

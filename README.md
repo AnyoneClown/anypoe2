@@ -133,8 +133,8 @@ Tests: `cargo test`. With the `windows-gnu` toolchain, run `build.ps1` once firs
 | `src/net/` | the own connection and the proxies, the limit of each |
 | `src/trade/` | requests to the trade site, currency rates, pictures; the rest of the program knows only the `Market` trait |
 | `src/pricing/` | the search conditions (`query.rs`), the price (`estimate.rs`), and as few searches as possible (`engine.rs`) |
-| `src/app/` | the list of items (`state.rs`) and the thread that prices them (`worker.rs`) |
-| `src/marks/` | which cell of the inventory or the stash holds which item |
+| `src/app/` | the list of items (`state.rs`), how the threads share it and notice its changes (`shared.rs`, `watched.rs`), and the thread that prices the items (`worker.rs`) |
+| `src/marks/` | which cell of the inventory or the stash holds which item (`board.rs`), what is open, concluded from keys and clicks (`tracker.rs`), and the shop told from the stash (`window.rs`) |
 | `src/settings/` | everything the player can choose, and `settings.json` |
 | `src/win/` | hotkeys, clipboard, the windows over the game |
 | `src/ui/` | the interface |

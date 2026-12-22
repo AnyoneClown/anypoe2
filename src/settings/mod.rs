@@ -181,6 +181,23 @@ impl Settings {
         }
     }
 
+    /// Both look for the same listings: whatever is different concerns only the price that is worked out
+    /// of them, or the look of the panel. A setting that is not named here always counts.
+    pub fn searches_like(&self, other: &Self) -> bool {
+        let same = Self {
+            price_target: other.price_target,
+            price_currency: other.price_currency,
+            undercut: other.undercut,
+            skip_bait: other.skip_bait,
+            theme: other.theme,
+            scale: other.scale,
+            opacity: other.opacity,
+            height: other.height,
+            ..self.clone()
+        };
+        same == *other
+    }
+
     /// Leaves a modifier of tablets out of the search, or takes it back.
     pub fn toggle_modifier(&mut self, measure: Measure) {
         let Some(stat) = measure.stat() else { return };

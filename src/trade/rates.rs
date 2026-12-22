@@ -6,7 +6,6 @@
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 const ID_PREFIX: &str = "Metadata/Items/Currency/Currency";
 
@@ -37,26 +36,37 @@ const CURRENCIES: [(&str, &str); 21] = [
 ];
 const ANCHORS: usize = 3;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Rates(HashMap<&'static str, f64>);
+/// The place of a currency in `CURRENCIES`. Most listings are priced in the very first ones.
+fn index(currency: &str) -> Option<usize> {
+    CURRENCIES.iter().position(|(name, _)| *name == currency)
+}
+
+/// How many Exalted Orbs one unit of each of `CURRENCIES` is worth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rates([Option<f64>; CURRENCIES.len()]);
 
 impl Default for Rates {
     /// Only the Exalted Orb itself: enough to compare listings priced in it.
     fn default() -> Self {
-        Self(HashMap::from([("exalted", 1.0)]))
+        let mut rates = [None; CURRENCIES.len()];
+        rates[0] = Some(1.0);
+        Self(rates)
     }
 }
 
 impl Rates {
-    pub fn fixed(values: &[(&'static str, f64)]) -> Self {
+    /// For tests and examples; panics when there is no such currency.
+    pub fn fixed(values: &[(&str, f64)]) -> Self {
         let mut rates = Self::default();
-        rates.0.extend(values.iter().copied());
+        for (currency, rate) in values {
+            rates.0[index(currency).expect(currency)] = Some(*rate);
+        }
         rates
     }
 
     /// How many Exalted Orbs one unit is worth; `None` when the rate is unknown.
     pub fn get(&self, currency: &str) -> Option<f64> {
-        self.0.get(currency).copied()
+        self.0[index(currency)?]
     }
 
     /// Whether the currencies most listings use are known.
@@ -66,8 +76,8 @@ impl Rates {
 
     /// Takes the rates that are still missing from an older hour.
     pub fn fill_from(&mut self, older: &Self) {
-        for (currency, rate) in &older.0 {
-            self.0.entry(currency).or_insert(*rate);
+        for (rate, older) in self.0.iter_mut().zip(older.0) {
+            *rate = rate.or(older);
         }
     }
 
@@ -85,19 +95,17 @@ impl Rates {
         }
 
         let mut rates = Self::default();
-        for (i, (currency, _)) in CURRENCIES.iter().enumerate().skip(1) {
+        for i in 1..CURRENCIES.len() {
             // The pair with the largest volume gives the most exact rate.
             let best = (0..ANCHORS)
                 .filter(|anchor| *anchor != i)
                 .filter_map(|anchor| {
                     let given = volume[i][anchor];
-                    let got = volume[anchor][i] * rates.get(CURRENCIES[anchor].0)?;
+                    let got = volume[anchor][i] * rates.0[anchor]?;
                     (given > 0.0 && got > 0.0).then_some((got, got / given))
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, rate)) = best {
-                rates.0.insert(currency, rate);
-            }
+            rates.0[i] = best.map(|(_, rate)| rate);
         }
         Ok(rates)
     }

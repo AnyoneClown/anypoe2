@@ -366,7 +366,7 @@ impl SettingsPage {
             switch(
                 ui,
                 "Listed items are in the shop",
-                "What has a price already gets its frame in the window of the merchant. Turn this off if you sell from tabs of the stash.",
+                "Items that have a price already may lie in the window of the merchant. Turn this off if you sell from tabs of the stash.",
                 &mut d.listed_in_shop,
             );
             field(ui, "Inventory key", "The same as in the game: the prices are hidden together with the inventory, also by Escape");

@@ -83,10 +83,10 @@ fn is_weaker(listing: &Listing, own: &[(Measure, i32)]) -> bool {
 /// `QuerySpec::steps`: every step after the first, which is 0, lets in weaker ones. A search with
 /// limits chosen by hand is number 0 as well, but it may find weaker ones too.
 pub fn estimate(listings: &[Arc<Listing>], own: &[(Measure, i32)], rates: &Rates, settings: &Settings, stage: usize) -> Estimate {
-    let account = settings.account.trim().to_lowercase();
+    let account = settings.account.trim();
     let mut unknown_currency = 0;
     let mut found: Vec<(f64, &Arc<Listing>)> = Vec::with_capacity(listings.len());
-    for listing in listings.iter().filter(|l| l.amount > 0.0 && !is_own(&l.seller, &account)) {
+    for listing in listings.iter().filter(|l| l.amount > 0.0 && !is_own(&l.seller, account)) {
         match rates.get(&listing.currency) {
             Some(rate) => found.push((listing.amount * rate, listing)),
             None => unknown_currency += 1,
@@ -177,13 +177,10 @@ fn round_price(ex: f64, currencies: [&str; 4], rates: &Rates, round: fn(f64) -> 
     (round(ex).max(1.0) as u32, "exalted".to_string())
 }
 
-/// `account` may be either `name#1234` or just `name`, in small letters.
+/// `account` may be either `name#1234` or just `name`, in letters of any size.
 fn is_own(seller: &str, account: &str) -> bool {
-    if account.is_empty() {
-        return false;
-    }
-    let seller = seller.to_lowercase();
-    seller == account || seller.split('#').next() == Some(account)
+    let small = |name: &str| name.chars().flat_map(char::to_lowercase).eq(account.chars().flat_map(char::to_lowercase));
+    !account.is_empty() && (small(seller) || seller.split('#').next().is_some_and(small))
 }
 
 #[cfg(test)]

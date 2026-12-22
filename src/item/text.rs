@@ -69,6 +69,19 @@ pub(super) fn labelled<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
     split_label(line).filter(|(label, _)| labels.contains(label)).map(|(_, value)| value)
 }
 
+/// `[ContainsBreach|Breaches] in Map have 4% reduced [Pack] Size` → `Breaches in Map have 4% reduced Pack Size`
+pub(super) fn without_links(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, link)) = rest.split_once('[') {
+        let Some((link, after)) = link.split_once(']') else { break };
+        result += before;
+        result += link.rsplit_once('|').map_or(link, |(_, shown)| shown);
+        rest = after;
+    }
+    result + rest
+}
+
 /// The first whole number in a string: `"+52% (augmented)"` → 52.
 pub fn first_int(s: &str) -> Option<i32> {
     let start = s.find(|c: char| c.is_ascii_digit())?;
@@ -87,5 +100,11 @@ mod tests {
         assert_eq!(mod_template("Monsters have 18% chance to Poison on Hit"), "Monsters have #% chance to Poison on Hit");
         assert_eq!(mod_template("+1.5% to (hidden) 20"), "+#% to (hidden) #");
         assert_eq!(without_ranges("Players have -12(-10--15)% to X (Y) 3(2.5-4)"), "Players have -12% to X (Y) 3");
+    }
+
+    #[test]
+    fn links_in_texts_are_removed() {
+        assert_eq!(without_links("Unstable [ContainsBreach|Breaches] spawn 3 [Rare] Monsters"), "Unstable Breaches spawn 3 Rare Monsters");
+        assert_eq!(without_links("a [broken link"), "a [broken link");
     }
 }

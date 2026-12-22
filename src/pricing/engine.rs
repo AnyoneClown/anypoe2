@@ -10,8 +10,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// This many sellers of items that are not worse tell more than any number of weaker ones. Tablets
-/// differ so much from each other that a few of the closest weaker ones are enough too.
+/// This many sellers of items that are not worse tell more than any number of weaker ones. Items with
+/// modifiers of their own differ so much that a few of the closest weaker ones are enough too.
 const FEW: usize = 3;
 /// Found listings are considered current for this long.
 pub const CACHE_TIME: Duration = Duration::from_secs(600);
@@ -122,7 +122,7 @@ impl<M: Market> Engine<M> {
 
     /// The rates the last price of this league was found with. Asks for nothing.
     pub fn known_rates(&self, league: &str) -> Option<Rates> {
-        self.rates.as_ref().filter(|k| k.league == league).map(|k| k.rates.clone())
+        self.rates.as_ref().filter(|k| k.league == league).map(|k| k.rates)
     }
 
     /// When to ask for the rates again, if the last request for them has failed.
@@ -161,7 +161,7 @@ impl<M: Market> Engine<M> {
             };
             self.rates = Some(KnownRates { league: league.to_string(), rates, refresh_at: Instant::now() + valid, failures });
         }
-        self.rates.as_ref().map(|k| k.rates.clone()).unwrap_or_default()
+        self.rates.as_ref().map(|k| k.rates).unwrap_or_default()
     }
 
     /// `custom` are limits chosen by hand; they are used as they are, without widening.
@@ -197,7 +197,7 @@ impl<M: Market> Engine<M> {
                 Ok(_) => {}
                 Err(error) => return Err(Interrupted { error, so_far: Some(Box::new(best)) }),
             }
-            if best.estimate.usable() >= sample.min(if item.tablet().is_some() { FEW } else { ENOUGH }) {
+            if best.estimate.usable() >= sample.min(if item.has_own_modifiers() { FEW } else { ENOUGH }) {
                 break;
             }
         }

@@ -1,8 +1,9 @@
 //! Tablets: their types, uses and modifiers.
 
 use super::table::{self, Named};
-use super::text::{without_ranges, Inside, Line};
-use super::{Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
+use super::text::{without_links, without_ranges, Inside, Line};
+use super::{Class, Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
+use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tablet {
@@ -21,11 +22,32 @@ impl Tablet {
         let (base, title) = table::type_in(line)?;
         Some(Self { base, title, unique: None, uses: None })
     }
+
+    /// What a tablet on trade is compared by; `None` if it is something else.
+    pub(super) fn listed(item: &Value) -> Option<Limits> {
+        item["baseType"].as_str().and_then(table::type_named)?;
+        let mods = |kind: &str| item[kind].as_array().into_iter().flatten();
+        let text = |modifier: &Value| without_links(modifier["description"].as_str().unwrap_or_default());
+        let uses = mods("implicitMods").find_map(|m| text(m).lines().find_map(table::uses_in));
+        let mut values: Limits = uses.map(|uses| (Measure::Uses, uses)).into_iter().collect();
+        for modifier in mods("explicitMods") {
+            // `stat.explicit.stat_1210760818`
+            let id = modifier["hash"].as_str().and_then(|hash| hash.rsplit_once('_')?.1.parse().ok()).unwrap_or(0);
+            if let Some((stat, value)) = table::read_listed(id, &text(modifier)) {
+                Measure::Modifier(stat).add_to(&mut values, value);
+            }
+        }
+        Some(values)
+    }
 }
 
 impl Rules for Tablet {
-    fn noun(&self) -> &'static str {
-        "tablet"
+    fn class(&self) -> Class {
+        Class::Tablet
+    }
+
+    fn has_own_modifiers(&self) -> bool {
+        true
     }
 
     fn group(&self) -> Group {

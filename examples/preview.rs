@@ -459,7 +459,7 @@ fn main() -> eframe::Result {
         std::thread::spawn(move || run_worker(shared));
     } else {
         shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
-        shared.lock().rates = Some(rates.clone());
+        shared.lock().rates = Some(rates);
         if mode != "empty" {
             match (tablets, mode.as_str()) {
                 (true, "only") => fill(&shared, &rates, &[], &TABLETS, false),

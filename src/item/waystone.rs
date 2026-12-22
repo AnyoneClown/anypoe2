@@ -1,7 +1,8 @@
 //! Waystones: their properties and how the game and trade write them.
 
 use super::text::{first_int, split_label, without_ranges, Inside, Line};
-use super::{Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
+use super::{Class, Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
+use serde_json::Value;
 
 /// A waystone property: what it is called in the item text, in trade filters and in listings.
 pub struct PropDef {
@@ -184,11 +185,20 @@ impl Waystone {
         })?;
         Some(Self { tier, revives: None, values: [0; PROP_COUNT] })
     }
+
+    /// What a waystone on trade is compared by.
+    pub(super) fn listed(item: &Value) -> Limits {
+        let value = |prop: &Value| {
+            let i = PROPS.iter().position(|p| prop["type"].as_i64() == Some(p.listing_type))?;
+            Some((Measure::Property(i), prop["values"][0][0].as_str().and_then(first_int).unwrap_or(0)))
+        };
+        item["properties"].as_array().into_iter().flatten().filter_map(value).collect()
+    }
 }
 
 impl Rules for Waystone {
-    fn noun(&self) -> &'static str {
-        "waystone"
+    fn class(&self) -> Class {
+        Class::Waystone
     }
 
     fn group(&self) -> Group {

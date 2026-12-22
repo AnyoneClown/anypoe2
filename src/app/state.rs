@@ -172,9 +172,11 @@ impl State {
     /// after a change of league; otherwise it is up to the user, because the trade limit is small.
     pub fn apply_settings(&mut self, settings: Settings) {
         let old = std::mem::replace(&mut self.settings, settings);
-        for entry in self.entries.iter_mut().chain(&mut self.removed) {
-            entry.follow_settings(&old, &self.settings);
-            entry.check_conditions(&self.settings);
+        if !self.settings.searches_like(&old) {
+            for entry in self.entries.iter_mut().chain(&mut self.removed) {
+                entry.follow_settings(&old, &self.settings);
+                entry.check_conditions(&self.settings);
+            }
         }
         if self.settings.league != old.league {
             self.rates = None;
@@ -202,7 +204,7 @@ impl State {
     }
 
     fn estimate_again(&mut self) {
-        let rates = self.rates.clone().unwrap_or_default();
+        let rates = self.rates.unwrap_or_default();
         for result in self.entries.iter_mut().chain(&mut self.removed).filter_map(|e| e.result.as_mut()) {
             result.estimate_again(&rates, &self.settings);
         }

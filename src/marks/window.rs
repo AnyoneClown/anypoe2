@@ -109,10 +109,11 @@ impl Trail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::Class;
 
     /// Items with these prices and aims.
     fn trail(items: &[(bool, f32)]) -> Trail {
-        let item = |is_listed| Known { id: 0, is_tablet: false, is_distinct: true, is_listed };
+        let item = |is_listed| Known { id: 0, class: Class::Waystone, is_distinct: true, is_listed };
         Trail(items.iter().map(|(is_listed, aim)| Copied { point: (0, 0), item: item(*is_listed), aim: *aim }).collect())
     }
 

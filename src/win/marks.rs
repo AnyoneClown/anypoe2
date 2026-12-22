@@ -2,7 +2,7 @@
 //! and let every click through to the game. They belong to the input thread.
 
 use super::{client_rect, cursor, find_game, panel, wide};
-use crate::app::Shared;
+use crate::app::{Shared, Watched};
 use crate::marks::{Area, Container, Item, Layout, Marks, Pressed, Stamp, Tab, Tabs, Target};
 use crate::pictures::pictures_version;
 use crate::settings::ThemeName;
@@ -17,7 +17,9 @@ use windows_sys::Win32::UI::Input::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub(super) struct Prices {
-    pub marks: Marks,
+    pub marks: Watched<Marks>,
+    /// What the windows were last made to show; `None` when they have to be looked over again.
+    shown: Option<Shown>,
     inventory: Sheet,
     stash: Sheet,
     keys: Keys,
@@ -25,6 +27,10 @@ pub(super) struct Prices {
     /// Windows reports the mouse wheel to this program.
     hears_wheel: bool,
 }
+
+/// Everything the prices depend on: where the game is, the numbers of the list, of the marks and of the
+/// pictures.
+type Shown = (Area, u64, u64, usize);
 
 /// The keys that tell what is open in the game. They are only looked at, never taken away from the
 /// game, and only while [`Marks::needs_keys`] says so.
@@ -77,7 +83,8 @@ fn buttons() -> [u16; 2] {
 impl Prices {
     pub fn new() -> Self {
         Self {
-            marks: Marks::default(),
+            marks: Watched::default(),
+            shown: None,
             inventory: Sheet::new("Waystone Pricer prices"),
             stash: Sheet::new("Waystone Pricer stash prices"),
             keys: Keys::default(),
@@ -93,11 +100,6 @@ impl Prices {
             let game = game_area();
             self.marks.change_tabs(old, tabs, |tab| Some(Layout::of(game?, tab)));
         }
-    }
-
-    /// The interface of the running game with the tab that was open the last time.
-    fn layout(&self) -> Option<Layout> {
-        Some(Layout::of(game_area()?, self.marks.tab()))
     }
 
     /// What was copied at which place of the screen. Returns `false` when the settings of the tabs
@@ -119,6 +121,9 @@ impl Prices {
     /// Follows the keys and the mouse. The game must be the active window.
     pub fn follow(&mut self) {
         let pressed = self.keys.pressed();
+        if !pressed.contains(&true) {
+            return;
+        }
         let [inventory, escape, enter, f, click, right_click, ..] = pressed;
         let (arrows, walk) = pressed[SINGLE..].split_at(ARROWS.len());
         let (ctrl, alt) = (is_held(VK_CONTROL), is_held(VK_MENU));
@@ -187,20 +192,30 @@ impl Prices {
         }
     }
 
-    /// Draws the prices as they are now, or hides the windows when there are none.
+    /// Draws the prices as they are now, or hides the windows when there are none. Called many times a
+    /// second, and nearly always there is nothing new.
     pub fn update(&mut self, shared: &Shared) {
-        let Some(layout) = self.layout() else { return self.hide() };
+        let Some(game) = game_area() else { return self.hide() };
+        let now = (game, shared.revision(), self.marks.revision(), pictures_version());
+        if self.shown == Some(now) && !self.marks.is_waiting() {
+            return;
+        }
+        let layout = Layout::of(game, self.marks.tab());
         let (inventory, stash, theme) = {
             let state = shared.lock();
             self.marks.tidy(&state, Instant::now());
+            self.shown = Some((game, state.revision(), self.marks.revision(), pictures_version()));
             let stamps = |container| layout.grid(container).map(|grid| (grid.whole(), self.marks.stamps(&state, container, grid)));
             (stamps(Container::Inventory), stamps(Container::Stash), state.settings.theme)
         };
-        self.inventory.show(inventory, theme);
-        self.stash.show(stash, theme);
+        let done = [self.inventory.show(inventory, theme), self.stash.show(stash, theme)];
+        if done != [true; 2] {
+            self.shown = None; // the next time it may work
+        }
     }
 
     pub fn hide(&mut self) {
+        self.shown = None;
         self.inventory.hide();
         self.stash.hide();
     }
@@ -249,15 +264,20 @@ impl Sheet {
         }
     }
 
-    fn show(&mut self, content: Option<(Area, Vec<Stamp>)>, theme: ThemeName) {
-        let Some((area, stamps)) = content.filter(|(_, stamps)| !stamps.is_empty()) else { return self.hide() };
+    /// Returns whether Windows has done everything it was asked for.
+    fn show(&mut self, content: Option<(Area, Vec<Stamp>)>, theme: ThemeName) -> bool {
+        let Some((area, stamps)) = content.filter(|(_, stamps)| !stamps.is_empty()) else {
+            self.hide();
+            return true;
+        };
         let wanted = (area, stamps, Some(theme), pictures_version());
         if self.drawn != wanted {
             if self.window.is_null() {
                 self.window = unsafe { create_window(self.name) };
             }
             if !self.paint(area, &wanted.1, theme) {
-                return self.hide();
+                self.hide();
+                return false;
             }
             self.drawn = wanted;
         }
@@ -267,6 +287,7 @@ impl Sheet {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             self.visible = unsafe { SetWindowPos(self.window, after, 0, 0, 0, 0, flags) } != 0;
         }
+        self.visible
     }
 
     /// Gives the window its picture, place and size in one step.

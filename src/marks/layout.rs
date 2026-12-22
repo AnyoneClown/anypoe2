@@ -1,5 +1,6 @@
 //! Where the game draws the inventory and the stash, and what is under the cursor.
 
+use crate::item::Class;
 use crate::settings::{Settings, StashTab};
 
 /// A rectangle in screen pixels.
@@ -106,17 +107,21 @@ impl Tabs {
     }
 
     /// The tab where such items lie, if they lie in the stash.
-    pub fn holding(&self, tablets: bool) -> Tab {
-        if tablets {
-            self.tablets
-        } else {
-            self.waystones
+    pub fn holding(&self, class: Class) -> Tab {
+        match class {
+            Class::Waystone => self.waystones,
+            Class::Tablet => self.tablets,
         }
+    }
+
+    /// The tabs of the stash, one for every kind of items.
+    pub(super) fn own(&self) -> [Tab; Class::ALL.len()] {
+        Class::ALL.map(|class| self.holding(class))
     }
 
     /// Everything that may be open.
     pub fn all(&self) -> impl Iterator<Item = Tab> {
-        [self.waystones, self.tablets].into_iter().chain(self.shop.then_some(Tab::SHOP))
+        self.own().into_iter().chain(self.shop.then_some(Tab::SHOP))
     }
 }
 

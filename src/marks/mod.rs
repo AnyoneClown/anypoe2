@@ -6,6 +6,7 @@
 //! is concluded from the keys and clicks that open and close it.
 
 mod answers;
+mod board;
 mod label;
 mod layout;
 mod tracker;

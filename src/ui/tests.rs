@@ -81,7 +81,7 @@ impl Screen {
         let mut screen = Self::with_stones(settings);
         let mut state = screen.app.shared.lock();
         assert!(state.add(TABLET));
-        let (rates, settings) = (state.rates.clone().unwrap(), state.settings.clone());
+        let (rates, settings) = (state.rates.unwrap(), state.settings.clone());
         let entry = &mut state.entries[0];
         let listing = |i: usize| Listing {
             seller: format!("Seller {i}"),
@@ -190,7 +190,7 @@ impl Screen {
         self.wait();
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+    fn state(&self) -> crate::app::LockedState<'_> {
         self.app.shared.lock()
     }
 
@@ -450,7 +450,7 @@ fn a_price_of_weaker_waystones_says_so() {
     let mut screen = Screen::with_stones(Settings::default());
     assert!(!screen.sees("Likely more"));
     let mut state = screen.state();
-    let (rates, settings) = (state.rates.clone().unwrap(), state.settings.clone());
+    let (rates, settings) = (state.rates.unwrap(), state.settings.clone());
     let result = state.entries[0].result.as_mut().unwrap();
     result.own = vec![(Measure::Property(0), 43), (Measure::Property(1), 20)];
     result.stage = 1;
@@ -501,7 +501,7 @@ fn the_stone_stays_in_sight_when_its_price_moves_it() {
         assert!(state.add(&format!("Item Class: Waystones\nRarity: Rare\nDear {i}\nWaystone (Tier 15)\n--------\nPack Size: +20%\n")));
     }
     let settings = state.settings.clone();
-    let rates = state.rates.clone().unwrap();
+    let rates = state.rates.unwrap();
     let result = |factor: f64| {
         let times = |l: &Arc<Listing>| Arc::new(Listing { amount: l.amount * factor, ..Listing::clone(l) });
         let listings: Vec<Arc<Listing>> = listings.iter().map(times).collect();

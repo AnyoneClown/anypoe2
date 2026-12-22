@@ -8,10 +8,12 @@ mod entry;
 mod leagues;
 mod shared;
 mod state;
+mod watched;
 mod worker;
 
 pub use entry::{count, plural, Entry, Status};
 pub use leagues::is_private_league;
-pub use shared::Shared;
+pub use shared::{LockedState, Shared};
 pub use state::{Notice, State};
+pub use watched::Watched;
 pub use worker::run_worker;

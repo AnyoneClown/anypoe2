@@ -99,13 +99,7 @@ impl<M: Market> Worker<M> {
                 Ok(task) => return task,
                 Err(until) => until,
             };
-            state = match wait_until {
-                Some(until) => {
-                    let wait = shared.wake.wait_timeout(state, until.saturating_duration_since(now));
-                    wait.unwrap_or_else(|e| e.into_inner()).0
-                }
-                None => shared.wake.wait(state).unwrap_or_else(|e| e.into_inner()),
-            };
+            state = shared.wait(state, wait_until);
         }
     }
 
@@ -311,7 +305,7 @@ impl<M: Market> Worker<M> {
             }
         }
 
-        let (settings, rates) = (state.settings.clone(), state.rates.clone().unwrap_or_default());
+        let (settings, rates) = (state.settings.clone(), state.rates.unwrap_or_default());
         if let Some(entry) = state.entry(id, version) {
             // Half of an answer is better than none, but not than the previous price.
             let useful = |r: &PriceResult| finished || (entry.result.is_none() && r.estimate.price.is_some());

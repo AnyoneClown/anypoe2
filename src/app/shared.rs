@@ -1,16 +1,22 @@
 //! The state as the threads share it.
 
+use super::watched::Locked;
 use super::State;
 use crate::settings::Settings;
 use eframe::egui;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+pub type LockedState<'a> = Locked<'a, MutexGuard<'a, State>>;
 
 #[derive(Default)]
 pub struct Shared {
     state: Mutex<State>,
-    pub(super) wake: Condvar,
+    /// How many times the state may have been changed.
+    revision: AtomicU64,
+    wake: Condvar,
     context: OnceLock<egui::Context>,
     /// Held while the settings are being saved.
     saving: Mutex<()>,
@@ -27,9 +33,26 @@ impl Shared {
         Arc::new(shared)
     }
 
-    pub fn lock(&self) -> MutexGuard<'_, State> {
+    pub fn lock(&self) -> LockedState<'_> {
         // A panic in another thread does not make the list unusable.
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        Locked { guard: self.state.lock().unwrap_or_else(|e| e.into_inner()), revision: &self.revision }
+    }
+
+    /// While this stays the same, so does the state. Does not wait for whoever holds the lock.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(SeqCst)
+    }
+
+    /// Lets the others have the state until something in it changes, or until this moment.
+    pub(super) fn wait<'a>(&'a self, state: LockedState<'a>, until: Option<Instant>) -> LockedState<'a> {
+        let guard = match until {
+            Some(until) => {
+                let wait = self.wake.wait_timeout(state.guard, until.saturating_duration_since(Instant::now()));
+                wait.unwrap_or_else(|e| e.into_inner()).0
+            }
+            None => self.wake.wait(state.guard).unwrap_or_else(|e| e.into_inner()),
+        };
+        Locked { guard, revision: &self.revision }
     }
 
     /// Two threads save the settings, and whoever comes last must write the last ones. Not to be
@@ -66,6 +89,17 @@ mod tests {
     use super::*;
     use std::sync::mpsc::channel;
     use std::thread;
+
+    #[test]
+    fn only_a_change_gives_the_state_a_new_number() {
+        let shared = Shared::default();
+        let before = shared.revision();
+        assert!(shared.lock().entries.is_empty() && shared.lock().selected().is_none());
+        assert_eq!(shared.revision(), before);
+        shared.lock().notify("");
+        assert_ne!(shared.revision(), before);
+        assert_eq!(shared.revision(), shared.lock().revision());
+    }
 
     #[test]
     fn the_last_settings_are_the_saved_ones() {

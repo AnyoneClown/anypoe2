@@ -16,7 +16,9 @@ pub use clipboard::{read as read_clipboard, write as write_clipboard};
 pub use input::{run_input, settings_changed};
 pub use panel::{apply_settings, attach_panel, begin_drag, drag, end_drag, minimize_panel, set_editing, PANEL_WIDTH};
 
+use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicPtr, Ordering::SeqCst};
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -35,9 +37,18 @@ fn wide(s: &str) -> Vec<u16> {
 /// `WAYSTONE_GAME_TITLE` is only for examples/hotkey_test.rs, so that it never touches the real game.
 fn find_game() -> Option<HWND> {
     static NAMES: OnceLock<(Vec<u16>, Vec<u16>)> = OnceLock::new();
+    /// What was found the last time.
+    static FOUND: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+    // A search takes a thousand times longer than this, and while the game is played, it is needed many
+    // times a second.
+    let front = unsafe { GetForegroundWindow() };
+    if !front.is_null() && front == FOUND.load(SeqCst) {
+        return Some(front);
+    }
     let (class, title) =
         NAMES.get_or_init(|| (wide(GAME_CLASS), wide(&std::env::var("WAYSTONE_GAME_TITLE").unwrap_or_else(|_| GAME_TITLE.into()))));
     let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+    FOUND.store(hwnd, SeqCst);
     (!hwnd.is_null()).then_some(hwnd)
 }
 
