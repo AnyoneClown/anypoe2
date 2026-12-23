@@ -1,0 +1,164 @@
+//! Concludes from keys and clicks what is open, and so where the prices have to be shown.
+//!
+//! What is known, and what can be seen because of it, is here. Three things change it, and each has a
+//! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`).
+
+mod copied;
+mod keys;
+mod tabs;
+#[cfg(test)]
+mod tests;
+
+use super::board::{Board, Mark, Place};
+use super::label::{Label, Stamp};
+use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Target};
+use super::window::Trail;
+use app::State;
+use std::time::{Duration, Instant};
+
+/// How long the price stays after its item has been clicked: it is needed for the price dialog.
+const TAKEN_TIME: Duration = Duration::from_secs(20);
+
+/// What the player has just pressed in the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pressed {
+    pub inventory: bool,
+    pub escape: bool,
+    pub enter: bool,
+    /// Ctrl+F, which starts a search in the stash.
+    pub search: bool,
+    /// An arrow, which opens another tab of the stash.
+    pub arrow: bool,
+    /// A key that moves the character.
+    pub walk: bool,
+}
+
+/// Where the price of a copied item has gone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placed {
+    /// Over the item.
+    Over,
+    /// The item lies in something else than the inventory, the stash or the shop, or the player wants no
+    /// prices there.
+    Nowhere,
+    /// The item lies above the cells of its tab, so the player has chosen the wrong kind of tab.
+    WrongTab,
+}
+
+/// The stash, as far as is known.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Stash {
+    #[default]
+    Closed,
+    /// It is open, but shows a tab that has not been recognised yet.
+    Unknown,
+    Page(u32),
+}
+
+impl Stash {
+    fn page(self) -> Option<u32> {
+        match self {
+            Self::Page(page) => Some(page),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Marks {
+    board: Board,
+    /// The last clicked cell of the inventory. Its item has probably left it.
+    taken: Option<(Cell, Instant)>,
+    /// The inventory is open, as far as is known.
+    open: bool,
+    stash: Stash,
+    /// Which tab was open the last time something was priced in the stash.
+    tab: Tab,
+    /// What has been copied in the window that is open instead of the world: the stash or the shop.
+    trail: Trail,
+    /// The cells clicked while the stash seemed to be closed, for every tab they may be in.
+    doubtful: Vec<(Tab, Cell)>,
+    /// The player has hidden the prices together with the panel.
+    hidden: bool,
+    /// A message or a search is being typed, so letters mean nothing.
+    typing: bool,
+    /// When something was done that asks for a price. The next Enter probably confirms it.
+    dialog: Option<Instant>,
+}
+
+impl Marks {
+    /// There is something to show or to find out.
+    pub fn needs_keys(&self) -> bool {
+        !self.board.marks.is_empty() || self.stash != Stash::Closed
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A known tab of the stash is open, so it matters when it changes.
+    pub fn is_stash_shown(&self) -> bool {
+        self.stash.page().is_some()
+    }
+
+    /// The tab whose cells are looked at now.
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// The price of this item is over this point of the screen now.
+    fn shows(&self, game: Area, point: (i32, i32), id: u64) -> bool {
+        let Target::Cell(container, cell) = Layout::of(game, self.tab).target(point.0, point.1) else { return false };
+        let place = self.visible(container);
+        self.board.marks.iter().any(|m| Some(m.place) == place && (m.cell, m.item.id) == (cell, id))
+    }
+
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    fn forget_taken(&mut self) {
+        if let Some((cell, _)) = self.taken.take() {
+            self.board.remove(Place::Inventory, cell);
+        }
+    }
+
+    /// Something here ends by itself after a while, even if nothing happens.
+    pub fn is_waiting(&self) -> bool {
+        self.taken.is_some() || self.dialog.is_some()
+    }
+
+    /// Drops the marks nobody needs any more.
+    pub fn tidy(&mut self, state: &State, now: Instant) {
+        if self.taken.is_some_and(|(_, at)| now.duration_since(at) >= TAKEN_TIME) {
+            self.forget_taken();
+        }
+        self.dialog = self.dialog.filter(|at| now.duration_since(*at) < TAKEN_TIME);
+        self.board.tidy(state);
+    }
+
+    /// What can be seen in this grid now, as far as is known.
+    fn visible(&self, container: Container) -> Option<Place> {
+        match (container, self.stash) {
+            _ if self.hidden => None,
+            (Container::Inventory, _) => self.open.then_some(Place::Inventory),
+            (Container::Stash, Stash::Page(page)) => Some(Place::Page(page)),
+            (Container::Stash, _) => None,
+        }
+    }
+
+    /// Everything to draw now in one of the grids.
+    pub fn stamps(&self, state: &State, container: Container, grid: &Grid) -> Vec<Stamp> {
+        let place = self.visible(container);
+        let stamp = |mark: &Mark| {
+            let entry = state.find(mark.item.id)?;
+            let taken = container == Container::Inventory && self.taken.is_some_and(|(cell, _)| cell == mark.cell);
+            Some(Stamp { area: grid.place(mark.cell), label: Label::of(entry), taken })
+        };
+        self.board.marks.iter().filter(|m| Some(m.place) == place).filter_map(stamp).collect()
+    }
+}

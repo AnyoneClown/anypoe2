@@ -1,0 +1,158 @@
+//! Copying the item under the cursor: from the press of the hotkey to the answer the player gets. Which
+//! answer of the game belongs to which press is decided by `Copying` of `marks`.
+
+use super::keys::press_copy;
+use super::{Input, TIMER_COPY};
+use crate::game::{cursor, find_game, game_is_active};
+use crate::{clipboard, panel};
+use app::Before;
+use marks::{reply, Answer, Item, Known, Outcome, Placed, Point, Reply, Tip};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, KillTimer, SetTimer};
+
+impl Input {
+    /// One press of the hotkey is exactly one Ctrl+C. The answer arrives later as a change of the
+    /// clipboard, so the next press does not have to wait for it.
+    pub(super) fn copy_item(&mut self) {
+        if !self.copying.is_waiting() {
+            self.kept.keep(self.window, self.options.restore_clipboard);
+        }
+        self.tip.hide(); // it was about the previous press
+        self.dismissed = false;
+        self.was_hidden = self.prices.marks.is_hidden();
+        self.copying.press(cursor(), Instant::now());
+        unsafe { press_copy() };
+        self.wait_for_answers();
+    }
+
+    pub(super) fn on_clipboard(&mut self) {
+        // What other programs copy is none of our business.
+        let (number, at) = (clipboard::sequence(), Instant::now());
+        if !self.copying.is_waiting() || self.kept.is_back() {
+            return;
+        }
+        let item = match clipboard::read(self.window, Duration::from_millis(300)) {
+            None => Item::Unread,
+            Some(text) => {
+                let mut state = self.shared.lock();
+                state.game_problem = None; // the game does accept the keys
+                self.added = state.take(&text);
+                match self.added.and_then(|added| state.find(added.id)) {
+                    Some(entry) => Item::Known(Known::of(entry)),
+                    None => Item::Other,
+                }
+            }
+        };
+        self.kept.lose();
+        self.copying.answer(Answer { number, item, at });
+        self.shared.changed();
+        self.wait_for_answers();
+    }
+
+    /// The game may still answer, or everything is known already.
+    fn wait_for_answers(&mut self) {
+        match self.copying.patience().as_millis() as u32 {
+            0 => self.finish_copying(),
+            ms => drop(unsafe { SetTimer(self.window, TIMER_COPY, ms, None) }),
+        }
+    }
+
+    pub(super) fn finish_copying(&mut self) {
+        unsafe { KillTimer(self.window, TIMER_COPY) };
+        let Some(copied) = self.copying.finish() else { return };
+        for (point, item) in copied.earlier {
+            self.put(point, item);
+        }
+        let (point, outcome) = copied.last;
+        let (was_shown, placed) = match outcome {
+            Outcome::Item(item) => self.put(point, item),
+            Outcome::Unclear | Outcome::Nothing => (false, Placed::Nowhere),
+        };
+        if self.dismissed {
+            self.prices.marks.set_hidden(true); // they are over their items when they are shown again
+        }
+        let active = game_is_active();
+        self.update_prices(active);
+        // Nobody waits for an answer in another program, or after having hidden everything.
+        if active && !self.dismissed {
+            self.answer(point, outcome, was_shown && !self.was_hidden, placed);
+        }
+        // An item that was on the clipboard before is not worth restoring.
+        self.kept.give_back(|text| item::parse(text).is_none());
+    }
+
+    /// Returns whether its price was over it already, and where it is now.
+    fn put(&mut self, point: Point, item: Item) -> (bool, Placed) {
+        if self.options.price_marks {
+            self.prices.put(point, item)
+        } else {
+            (false, Placed::Nowhere)
+        }
+    }
+
+    /// Tells the player what has come of the last press, unless the price over the item does. The player may
+    /// have seen its price over it before, and it is where `placed` says now.
+    fn answer(&mut self, point: Point, outcome: Outcome, was_shown: bool, placed: Placed) {
+        let known = match outcome {
+            Outcome::Item(Item::Known(known)) => known,
+            Outcome::Nothing if find_game().is_some_and(runs_as_administrator) => {
+                self.shared.lock().game_problem = Some(
+                    "The game runs as administrator. So it accepts no key presses from Waystone Pricer: start the game \
+                     without administrator rights, or run Waystone Pricer as administrator too."
+                        .into(),
+                );
+                self.shared.changed();
+                self.say("The game runs as administrator", point);
+                return self.show_panel();
+            }
+            Outcome::Nothing => return self.say("Nothing copied", point),
+            Outcome::Unclear => return self.say("Too fast, press again", point),
+            Outcome::Item(Item::Other) => return self.say("Not a waystone or a tablet", point),
+            Outcome::Item(Item::Unread) => return self.say("The clipboard is busy, press again", point),
+        };
+        if placed == Placed::WrongTab && !self.warned_about_tab {
+            // Nobody can read it while the panel is hidden.
+            self.warned_about_tab = panel::is_visible();
+            self.shared.lock().notify(
+                "No price on the item: see Settings, Panel. If this is your stash, choose the right kind of its tab there. \
+                 In the shop, begin with an item that has a price.",
+            );
+            self.shared.changed();
+        }
+        if placed != Placed::Over {
+            self.show_tip(Tip::price(point, known.id, Instant::now()));
+        }
+        let before = self.added.filter(|added| added.id == known.id).map_or(Before::New, |added| added.before);
+        let is_stuck = self.shared.lock().is_stuck();
+        match reply(before, was_shown, placed, is_stuck) {
+            Reply::Price => {}
+            Reply::Details => {
+                self.shared.show_details(true);
+                self.shared.changed();
+                self.show_panel();
+                // Beside the cursor the price itself says more.
+                if panel::is_editing() && placed == Placed::Over {
+                    self.say("Close the settings to see more", point);
+                }
+            }
+            Reply::Panel => self.show_panel(),
+        }
+    }
+}
+
+/// Windows does not say that key presses to such a window are thrown away, so this is checked only
+/// after a copy has failed.
+fn runs_as_administrator(window: HWND) -> bool {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, &mut id);
+        let process = OpenProcess(PROCESS_QUERY_INFORMATION, 0, id);
+        if process.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        CloseHandle(process);
+        false
+    }
+}

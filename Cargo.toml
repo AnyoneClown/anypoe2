@@ -1,40 +1,89 @@
 [package]
 name = "waystone-pricer"
+description = "Prices Path of Exile 2 waystones and tablets from similar trade listings"
+repository = "https://github.com/AnyoneClown/anypoe2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+app.workspace = true
+item.workspace = true
+pictures.workspace = true
+settings.workspace = true
+ui.workspace = true
+win.workspace = true
+eframe.workspace = true
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+marks.workspace = true
+net.workspace = true
+paint.workspace = true
+pricing = { workspace = true, features = ["testing"] }
+trade.workspace = true
+png.workspace = true
+serde_json.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[workspace]
+members = ["crates/*"]
+# Plain `cargo test` and `cargo clippy` look at every crate, not only at the program itself.
+default-members = [".", "crates/*"]
+
+[workspace.package]
 version = "0.4.1"
 edition = "2021"
 rust-version = "1.88"
-description = "Prices Path of Exile 2 waystones and tablets from similar trade listings"
-repository = "https://github.com/AnyoneClown/anypoe2"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
+app = { path = "crates/app" }
+item = { path = "crates/item" }
+marks = { path = "crates/marks" }
+net = { path = "crates/net" }
+paint = { path = "crates/paint" }
+pictures = { path = "crates/pictures" }
+pricing = { path = "crates/pricing" }
+settings = { path = "crates/settings" }
+trade = { path = "crates/trade" }
+ui = { path = "crates/ui" }
+win = { path = "crates/win" }
+
 ab_glyph = "0.2"
 eframe = { version = "0.33", default-features = false, features = ["glow"] }
+epaint = { version = "0.33", default-features = false }
 png = "0.18"
-raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "socks-proxy"] }
-
-[dependencies.windows-sys]
-version = "0.61"
-features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_Security",
-    "Win32_System_Com",
-    "Win32_System_DataExchange",
-    "Win32_System_Memory",
-    "Win32_System_Threading",
-    "Win32_UI_Accessibility",
-    "Win32_UI_HiDpi",
-    "Win32_UI_Input",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-]
+windows-sys = "0.61"
 
 [profile.release]
 codegen-units = 1
 lto = "fat"
 strip = true
+
+# A panic still names its line. The rest of the debug information only makes every build of the tests slower.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# For measuring while working: `cargo run --profile quick --example bench -- frame`. It is built much sooner
+# than a release, and its times are up to a quarter longer.
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true

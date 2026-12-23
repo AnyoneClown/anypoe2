@@ -1,4 +1,4 @@
-//! Writes `src/item/tablets.txt`: the names, the pictures and the modifiers of all tablets in every
+//! Writes `crates/item/src/tablets.txt`: the names, the pictures and the modifiers of all tablets in every
 //! language of the game client, taken from the data of Exiled Exchange 2. Run it again when a new
 //! league changes the tablets:
 //!
@@ -274,6 +274,6 @@ fn main() {
     for (id, _, label) in LABELS {
         assert!(used.contains(&id), "{label} ({id}) is not in the data any more");
     }
-    std::fs::write("src/item/tablets.txt", &out).unwrap();
+    std::fs::write("crates/item/src/tablets.txt", &out).unwrap();
     println!("{count} modifiers, {} KB", out.len() / 1024);
 }

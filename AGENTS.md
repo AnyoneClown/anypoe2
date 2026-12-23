@@ -1,0 +1,96 @@
+# Working on Waystone Pricer
+
+It prices the waystones and tablets of Path of Exile 2 from similar listings on the trade site, in a panel over the game. `README.md` tells what it does for a player. This file is for whoever changes the code, a person or an agent, and above all for several of them at the same time.
+
+## The map
+
+Everything is a crate in `crates/`, and a crate can only use those above it. `src/main.rs` puts them together, and the comment at the top of every `lib.rs` tells more.
+
+| Crate | What it does | Uses |
+| --- | --- | --- |
+| `item` | reads the copied text of an item; the rules of every kind, the table of tablets, which modifiers players pay for | |
+| `net` | the own connection and the proxies, and the limit of each | |
+| `settings` | everything the player can choose, and `settings.json` | `item`, `net` |
+| `trade` | the requests to the trade site and their answers, behind the trait `Market`; the rates of the currencies | `item`, `net` |
+| `pictures` | the pictures of the currencies and tablets, and their folder | `trade` |
+| `pricing` | an item becomes a search, and its listings a price | `item`, `net`, `settings`, `trade` |
+| `app` | the list of items, how the threads share it, and the thread that decides what to ask next | all above |
+| `marks` | which price is shown over which cell of the game | `app`, `item`, `pricing`, `settings` |
+| `paint` | the colours, the fonts, and what is drawn over the game | `marks`, `pictures`, `settings`, `trade` |
+| `ui` | the panel | everything but `marks` and `win` |
+| `win` | hotkeys, clipboard, the windows over the game | everything but `ui`, `net`, `trade` and `pricing` |
+
+`ui` and `win` do not know each other: the panel asks the system for something through the trait `app::Desktop`.
+
+## Where to change what
+
+| Task | Place |
+| --- | --- |
+| what a search asks for, and how strict it is | `pricing/src/query.rs` |
+| how a price is suggested from the listings, and how sure it is | `pricing/src/estimate.rs` |
+| which known listings are used again, and what is asked next about an item | `pricing/src/engine.rs`, `question.rs` |
+| which modifiers of tablets matter | `item/src/worth.rs`; the owner has approved this table, so change it only when asked to |
+| another kind of items | `item/src/`, and the comment at the top of its `lib.rs` |
+| the labels of a language, or how the text is read | `item/src/parser.rs`, `text.rs` |
+| the limits of trade | `net/src/ratelimit.rs` |
+| which address sends a request, and what its answer tells about the address | `net/src/routes.rs`, `route.rs`, `place.rs` |
+| how long an address that has failed is left alone | `net/src/route.rs`; how it is checked again: `routes/checks.rs` |
+| proxies and lists of them | `net/src/proxy.rs`, `list.rs`, `routes/arrange.rs` |
+| the order of the queue, what is asked at the same time, what happens after a failure | `app/src/worker/` |
+| adding, removing, undoing and sorting items | `app/src/state.rs`, `entry.rs` |
+| the list, the footer, the title | `ui/src/list.rs`, `footer.rs`, `title_bar.rs` |
+| the details of the selected item | `ui/src/details/` |
+| a page of the settings | its file in `ui/src/settings_page/`, or `ui/src/proxies.rs` |
+| a new setting | `settings/src/lib.rs`, its range in `storage.rs`, and its place on a page of the settings |
+| buttons and other controls | `ui/src/widgets/` |
+| where a price is shown in the game, which tab is open, and which press got which answer | `marks/src/` |
+| how that looks | `paint/src/stamps.rs` |
+| what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
+| copying an item, the windows | `win/src/` |
+
+## Several at the same time
+
+1. Everybody works in a folder of their own, never two in the same one: `git worktree add ..\anypoe2-<task> -b <task>`. Each folder has its own `target`, so nobody waits for another build. When the task is done, rebase the branch on `main` and let `main` go forward to it, then remove the folder.
+2. Take tasks from different rows of the table above. Two tasks in the same file go one after another.
+3. These are shared by everybody: the traits `Market` and `Desktop`, `State` and `Shared` in `app`, `Settings`, `Rules` in `item`, and the root `Cargo.toml`. When a task needs one of them changed, that change is a small commit of its own, and it gets to `main` before the others go on.
+4. Change only what the task needs. Do not move, rename or tidy up anything on the way: somebody else may be working on it.
+5. A new test goes into the file of its subject, and a new subject gets a file of its own and one line in `mod.rs`.
+
+## Checking
+
+```powershell
+powershell -ExecutionPolicy Bypass -File check.ps1           # the format, the lints and the tests, like CI: about a minute at first, then 5 to 20 seconds
+powershell -ExecutionPolicy Bypass -File check.ps1 pricing   # only the crates you name, while you are working: 5 to 10 seconds after the first time
+```
+
+Run the whole of it before you hand anything over. It also builds the `dlltool` that Rust for `windows-gnu` lacks; to call `cargo` yourself with that toolchain, add `target\dlltool\release` to `PATH` first.
+
+| What else there is | |
+| --- | --- |
+| `$env:SEEDS = 500; cargo test -p app storm` | the queue in many random situations; run it after every change in `app/src/worker/` |
+| `$env:SEEDS = 20000; cargo test --profile quick -p net simulation` | the limits against a made-up trade site that counts for itself; run it after every change in `net/src/ratelimit.rs`, `route.rs` or `place.rs` |
+| `cargo run --release --example bench` | how long everything the player may notice takes, or only the lines with your words: `-- frame stash`; compare it with `main` on the same computer when nothing else is running. `--profile quick` instead of `--release` is built much sooner and is good enough while you are working |
+| `cargo run --example preview -- list target\list.png` | a picture of a page of the panel, for looking at a change of the interface; the comment at the top of it names the pages. It opens a window for a moment |
+| `cargo run --example hotkey_test` | the hotkeys and the prices over a made-up game window; it takes the mouse and the keyboard for a moment |
+| `cargo run --example price -- "<league>" <files>` | prices copied texts of items on the real trade site |
+
+The real trade site blocks an address for ten minutes after some 20 requests in a row. Keep 15 seconds between them, never ask it in a loop or in a test, and never use the proxies in `settings.json` for this. That file is private: do not show, copy or commit what is in it.
+
+## What must stay true
+
+- **One key press is one action in the game.** That is a rule of GGG. Nothing presses a key by itself, repeats a press or reads the screen.
+- **No limit of trade is ever exceeded**, on any address, whatever fails. A fifth of every limit, but no more than 20 requests, is kept free.
+- **Nothing that may wait runs while the state is locked**: no function of `win`, no request, no file. `must_be_unlocked` tells when it does. The state may be locked first and the addresses in `net` after it, never the other way round.
+- **Drawing changes nothing.** The panel reads the state and collects `Action`s, which are carried out when it is unlocked.
+- **Whoever writes to the state changes it.** Every mutable access counts as a change and has the prices over the game worked out again, so look first and write only when something is different.
+- **The newest item is priced first**, and the last free searches are kept for it. An item that has to wait does not hold up the others.
+- **Nothing in the panel moves by itself**: not the rows, not the buttons, not the scroll position. Before you add a setting, look for a fixed rule that is right for everybody.
+- **`settings.json` of an older version still works**, and a damaged one is kept.
+
+## Style
+
+- Comments are full sentences in plain English and tell why. A name that needs no comment is better.
+- Tests are named like the sentences they prove: `a_removed_waystone_comes_back`. They need no network, no window and no game, and never wait for longer than a moment.
+- No new dependency without asking.
+- A commit has one line, `Waystone Pricer: what is different for the player or the developer`, and no other names in it. Commit and push only when the owner asks.
+- `README.md` is for players. Change it together with what it describes.

@@ -1,0 +1,168 @@
+//! The leagues, the pictures and the addresses the requests are sent from.
+
+use super::*;
+
+#[test]
+fn new_proxies_help_at_once() {
+    let until = Instant::now() + Duration::from_secs(100);
+    let mut w = worker(vec![TradeError::Limited(until)], &["A"]);
+    assert_eq!(w.drain(), Some(until));
+    let proxies = vec!["http://10.0.0.1:80".to_string()];
+    let settings = Settings { proxies: proxies.clone(), ..w.shared.lock().settings.clone() };
+    w.shared.lock().apply_settings(settings);
+    assert_eq!(w.drain(), None);
+    assert_eq!((w.statuses(), &w.market.proxies, w.market.checks), (vec![Status::Done], &proxies, 0));
+    w.shared.lock().check_proxies();
+    w.drain();
+    assert_eq!(w.market.checks, 1);
+}
+
+#[test]
+fn everything_that_waits_goes_on_when_an_address_starts_working() {
+    let until = Instant::now() + Duration::from_secs(1800);
+    let mut w = worker(vec![TradeError::Limited(until)], &["A"]);
+    w.market.no_rates = true;
+    w.market.works = vec![false];
+    w.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
+    w.leagues.at = Some(Instant::now());
+    assert!(w.drain().is_some());
+    assert_eq!((w.statuses(), w.shared.lock().leagues.len()), (vec![Status::Pending], 0));
+
+    // This is what a check does when it ends.
+    (w.market.no_rates, w.market.works) = (false, vec![true]);
+    w.market.leagues.clear();
+    w.shared.tell(News::Network);
+    assert_eq!(w.drain(), None);
+    assert_eq!((w.statuses(), w.shared.lock().leagues.len()), (vec![Status::Done], 1));
+    assert!(w.shared.lock().rates.as_ref().unwrap().is_complete());
+
+    // The same is true for a proxy the player adds, or a check the player asks for.
+    w.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
+    w.leagues.at = Some(Instant::now());
+    assert!(w.drain().is_some());
+    w.market.leagues.clear();
+    w.shared.lock().check_proxies();
+    assert_eq!(w.drain(), None);
+
+    // Trade refuses the own connection, which counts as working, and then a list brings a proxy.
+    w.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
+    w.leagues.at = Some(Instant::now());
+    assert!(w.drain().is_some());
+    w.market.leagues.clear();
+    for (works, waits) in [(vec![true, false], true), (vec![true, true], false)] {
+        w.market.works = works;
+        w.shared.tell(News::Network);
+        assert_eq!(w.drain().is_some(), waits);
+    }
+}
+
+#[test]
+fn pictures_are_loaded_until_there_are_all_of_them() {
+    let mut w = worker(vec![], &[]);
+    assert_eq!(w.drain(), None); // without a connection nothing is even tried
+    w.market.icons = true;
+    assert!(matches!(w.next(), Ok(Task::Icons(_))));
+    for expected in [20, 120, 600, 600] {
+        w.shared.tell(News::Pictures(false));
+        let wait = w.drain().unwrap() - Instant::now();
+        assert_eq!(wait.as_secs() + 1, expected);
+    }
+    w.shared.tell(News::Pictures(true));
+    assert_eq!(w.drain(), None);
+
+    let mut w = worker(vec![], &["A"]);
+    w.market.icons = true;
+    assert!(matches!(w.next(), Ok(Task::Icons(_))), "they do not wait until everything is priced");
+}
+
+#[test]
+fn saved_league_is_used_while_the_list_does_not_load() {
+    let mut w = worker(vec![], &["A"]);
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Err(TradeError::Temporary("no connection".into()))].into();
+    assert!(w.drain().is_some_and(|at| at > Instant::now() + Duration::from_secs(20)));
+    assert_eq!(w.statuses(), [Status::Done]);
+    assert!(w.shared.lock().trade_problem.is_none());
+}
+
+#[test]
+fn nothing_is_searched_for_until_the_leagues_are_known() {
+    let mut w = worker(vec![], &["A"]);
+    w.leagues.at = Some(Instant::now());
+    let answers = hold(&mut w);
+    w.drain();
+    assert_eq!((answers.borrow().len(), w.market.searches.len()), (1, 0), "the saved league may be over");
+    answers.take().into_iter().for_each(|answer| answer());
+    w.drain();
+    assert_eq!(w.market.searches.len(), 1);
+}
+
+#[test]
+fn a_league_chosen_by_the_program_is_saved() {
+    let mut w = worker(vec![], &["A"]);
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let file = saved.clone();
+    w.shared.save_with(move |settings| {
+        file.lock().unwrap().push(settings.league.clone());
+        Ok(())
+    });
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Ok(vec!["Runes".into()])].into();
+    w.drain();
+    assert_eq!((w.statuses(), &*saved.lock().unwrap()), (vec![Status::Done], &vec!["Runes".to_string()]));
+}
+
+#[test]
+fn what_trade_refuses_is_asked_for_much_later() {
+    let mut w = worker(vec![], &[]);
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
+    let wait = w.drain().unwrap() - Instant::now();
+    assert_eq!(wait.as_secs() + 1, LEAGUE_PAUSES[LEAGUE_PAUSES.len() - 1]);
+    assert!(w.shared.lock().trade_problem.is_none(), "there is a league to go on with");
+    // A limit tells by itself when to ask again.
+    let until = Instant::now() + Duration::from_secs(70);
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Err(TradeError::Limited(until))].into();
+    assert_eq!(w.drain(), Some(until));
+}
+
+#[test]
+fn other_addresses_do_not_wait_after_a_failure() {
+    let mut w = worker(vec![TradeError::Temporary("no connection".into())], &["A"]);
+    w.drain();
+    assert!(w.shared.lock().trade_problem.is_some());
+    let settings = Settings { proxies: vec!["http://10.0.0.1:80".into()], ..w.shared.lock().settings.clone() };
+    w.shared.lock().apply_settings(settings);
+    let task = w.next().ok().unwrap();
+    assert!(matches!(task, Task::Connect(_)));
+    w.perform(task);
+    assert!(w.shared.lock().trade_problem.is_none());
+    w.drain();
+    assert_eq!(w.statuses(), [Status::Done]);
+}
+
+#[test]
+fn the_end_of_a_check_is_noticed() {
+    let mut w = worker(vec![], &[]);
+    let at = Instant::now() + Duration::from_secs(50);
+    w.market.next_check = Some(at);
+    assert_eq!(w.drain(), Some(at));
+    w.market.next_check = Some(Instant::now());
+    let checks = hold(&mut w);
+    assert_eq!(w.drain(), None);
+    assert!(w.shared.lock().news.is_empty());
+    checks.take().into_iter().for_each(|check| check());
+    assert_eq!(w.shared.lock().news.len(), 1);
+}
+
+#[test]
+fn every_answer_tells_how_much_of_the_limits_is_left() {
+    let mut w = worker(vec![], &["A"]);
+    w.drain();
+    w.market.works = vec![true];
+    assert!(w.shared.lock().network.routes.is_empty());
+    assert!(w.shared.lock().add(&text("B").replace("15", "16")));
+    w.drain();
+    assert_eq!(w.shared.lock().network.routes.len(), 1);
+}

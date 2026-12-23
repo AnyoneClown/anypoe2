@@ -1,0 +1,27 @@
+[package]
+name = "paint"
+description = "The colours, the font, and the prices drawn over the game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+marks.workspace = true
+pictures.workspace = true
+settings.workspace = true
+trade.workspace = true
+ab_glyph.workspace = true
+epaint.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Memory",
+] }
+
+[dev-dependencies]
+png.workspace = true

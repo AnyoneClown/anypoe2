@@ -1,0 +1,323 @@
+//! The thread that decides what to ask the market, and when: the prices of the items, and everything else
+//! that comes from the network.
+//!
+//! It never waits for an answer. Every request runs in a thread of its own and brings back [`News`], and
+//! this thread sleeps until there are any. So many items are priced at the same time, but every decision is
+//! made here, one after another.
+
+mod queue;
+mod rates;
+#[cfg(test)]
+mod tests;
+
+pub(super) use queue::Waits;
+
+use super::leagues::choose_league;
+use super::{LockedState, Shared, State};
+use net::retry::Retry;
+use net::{Connection, Health};
+use pricing::Answer;
+use queue::Queue;
+use rates::KnownRates;
+use settings::Settings;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+use std::thread::{sleep, spawn};
+use std::time::{Duration, Instant};
+use trade::{Call, LoadIcons, Market, Rates, TradeClient, TradeError};
+
+/// Pauses after every failed attempt to load the pictures of the currencies and tablets, in seconds.
+const ICON_PAUSES: [u64; 3] = [20, 120, 600];
+const LEAGUE_PAUSES: [u64; 4] = [30, 60, 300, 900];
+
+/// Works for as long as the program is open, even if there is a mistake in it.
+pub fn run_worker(shared: Arc<Shared>) {
+    let mut worker = Worker::new(shared, TradeClient::default());
+    while catch_unwind(AssertUnwindSafe(|| worker.work())).is_err() {
+        worker.start_over();
+        sleep(Duration::from_secs(1)); // the same may happen again at once
+    }
+}
+
+/// What a thread that was sent for something brings back.
+pub(super) enum News {
+    /// The answer to the question with this number.
+    Answer {
+        number: u64,
+        answer: Result<Answer, TradeError>,
+    },
+    Rates {
+        league: String,
+        answer: Box<Result<Rates, TradeError>>,
+    },
+    Leagues(Result<Vec<String>, TradeError>),
+    /// Whether there are pictures of all currencies and tablets now.
+    Pictures(bool),
+    /// An address has been checked, or a list of proxies has been read.
+    Network,
+}
+
+enum Task {
+    /// The item with this number.
+    Price(u64),
+    Rates(String),
+    Leagues,
+    /// Another league was chosen, and the next start of the program should know it.
+    SaveSettings,
+    /// Use other addresses, or check all of them again.
+    Connect(Connection),
+    CheckProxies,
+    Icons(LoadIcons),
+}
+
+/// Something that takes a while.
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Worker<M> {
+    shared: Arc<Shared>,
+    market: M,
+    queue: Queue,
+    rates: KnownRates,
+    /// The addresses in use, and whether any of them has worked the last time.
+    connection: Connection,
+    connected: bool,
+    /// The same about the proxies alone. The own connection may count as working although trade
+    /// refuses it, and then it takes a proxy to go on.
+    proxies_work: bool,
+    /// The pictures of the currencies and tablets. While they are being loaded, nothing is due.
+    icons: Retry,
+    /// The list of leagues. The same is true for it.
+    leagues: Retry,
+    leagues_asked: bool,
+    settings_changed: bool,
+    /// Runs something in a thread of its own; replaced in tests.
+    run: Box<dyn Fn(Job)>,
+}
+
+impl<M: Market> Worker<M> {
+    fn new(shared: Arc<Shared>, market: M) -> Self {
+        Self {
+            shared,
+            market,
+            queue: Queue::default(),
+            rates: KnownRates::default(),
+            connection: Settings::default().connection(),
+            connected: true,
+            proxies_work: false,
+            icons: Retry::new(&ICON_PAUSES),
+            leagues: Retry::new(&LEAGUE_PAUSES),
+            leagues_asked: false,
+            settings_changed: false,
+            run: Box::new(|job| drop(spawn(job))),
+        }
+    }
+
+    fn work(&mut self) {
+        loop {
+            let task = self.wait_for_task();
+            self.perform(task);
+        }
+    }
+
+    /// Nobody knows what is still right after a mistake, so everything is forgotten. Only the market stays: it
+    /// knows how much of the limits is used up.
+    fn start_over(&mut self) {
+        (self.rates, self.leagues, self.leagues_asked) = (KnownRates::default(), Retry::new(&LEAGUE_PAUSES), false);
+        self.icons = Retry::new(&ICON_PAUSES);
+        self.queue.start_over(&mut self.shared.lock());
+        self.shared.show();
+    }
+
+    /// Sends a request and lets its answer come back as news.
+    fn send<T: 'static>(&self, call: Call<T>, news: impl FnOnce(Result<T, TradeError>) -> News + Send + 'static) {
+        let shared = self.shared.clone();
+        (self.run)(Box::new(move || {
+            // Whoever waits for the answer must get one, whatever happens here.
+            let answer = catch_unwind(AssertUnwindSafe(call));
+            shared.tell(news(answer.unwrap_or_else(|_| Err(TradeError::Rejected("internal error".into())))));
+        }));
+    }
+
+    fn wait_for_task(&mut self) -> Task {
+        let shared = self.shared.clone();
+        let mut state = shared.lock();
+        loop {
+            // Whatever changes the queue holds this same lock, so no change can slip in between.
+            let wait_until = match self.next_task(&mut state, Instant::now()) {
+                Ok(task) => return task,
+                Err(until) => until,
+            };
+            state = shared.wait(state, wait_until);
+        }
+    }
+
+    /// The next thing to do, or until when there is nothing (`None`: until something changes). Most tasks
+    /// only send a thread for something, so none of them holds up the next one.
+    ///
+    /// Everything that is written to the state counts as a change of it, so without a reason nothing is.
+    fn next_task(&mut self, state: &mut LockedState, now: Instant) -> Result<Task, Option<Instant>> {
+        if !state.news.is_empty() {
+            for news in std::mem::take(&mut state.news) {
+                self.hear(state, news, now);
+            }
+            self.shared.show();
+        }
+        if std::mem::take(&mut self.settings_changed) {
+            return Ok(Task::SaveSettings);
+        }
+        let connection = state.settings.connection();
+        if connection != self.connection || state.check_proxies {
+            state.check_proxies = false;
+            return Ok(Task::Connect(connection));
+        }
+        let next_check = self.market.next_check();
+        if next_check.is_some_and(|at| at <= now) {
+            return Ok(Task::CheckProxies);
+        }
+        // Without a connection they have to wait for one, and it will be announced.
+        if let Some(load) = self.icons.is_due(now).then(|| self.market.icons()).flatten() {
+            return Ok(Task::Icons(load));
+        }
+        if self.leagues.is_due(now) {
+            return Ok(Task::Leagues);
+        }
+        let next_icons = self.icons.at.filter(|at| *at > now);
+        let mut wait_until = self.leagues.at.into_iter().chain(next_check).chain(next_icons).min();
+        let mut limited_until = None;
+        // The saved league may be over, so the list comes first, unless it does not load.
+        if !state.settings.league.is_empty() && (!self.leagues_asked || self.leagues.has_failed()) {
+            if self.rates.are_due(state, now) {
+                return Ok(Task::Rates(state.settings.league.clone()));
+            }
+            // Another league was chosen and this one again, before anybody has looked.
+            if let Some(rates) = self.rates.known(&state.settings.league).filter(|_| state.rates.is_none()) {
+                state.set_rates(rates);
+            }
+            if let Some(id) = self.queue.next(state, now) {
+                return Ok(Task::Price(id));
+            }
+            limited_until = self.queue.free_at(state);
+            wait_until = wait_until.into_iter().chain(limited_until).chain(self.rates.next_try()).min();
+        }
+        if self.queue.rest(state, limited_until) {
+            self.shared.show();
+        }
+        Err(wait_until)
+    }
+
+    fn hear(&mut self, state: &mut State, news: News, now: Instant) {
+        match news {
+            News::Answer { number, answer } => {
+                self.queue.hear(state, number, answer, now);
+                state.network = self.market.network();
+            }
+            News::Rates { league, answer } => self.rates.hear(state, &league, *answer, now),
+            News::Leagues(answer) => self.hear_leagues(state, answer, now),
+            News::Pictures(true) => self.icons.at = None,
+            News::Pictures(false) => self.icons.fails(now),
+            News::Network => {
+                state.network = self.market.network();
+                // Whatever the queue is waiting for, another address may be free. The pause after a failure is
+                // kept all the same.
+                self.queue.look_for_addresses();
+                let working = || state.network.routes.iter().filter(|r| r.health == Health::Works);
+                let (connected, proxies_work) = (working().next().is_some(), working().any(|r| !r.source.is_empty()));
+                if connected && !self.connected || proxies_work && !self.proxies_work {
+                    self.skip_pauses(now);
+                }
+                (self.connected, self.proxies_work) = (connected, proxies_work);
+            }
+        }
+    }
+
+    /// There is a new connection, so what has failed before may work now.
+    fn skip_pauses(&mut self, now: Instant) {
+        self.leagues.start_over(now);
+        self.rates.skip_pause(now);
+    }
+
+    fn hear_leagues(&mut self, state: &mut State, answer: Result<Vec<String>, TradeError>, now: Instant) {
+        self.leagues_asked = false;
+        let refused = matches!(answer, Err(TradeError::Refused(_)));
+        let problem = match answer {
+            Ok(leagues) if !leagues.is_empty() => {
+                self.settings_changed |= choose_league(state, leagues);
+                return;
+            }
+            Ok(_) => "trade has no leagues right now".into(),
+            Err(TradeError::Limited(until)) => {
+                self.leagues.at = Some(until);
+                return;
+            }
+            Err(TradeError::Temporary(text) | TradeError::Rejected(text) | TradeError::Refused(text)) => text,
+        };
+        // Refused requests are counted, so the next one is sent much later.
+        let failed = if refused { Retry::fails_badly } else { Retry::fails };
+        failed(&mut self.leagues, now);
+        if state.settings.league.is_empty() {
+            state.trade_problem = Some(format!("Could not load the leagues: {problem}"));
+        }
+    }
+
+    fn perform(&mut self, task: Task) {
+        match task {
+            Task::Price(id) => {
+                let request = {
+                    let mut state = self.shared.lock();
+                    let rates = self.rates.known(&state.settings.league);
+                    self.queue.price(&mut state, &mut self.market, id, rates.as_ref())
+                };
+                if let Some((number, call)) = request {
+                    self.send(call, move |answer| News::Answer { number, answer });
+                }
+            }
+            Task::Rates(league) => {
+                let call = self.market.rates(&league);
+                self.send(call, move |answer| News::Rates { league, answer: Box::new(answer) });
+            }
+            Task::Leagues => {
+                (self.leagues.at, self.leagues_asked) = (None, true);
+                let call = self.market.leagues();
+                self.send(call, News::Leagues);
+            }
+            Task::SaveSettings => {
+                let shared = self.shared.clone();
+                (self.run)(Box::new(move || drop(shared.save_settings()))); // not worth a message: it will be detected again
+            }
+            Task::Connect(connection) => {
+                if self.connection == connection {
+                    self.market.check_all();
+                } else {
+                    self.market.connect(&connection);
+                    self.connection = connection;
+                }
+                // Whatever the queue is waiting for, a new address does not have to.
+                self.queue.forget_failures();
+                self.skip_pauses(Instant::now());
+                self.shared.lock().trade_problem = None;
+                self.shared.tell(News::Network);
+            }
+            Task::Icons(load) => {
+                self.icons.at = None;
+                let shared = self.shared.clone();
+                (self.run)(Box::new(move || {
+                    let (icons, complete) = load(&|name| pictures::picture(name).is_some());
+                    pictures::keep(icons);
+                    pictures::stop_waiting();
+                    shared.tell(News::Pictures(complete));
+                }));
+            }
+            Task::CheckProxies => {
+                for check in self.market.checks() {
+                    let shared = self.shared.clone();
+                    (self.run)(Box::new(move || {
+                        check();
+                        shared.tell(News::Network);
+                    }));
+                }
+                self.shared.tell(News::Network);
+            }
+        }
+        self.shared.show();
+    }
+}

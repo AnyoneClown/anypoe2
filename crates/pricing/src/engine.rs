@@ -1,0 +1,333 @@
+//! Prices an item: asks the market as little as possible and remembers what it has answered.
+//!
+//! The engine itself sends nothing and waits for nothing. It works with what it knows, and tells what is
+//! missing. Whoever uses it asks the market, passes the answer on and tries again. So the questions about
+//! many items can be on their way at the same time.
+
+use super::estimate::{estimate, Estimate, ENOUGH};
+use super::query::{steps, QuerySpec};
+use super::question::{Answer, Question};
+use item::{Item, Limits, Measure};
+use settings::{ListedWithin, ListingStatus, Settings};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use trade::{search_page_url, Listing, Rates, SearchResult, TradeError};
+
+/// This many sellers of items that are not worse tell more than any number of weaker ones. Items with
+/// modifiers of their own differ so much that a few of the closest weaker ones are enough too.
+const FEW: usize = 3;
+/// Found listings are considered current for this long.
+pub const CACHE_TIME: Duration = Duration::from_secs(600);
+/// A search this old may have been forgotten by trade.
+const MAY_BE_FORGOTTEN: Duration = Duration::from_secs(5);
+const PAGE: usize = 10;
+/// The most listings to download from one search.
+const MAX_FETCHED: usize = 40;
+
+#[derive(Clone, Debug)]
+pub struct PriceResult {
+    pub spec: QuerySpec,
+    /// What an item needs in order not to be weaker than the priced one.
+    pub own: Limits,
+    /// The same search on the trade site.
+    pub url: String,
+    /// How many such listings there are; `None` when the answer came from a wider search.
+    pub total: Option<u64>,
+    pub estimate: Estimate,
+    /// How weak the listings may be: the step of `QuerySpec::steps` that gave this result.
+    pub stage: usize,
+    /// Every suitable listing downloaded, also those the estimate leaves out: other settings or newer
+    /// rates may need them.
+    pub listings: Vec<Arc<Listing>>,
+    /// When the listings were found; an answer from the cache is older than the question.
+    pub found_at: Instant,
+}
+
+impl PriceResult {
+    /// How many modifiers of the priced tablet matter, and how many of these the listings have to have.
+    pub fn mods(&self) -> (usize, usize) {
+        (self.own.iter().filter(|(measure, _)| measure.is_modifier()).count(), self.spec.needed_mods())
+    }
+
+    /// The same listings under other price settings: needs no requests.
+    pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
+        self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage);
+    }
+}
+
+/// The price depends on something that is not known yet.
+#[derive(Debug)]
+pub struct Unfinished {
+    /// What the market has to be asked. `None`: only the rates of the currencies are missing.
+    pub question: Option<Question>,
+    /// What the steps that did finish have found.
+    pub so_far: Option<Box<PriceResult>>,
+}
+
+/// One seller has put up so many items that the others are not visible behind them.
+fn is_flooded(listings: &[Arc<Listing>]) -> bool {
+    let sellers: HashSet<&str> = listings.iter().map(|l| l.seller.as_str()).collect();
+    listings.len() >= PAGE && sellers.len() * 4 <= listings.len()
+}
+
+struct Cached {
+    /// Tells it from every other search.
+    number: u64,
+    spec: QuerySpec,
+    one_per_seller: bool,
+    search: SearchResult,
+    listings: Vec<Arc<Listing>>,
+    fetched: usize,
+    at: Instant,
+    /// Asked for once more, because trade had forgotten the first one.
+    repeated: bool,
+}
+
+impl Cached {
+    fn suitable(&self, spec: &QuerySpec) -> Vec<Arc<Listing>> {
+        self.listings.iter().filter(|l| spec.matches(l)).cloned().collect()
+    }
+
+    /// The listings that have not been downloaded yet.
+    fn left(&self) -> &[String] {
+        &self.search.ids[self.fetched..]
+    }
+
+    fn next_page(&self) -> Question {
+        let left = self.left();
+        Question::Page { search_id: self.search.id.clone(), ids: left[..left.len().min(PAGE)].to_vec(), number: self.number }
+    }
+
+    /// All listings the search has found are here, so a narrower one cannot find anything else.
+    fn is_complete(&self) -> bool {
+        !self.one_per_seller && self.fetched == self.search.ids.len() && self.search.total <= self.fetched as u64
+    }
+
+    /// What this narrower search would find may be here already. With one listing per seller it may not:
+    /// a cheaper unsuitable listing may hide a suitable one.
+    fn includes(&self, spec: &QuerySpec) -> bool {
+        !self.one_per_seller && self.spec.covers(spec)
+    }
+}
+
+/// Everything one item is priced with.
+#[derive(Clone, Copy)]
+struct Job<'a> {
+    settings: &'a Settings,
+    rates: Option<&'a Rates>,
+    /// What an item needs in order not to be weaker than the priced one.
+    own: &'a [(Measure, i32)],
+    /// The listings of such items, when there are too few of them. A wider search shows the
+    /// cheapest first, so it may not reach them.
+    equal: &'a [Arc<Listing>],
+}
+
+/// The league and the kind of listings that are searched for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Context {
+    pub(super) league: String,
+    kind: (ListingStatus, ListedWithin),
+}
+
+impl Context {
+    fn new(settings: &Settings) -> Self {
+        Self { league: settings.league.clone(), kind: (settings.listing_status, settings.listed_within) }
+    }
+}
+
+/// Everything the market has told so far.
+#[derive(Default)]
+pub struct Engine {
+    cache: Vec<Cached>,
+    /// What the cache was collected for.
+    context: Option<Context>,
+    /// Searches that trade has forgotten. They are asked for once more, but not for ever.
+    forgotten: Vec<QuerySpec>,
+    last_number: u64,
+}
+
+impl Engine {
+    /// `custom` are limits chosen by hand; they are used as they are, without widening. Without `rates`
+    /// nothing can be concluded from what the market answers, but the first questions do not depend on them.
+    ///
+    /// Everything already found stays in the cache, so after every answer the same call continues from
+    /// where it stopped.
+    pub fn price(
+        &mut self,
+        item: &Item,
+        custom: Option<&[(Measure, i32)]>,
+        settings: &Settings,
+        rates: Option<&Rates>,
+    ) -> Result<PriceResult, Unfinished> {
+        let context = Context::new(settings);
+        if self.context.as_ref() != Some(&context) {
+            self.cache.clear();
+            self.forgotten.clear();
+            self.context = Some(context);
+        }
+        self.cache.retain(|c| c.at.elapsed() < CACHE_TIME);
+
+        let steps = steps(item, custom, settings);
+        // Limits chosen by hand tell what counts, but not how good the item itself is.
+        let own: Limits = item.measures().into_iter().filter(|(measure, _)| steps[0].limit(*measure).is_some()).collect();
+        let job = Job { settings, rates, own: &own, equal: &[] };
+        let mut best = self.run(&steps[0], 0, job).map_err(|question| Unfinished { question, so_far: None })?;
+        let sample = settings.sample as usize;
+        if steps[0].is_unfiltered() || best.estimate.usable() >= sample.min(FEW) {
+            return Ok(best);
+        }
+        let equal = best.listings.clone();
+        let job = Job { equal: &equal, ..job };
+        for (stage, spec) in steps.iter().enumerate().skip(1) {
+            match self.run(spec, stage, job) {
+                Ok(result) if result.estimate.usable() > best.estimate.usable() => best = result,
+                Ok(_) => {}
+                Err(question) => return Err(Unfinished { question, so_far: Some(Box::new(best)) }),
+            }
+            if best.estimate.usable() >= sample.min(if item.has_own_modifiers() { FEW } else { ENOUGH }) {
+                break;
+            }
+        }
+        Ok(best)
+    }
+
+    fn run(&self, spec: &QuerySpec, stage: usize, job: Job) -> Result<PriceResult, Option<Question>> {
+        let known_flood = self.cache.iter().any(|c| c.one_per_seller && c.spec == *spec);
+        if !known_flood {
+            let (result, flooded) = self.sample(spec, false, stage, job)?;
+            if !flooded {
+                return Ok(result);
+            }
+        }
+        Ok(self.sample(spec, true, stage, job)?.0)
+    }
+
+    /// Collects listings until the sample is full. The flag tells that one seller has taken all
+    /// the places and there are more listings behind them.
+    fn sample(&self, spec: &QuerySpec, one_per_seller: bool, stage: usize, job: Job) -> Result<(PriceResult, bool), Option<Question>> {
+        let settings = job.settings;
+        let known = self.cache.iter().find(|c| c.one_per_seller == one_per_seller && c.spec == *spec);
+        let mut wider = self.cache.iter().filter(|c| c.includes(spec));
+        let search = || Question::Search {
+            query: spec.to_json(settings, one_per_seller),
+            spec: Box::new(spec.clone()),
+            one_per_seller,
+            context: Context::new(settings),
+        };
+        let Some(rates) = job.rates else {
+            // Only what is needed whatever the rates are.
+            return Err(match known {
+                None if wider.next().is_none() => Some(search()),
+                Some(cached) if cached.fetched == 0 && !cached.left().is_empty() => Some(cached.next_page()),
+                _ => None,
+            });
+        };
+        let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: Instant| {
+            let new = job.equal.iter().filter(|l| !suitable.contains(l)).cloned().collect::<Vec<_>>();
+            let listings = [suitable, new].concat();
+            PriceResult {
+                spec: spec.clone(),
+                own: job.own.to_vec(),
+                url: search_page_url(&settings.league, &spec.to_json(settings, false)),
+                total,
+                estimate: estimate(&listings, job.own, rates, settings, stage),
+                stage,
+                listings,
+                found_at,
+            }
+        };
+        // The equal ones from the strict search are not the cheapest here, so they do not count
+        // when it is decided whether enough of the cheapest listings are known.
+        let judge = |suitable: &[Arc<Listing>]| estimate(suitable, job.own, rates, settings, stage);
+        let sample = settings.sample as usize;
+
+        let Some(cached) = known else {
+            // Listings come cheapest first, so if there are enough suitable ones among those already
+            // downloaded for a wider search, they are the cheapest suitable ones and no new search is
+            // needed.
+            for c in wider {
+                let suitable = c.suitable(spec);
+                if judge(&suitable).is_settled(sample) || c.is_complete() {
+                    return Ok((finish(suitable, None, c.at), false));
+                }
+            }
+            return Err(Some(search()));
+        };
+        let suitable = cached.suitable(spec);
+        let found = judge(&suitable);
+        let more = !cached.left().is_empty();
+        let flooded = !one_per_seller && more && is_flooded(&suitable);
+        if more && !found.is_settled(sample) && cached.fetched < MAX_FETCHED && !flooded {
+            return Err(Some(cached.next_page()));
+        }
+        let short = found.usable() < sample;
+        Ok((finish(suitable, Some(cached.search.total), cached.at), flooded && short))
+    }
+
+    /// Remembers what the market has answered.
+    pub fn learn(&mut self, question: Question, answer: Answer) {
+        match (question, answer) {
+            // The player may have chosen another league since the question was asked.
+            (Question::Search { spec, one_per_seller, context, .. }, Answer::Search(search)) if self.context.as_ref() == Some(&context) => {
+                self.last_number += 1;
+                let repeated = self.forgotten.contains(&spec);
+                self.forgotten.retain(|forgotten| *forgotten != *spec);
+                self.cache.push(Cached {
+                    number: self.last_number,
+                    spec: *spec,
+                    one_per_seller,
+                    search,
+                    listings: Vec::new(),
+                    fetched: 0,
+                    at: Instant::now(),
+                    repeated,
+                });
+            }
+            (Question::Page { number, ids, .. }, Answer::Page(listings)) => {
+                if let Some(cached) = self.cache.iter_mut().find(|c| c.number == number) {
+                    cached.listings.extend(listings.into_iter().map(Arc::new));
+                    cached.fetched += ids.len();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The market did not answer. Returns whether there is no harm in it, and the item only has to be priced
+    /// again: trade forgets searches after a while, so an old one may just need repeating.
+    pub fn is_harmless(&mut self, question: &Question, error: &TradeError) -> bool {
+        let (Question::Page { number, .. }, TradeError::Rejected(_)) = (question, error) else { return false };
+        // It is not in the cache any more if it got too old in the meantime.
+        let Some(index) = self.cache.iter().position(|c| c.number == *number) else { return true };
+        let cached = self.cache.remove(index);
+        let is_old = cached.fetched > 0 || cached.at.elapsed() >= MAY_BE_FORGOTTEN;
+        if !is_old || cached.repeated {
+            return false;
+        }
+        self.forgotten.push(cached.spec);
+        true
+    }
+
+    /// Whether the answer to `asked` may answer `question` too, so that it is better to wait for it.
+    pub fn may_answer(&self, asked: &Question, question: &Question) -> bool {
+        match (asked, question) {
+            (Question::Page { number, .. }, Question::Page { number: other, .. }) => number == other,
+            (Question::Page { number, .. }, Question::Search { spec, .. }) => {
+                self.cache.iter().any(|c| c.number == *number && c.includes(spec))
+            }
+            (Question::Search { context: old, .. }, Question::Search { context, .. }) if old != context => false,
+            (Question::Search { spec: wider, one_per_seller, .. }, Question::Search { spec, one_per_seller: other, .. }) => {
+                if *one_per_seller {
+                    other == one_per_seller && wider == spec
+                } else {
+                    wider.covers(spec)
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

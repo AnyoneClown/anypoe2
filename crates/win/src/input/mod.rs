@@ -1,0 +1,290 @@
+//! Hotkeys and copying the item under the cursor. All of it runs in one thread of its own.
+//!
+//! The thread itself is here: its messages, its timers and what it takes from the settings. What the hotkeys
+//! do is in `hotkeys`, and what becomes of a press on an item in `copy`.
+
+mod copy;
+mod hotkeys;
+mod keys;
+
+use super::clipboard::KeptText;
+use super::game::{client_rect, find_game, game_is_active};
+use super::prices::{is_wheel, Prices};
+use super::tip::TipWindow;
+use super::{panel, wide};
+use app::{Added, Shared};
+use hotkeys::read_hotkeys;
+use marks::{Copying, Point, Tabs, Tip};
+use settings::hotkey::{key_code, Hotkey};
+use settings::Command;
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::Arc;
+use std::time::Instant;
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+use windows_sys::Win32::System::DataExchange::AddClipboardFormatListener;
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+const MSG_SETTINGS: u32 = WM_APP + 1;
+const MSG_FOREGROUND: u32 = WM_APP + 2;
+const MSG_CHANGED: u32 = WM_APP + 3;
+const TIMER_TICK: usize = 1;
+const TIMER_COPY: usize = 2;
+const TIMER_PRICES: usize = 3;
+const TIMER_TIP: usize = 4;
+/// The change of the active window arrives as an event, and this is only a safety net. It also notices
+/// that the game has got another size.
+const TICK_MS: u32 = 1000;
+/// How often the prices over the items follow the keys, while it matters what is open.
+const PRICES_MS: u32 = 30;
+/// How often the answer beside the cursor looks whether it is time to go.
+const TIP_MS: u32 = 100;
+
+static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
+/// The input thread has been told about a change, and has not looked at it yet.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Tells the input thread to read the settings again.
+pub fn settings_changed() {
+    unsafe { PostThreadMessageW(INPUT_THREAD.load(SeqCst), MSG_SETTINGS, 0, 0) };
+}
+
+/// Tells the input thread that there may be something new to show. However many changes there are, one
+/// message is enough until it is read.
+fn state_changed() {
+    if !CHANGED.swap(true, SeqCst) {
+        let sent = unsafe { PostThreadMessageW(INPUT_THREAD.load(SeqCst), MSG_CHANGED, 0, 0) };
+        CHANGED.fetch_and(sent != 0, SeqCst);
+    }
+}
+
+struct Input {
+    shared: Arc<Shared>,
+    /// A window no one sees: it receives the timers and the news about the clipboard.
+    window: HWND,
+    options: Options,
+    /// Which of the commands have their hotkey right now.
+    registered: [bool; Command::ALL.len()],
+    was_active: bool,
+    front: isize,
+    /// How many more times to put the panel in front of the active window. Once is not enough:
+    /// Windows reports the change before it has finished arranging the windows.
+    raises_left: u8,
+    /// The presses of the hotkey, and what the game has answered so far.
+    copying: Copying,
+    /// The last item it has answered with.
+    added: Option<Added>,
+    /// What was on the clipboard before the first of them.
+    kept: KeptText,
+    /// Everything has been hidden since the last press, so nothing that it brings may show itself.
+    dismissed: bool,
+    /// The prices were hidden at the last press, so the player could not see that of the item.
+    was_hidden: bool,
+    /// The prices over the items, and whether their timer is running.
+    prices: Prices,
+    following: bool,
+    /// The answer to the last press, where no price over the item can be one.
+    tip: TipWindow,
+    /// The player knows already that the chosen kind of the stash tab is wrong,
+    warned_about_tab: bool,
+    /// and that another program has taken the main hotkey.
+    warned_about_hotkey: bool,
+}
+
+/// What the input thread needs from the settings.
+#[derive(Default)]
+struct Options {
+    hotkeys: [Option<Hotkey>; Command::ALL.len()],
+    restore_clipboard: bool,
+    price_marks: bool,
+}
+
+/// The message loop: catches the hotkeys while the game is active.
+pub fn run_input(shared: Arc<Shared>) {
+    unsafe {
+        INPUT_THREAD.store(GetCurrentThreadId(), SeqCst);
+        // Opening the browser needs it.
+        CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let (class, name) = (wide("STATIC"), wide("Waystone Pricer input"));
+        let window = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, null_mut(), null_mut(), null());
+        AddClipboardFormatListener(window);
+        SetTimer(window, TIMER_TICK, TICK_MS, None);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
+
+        let mut input = Input {
+            shared,
+            window,
+            options: Options::default(),
+            registered: [false; Command::ALL.len()],
+            was_active: false,
+            front: 0,
+            raises_left: 0,
+            copying: Copying::default(),
+            added: None,
+            kept: KeptText::default(),
+            dismissed: false,
+            was_hidden: false,
+            prices: Prices::new(),
+            following: false,
+            tip: TipWindow::new(),
+            warned_about_tab: false,
+            warned_about_hotkey: false,
+        };
+        input.read_settings();
+        input.on_foreground();
+        input.shared.watch(state_changed);
+
+        let mut message: MSG = std::mem::zeroed();
+        while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+            match (message.message, message.wParam) {
+                (WM_HOTKEY, id) if id < Command::ALL.len() => input.on_hotkey(Command::ALL[id]),
+                (WM_CLIPBOARDUPDATE, _) => input.on_clipboard(),
+                (WM_TIMER, TIMER_COPY) => input.finish_copying(),
+                (WM_TIMER, TIMER_TICK) => input.on_foreground(),
+                (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
+                (WM_TIMER, TIMER_TIP) => input.update_tip(),
+                (WM_INPUT, _) => {
+                    input.on_mouse(message.lParam);
+                    DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
+                }
+                (MSG_FOREGROUND, _) => input.on_foreground(),
+                (MSG_SETTINGS, _) => input.read_settings(),
+                (MSG_CHANGED, _) => input.on_change(),
+                _ => drop(DispatchMessageW(&message)),
+            }
+        }
+    }
+}
+
+/// Only passes the event on, because this is called in the middle of someone else's code.
+unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    PostThreadMessageW(INPUT_THREAD.load(SeqCst), MSG_FOREGROUND, 0, 0);
+}
+
+impl Input {
+    fn read_settings(&mut self) {
+        self.release_hotkeys();
+        let state = self.shared.lock();
+        let s = &state.settings;
+        let options = Options { hotkeys: read_hotkeys(s), restore_clipboard: s.restore_clipboard, price_marks: s.price_marks };
+        self.warned_about_hotkey &= options.hotkeys == self.options.hotkeys;
+        self.options = options;
+        let inventory_key = key_code(&s.inventory_key).unwrap_or(b'I' as u32);
+        let tabs = Tabs::of(s);
+        drop(state);
+        self.prices.set_options(inventory_key, tabs);
+        self.warned_about_tab = false;
+        if !self.options.price_marks {
+            self.prices.marks.clear();
+        }
+        self.update_prices(game_is_active());
+        self.update_hotkeys(game_is_active());
+    }
+
+    fn on_foreground(&mut self) {
+        // Everything is looked at here. If the message about a change has got lost, the next one is sent again.
+        CHANGED.store(false, SeqCst);
+        let active = game_is_active();
+        let front = unsafe { GetForegroundWindow() };
+        self.update_hotkeys(active);
+        if std::mem::replace(&mut self.front, front as isize) != front as isize {
+            self.raises_left = 2;
+        }
+        if self.raises_left > 0 {
+            self.raises_left -= 1;
+            panel::update_z_order();
+        }
+
+        if active && !self.was_active {
+            self.prices.on_return();
+        }
+        self.was_active = active;
+
+        let game = find_game();
+        let found = game.is_some();
+        if !found {
+            self.prices.marks.clear();
+        } else if let Some(game) = game.and_then(client_rect).filter(|_| active) {
+            panel::stand(&game);
+        }
+        self.follow_panel();
+        self.update_prices(active);
+        self.update_tip();
+        let mut state = self.shared.lock();
+        if state.game_found != found {
+            state.game_found = found;
+            state.game_problem = None; // it was that of the game that is not running any more
+            drop(state);
+            self.shared.changed();
+        }
+    }
+
+    /// Shows what is new at once. The timers would do it too, but later.
+    fn on_change(&mut self) {
+        CHANGED.store(false, SeqCst);
+        if self.following {
+            self.prices.update(&self.shared);
+        }
+        self.update_tip();
+    }
+
+    // ---------- answers beside the cursor ----------
+
+    fn say(&mut self, words: &str, point: Point) {
+        self.show_tip(Tip::words(point, words, Instant::now()));
+    }
+
+    fn show_tip(&mut self, tip: Tip) {
+        self.tip.set(tip);
+        unsafe { SetTimer(self.window, TIMER_TIP, TIP_MS, None) };
+        self.update_tip();
+    }
+
+    fn update_tip(&mut self) {
+        if !game_is_active() {
+            self.tip.hide();
+        } else if self.tip.update(&self.shared) {
+            return;
+        }
+        unsafe { KillTimer(self.window, TIMER_TIP) };
+    }
+
+    // ---------- prices over the items ----------
+
+    /// Shows or hides the prices. The keys are followed only while it matters what is open.
+    fn update_prices(&mut self, active: bool) {
+        let follow = active && self.prices.marks.needs_keys();
+        if follow != std::mem::replace(&mut self.following, follow) {
+            if follow {
+                self.prices.forget_keys();
+                unsafe { SetTimer(self.window, TIMER_PRICES, PRICES_MS, None) };
+            } else {
+                unsafe { KillTimer(self.window, TIMER_PRICES) };
+            }
+        }
+        if follow {
+            self.prices.update(&self.shared);
+        } else {
+            self.prices.hide();
+        }
+        self.prices.listen_to_wheel(self.window, follow);
+    }
+
+    fn on_mouse(&mut self, data: LPARAM) {
+        if self.following && is_wheel(data) && game_is_active() {
+            self.prices.on_wheel();
+            self.update_prices(true);
+        }
+    }
+
+    fn follow_prices(&mut self) {
+        let active = game_is_active();
+        if active && self.following {
+            self.prices.follow();
+        }
+        self.update_prices(active);
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "pictures"
+description = "The pictures of the currencies and tablets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+trade.workspace = true
+epaint.workspace = true
+png.workspace = true

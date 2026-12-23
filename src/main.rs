@@ -1,11 +1,14 @@
+//! Starts everything: the window, the thread that reads the keys, and the one that prices the items.
+
 #![windows_subsystem = "windows"]
 
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use settings::Settings;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
-use waystone_pricer::{app, item, pictures, settings::Settings, ui::App, win};
+use ui::App;
 
 const TITLE: &str = "Waystone Pricer";
 
@@ -37,7 +40,8 @@ fn main() -> ExitCode {
                 win::attach_panel(handle.hwnd.get(), &settings);
             }
             let shared = app::Shared::new(settings);
-            let app = App::new(shared.clone(), &cc.egui_ctx);
+            shared.save_with(Settings::save);
+            let app = App::new(shared.clone(), &cc.egui_ctx, win::Windows);
             let _ = saved_pictures.join(); // the first frame is drawn with them
             let input = shared.clone();
             thread::spawn(move || win::run_input(input));

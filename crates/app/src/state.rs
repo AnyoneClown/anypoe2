@@ -1,0 +1,301 @@
+//! The list of items and everything that can be done with it.
+
+use super::entry::{count, Entry, Status};
+use super::worker::News;
+use item::{self, Limits};
+use net::Network;
+use settings::Settings;
+use std::cmp::Reverse;
+use std::time::Instant;
+use trade::Rates;
+
+/// A message in the footer that disappears by itself.
+#[derive(Clone)]
+pub struct Notice {
+    pub text: String,
+    pub at: Instant,
+}
+
+impl Notice {
+    fn new(text: String) -> Option<Self> {
+        Some(Self { text, at: Instant::now() })
+    }
+}
+
+/// What has become of a text copied in the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Added {
+    pub id: u64,
+    pub before: Before,
+}
+
+/// What was known about the item until then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Before {
+    /// It was not in the list.
+    New,
+    /// It was being priced for the first time, or its answer had only just come.
+    Waiting,
+    /// It had a price, or a reason why there is none.
+    Answered,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// Newest first. The list shows them in another order; see `shown`.
+    pub entries: Vec<Entry>,
+    /// The rows from top to bottom. Only the player moves them: an answer of trade never does. Removed
+    /// items keep their places for as long as they can be brought back.
+    order: Vec<u64>,
+    /// The item the details are about: the one picked or added last. It may have been removed since.
+    pub selected: Option<u64>,
+    /// Grows whenever the player picks or adds an item: only then the list may scroll to it.
+    pub picks: u64,
+    pub settings: Settings,
+    pub leagues: Vec<String>,
+    pub rates: Option<Rates>,
+    /// The addresses requests are sent from, and how much of their limits is used up.
+    pub network: Network,
+    /// All proxies must be checked again.
+    pub(super) check_proxies: bool,
+    /// What the pricing thread has not looked at yet.
+    pub(super) news: Vec<News>,
+    /// Until when the queue waits for the trade limit.
+    pub waiting_until: Option<Instant>,
+    pub notice: Option<Notice>,
+    /// The same about what the last Clear or Remove took away. While it is there, that can be undone.
+    pub removal: Option<Notice>,
+    /// What does not work right now; shown until it is fixed.
+    pub game_problem: Option<String>,
+    pub hotkey_problem: Option<String>,
+    pub trade_problem: Option<String>,
+    pub game_found: bool,
+    removed: Vec<Entry>,
+    next_id: u64,
+}
+
+impl State {
+    pub fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Notice::new(text.into());
+    }
+
+    /// There always is one, unless the list is empty.
+    pub fn selected(&self) -> Option<&Entry> {
+        self.find(self.selected?)
+    }
+
+    /// Selects an item and brings it into sight.
+    pub fn pick(&mut self, id: u64) {
+        self.selected = Some(id);
+        self.picks += 1;
+    }
+
+    pub fn find(&self, id: u64) -> Option<&Entry> {
+        Some(&self.entries[place(&self.entries, id)?])
+    }
+
+    /// An item to write to, and what its price depends on.
+    pub(super) fn entry(&mut self, id: u64) -> Option<(&mut Entry, &Settings, Rates)> {
+        let place = place(&self.entries, id)?;
+        Some((&mut self.entries[place], &self.settings, self.rates.unwrap_or_default()))
+    }
+
+    /// The items in the order the list shows them: what is added comes on top, and nothing else moves.
+    pub fn shown(&self) -> Vec<&Entry> {
+        self.order.iter().filter_map(|id| self.find(*id)).collect()
+    }
+
+    /// Puts every kind together, the dearest first: the waystones by tier, then the tablets by name.
+    /// What is added afterwards comes on top again.
+    pub fn arrange(&mut self) {
+        let rank = |e: &Entry| {
+            // A tier is a number to go down from, and a type is just a name.
+            let kind = (Reverse(e.item.waystone().map_or(0, |w| w.tier)), e.item.group());
+            // Those that are still being priced come first, and those that cannot be priced last.
+            let answer = match e.price_ex() {
+                None if e.is_queued() => 0,
+                Some(_) => 1,
+                None => 2,
+            };
+            (kind, answer)
+        };
+        let price = |e: &Entry| e.price_ex().unwrap_or(0.0);
+        let mut all: Vec<&Entry> = self.entries.iter().chain(&self.removed).collect();
+        all.sort_by(|a, b| rank(a).cmp(&rank(b)).then(price(b).total_cmp(&price(a))).then(b.id.cmp(&a.id)));
+        self.order = all.into_iter().map(|e| e.id).collect();
+    }
+
+    /// Adds an item and selects it. The same item is not added twice, but its price is refreshed
+    /// if it is no longer current. `None`: the text is neither a waystone nor a tablet.
+    pub fn take(&mut self, text: &str) -> Option<Added> {
+        let item = item::parse(text)?;
+        let known = self.entries.iter_mut().find(|e| e.item.identity == item.identity);
+        let added = if let Some(known) = known {
+            let added = Added { id: known.id, before: if known.is_answer_seen() { Before::Answered } else { Before::Waiting } };
+            known.item = item; // the price note may have changed
+            known.check_conditions(&self.settings);
+            if known.needs_search() {
+                known.queue();
+            }
+            added
+        } else {
+            self.next_id += 1;
+            self.entries.insert(0, Entry::new(self.next_id, item));
+            self.order.insert(0, self.next_id);
+            Added { id: self.next_id, before: Before::New }
+        };
+        self.pick(added.id);
+        Some(added)
+    }
+
+    /// The same for those who only need to know whether it was a waystone or a tablet.
+    pub fn add(&mut self, text: &str) -> bool {
+        self.take(text).is_some()
+    }
+
+    /// Prices one item again, with search limits chosen by hand if there are any.
+    pub fn search_again(&mut self, id: u64, custom: Option<Limits>) {
+        if let Some(place) = place(&self.entries, id) {
+            let entry = &mut self.entries[place];
+            if entry.custom != custom {
+                entry.custom = custom;
+                entry.left_out.clear();
+                entry.check_conditions(&self.settings);
+            }
+            entry.queue();
+        }
+    }
+
+    /// Queues the items whose price is old, outdated or was not found.
+    pub fn reprice(&mut self) {
+        for entry in self.entries.iter_mut().filter(|e| e.needs_search()) {
+            entry.queue();
+        }
+    }
+
+    /// Prices are recalculated at once from the listings already found. New searches are only made
+    /// after a change of league; otherwise it is up to the user, because the trade limit is small.
+    pub fn apply_settings(&mut self, settings: Settings) {
+        let old = std::mem::replace(&mut self.settings, settings);
+        if !self.settings.searches_like(&old) {
+            for entry in self.entries.iter_mut().chain(&mut self.removed) {
+                entry.follow_settings(&old, &self.settings);
+                entry.check_conditions(&self.settings);
+            }
+        }
+        if self.settings.league != old.league {
+            self.rates = None;
+            for entry in self.entries.iter_mut().chain(&mut self.removed) {
+                entry.forget_result();
+                entry.queue();
+            }
+            return;
+        }
+        self.estimate_again();
+    }
+
+    pub(super) fn set_rates(&mut self, rates: Rates) {
+        if self.rates.as_ref() == Some(&rates) {
+            return;
+        }
+        if rates.is_complete() && self.rates.as_ref().is_some_and(|old| !old.is_complete()) {
+            // Without the rates close listings looked useless, so weaker items were searched for.
+            // The close ones are usually still in the cache.
+            let loosened = |e: &&mut Entry| e.status == Status::Done && e.result.as_ref().is_some_and(|r| r.stage > 0);
+            self.entries.iter_mut().chain(&mut self.removed).filter(loosened).for_each(Entry::queue);
+        }
+        self.rates = Some(rates);
+        self.estimate_again();
+    }
+
+    fn estimate_again(&mut self) {
+        let rates = self.rates.unwrap_or_default();
+        for result in self.entries.iter_mut().chain(&mut self.removed).filter_map(|e| e.result.as_mut()) {
+            result.estimate_again(&rates, &self.settings);
+        }
+    }
+
+    /// Asks the pricing thread to check every proxy and to read the lists again.
+    pub fn check_proxies(&mut self) {
+        self.check_proxies = true;
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        let Some(index) = place(&self.entries, id) else { return };
+        if self.selected == Some(id) {
+            // The next item in the list, or the previous one at its end.
+            let shown = self.shown();
+            let place = shown.iter().position(|e| e.id == id).unwrap_or(0);
+            let neighbour = shown.get(place + 1).or(place.checked_sub(1).and_then(|i| shown.get(i)));
+            self.selected = neighbour.map(|e| e.id);
+        }
+        let entry = self.entries.remove(index);
+        self.removal = Notice::new(format!("Removed {}", entry.item.title()));
+        self.removed = vec![entry];
+        self.free_places();
+    }
+
+    pub fn clear(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        self.removed = std::mem::take(&mut self.entries);
+        self.removal = Notice::new(format!("Cleared {}", count(&self.removed)));
+        self.free_places();
+    }
+
+    /// Brings back what the last `remove` or `clear` took away, everything to its own place.
+    pub fn undo(&mut self) {
+        self.removal = None;
+        for mut entry in std::mem::take(&mut self.removed) {
+            if self.entries.iter().any(|e| e.item.identity == entry.item.identity) {
+                continue; // added again in the meantime
+            }
+            if entry.is_queued() {
+                entry.queue();
+            }
+            self.entries.push(entry);
+        }
+        self.entries.sort_by_key(|e| Reverse(e.id)); // newest first
+        self.free_places();
+        if self.selected().is_none() {
+            self.selected = self.shown().first().map(|e| e.id);
+        }
+    }
+
+    /// Too late to undo.
+    pub fn forget_removed(&mut self) {
+        self.removal = None;
+        self.removed.clear();
+        self.free_places();
+    }
+
+    /// An item that cannot come back needs no place in the list.
+    fn free_places(&mut self) {
+        let order = std::mem::take(&mut self.order);
+        self.order = order.into_iter().filter(|id| self.remembers(*id)).collect();
+    }
+
+    /// No price can be found right now, and it is not because of the limits of trade.
+    pub fn is_stuck(&self) -> bool {
+        self.trade_problem.is_some() || self.network.problem().is_some()
+    }
+
+    /// The item is in the list or can still be brought back.
+    pub fn remembers(&self, id: u64) -> bool {
+        [&self.entries, &self.removed].into_iter().any(|entries| place(entries, id).is_some())
+    }
+
+    /// How many of the items are priced and what they are worth together, in Exalted Orbs.
+    pub fn total(&self) -> (usize, f64) {
+        self.entries.iter().filter_map(Entry::price_ex).fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
+    }
+}
+
+/// Where the entry with this number is. The newest one, with the largest number, is always first.
+fn place(entries: &[Entry], id: u64) -> Option<usize> {
+    entries.binary_search_by(|e| id.cmp(&e.id)).ok()
+}
+
+#[cfg(test)]
+mod tests;

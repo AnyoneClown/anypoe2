@@ -1,0 +1,23 @@
+[package]
+name = "app"
+description = "The list of items and the thread that prices them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+item.workspace = true
+net.workspace = true
+pictures.workspace = true
+pricing.workspace = true
+settings.workspace = true
+trade.workspace = true
+
+[dev-dependencies]
+item = { workspace = true, features = ["testing"] }
+pricing = { workspace = true, features = ["testing"] }
+serde_json.workspace = true

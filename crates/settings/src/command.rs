@@ -1,0 +1,71 @@
+//! What the player can do with a key while the game is active.
+
+use super::Settings;
+
+/// A new one needs a field in [`Settings`] and a line in every `match` here, and the compiler asks for
+/// them. Nobody asks for its place in `ALL`, but without it there is no such hotkey. What it does is written
+/// in `on_hotkey` of `win`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Add,
+    Toggle,
+    Trade,
+    Clear,
+}
+
+impl Command {
+    /// In the order of the settings page.
+    pub const ALL: [Self; 4] = [Self::Add, Self::Toggle, Self::Trade, Self::Clear];
+
+    /// The title and the hint on the settings page.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Add => ("Add an item", "Prices the waystone or the tablet under the cursor"),
+            Self::Toggle => ("Show or hide the panel", "Together with the prices over the items"),
+            Self::Trade => ("Open the search on trade", "For the item selected in the list"),
+            Self::Clear => ("Clear the list", "It can be undone for a few seconds"),
+        }
+    }
+
+    /// The program is of no use without these, so they always have a hotkey. The others may have none.
+    pub fn is_needed(self) -> bool {
+        matches!(self, Self::Add | Self::Toggle)
+    }
+
+    pub fn hotkey(self, settings: &Settings) -> &String {
+        match self {
+            Self::Add => &settings.hotkey_add,
+            Self::Toggle => &settings.hotkey_toggle,
+            Self::Trade => &settings.hotkey_trade,
+            Self::Clear => &settings.hotkey_clear,
+        }
+    }
+
+    pub fn hotkey_mut(self, settings: &mut Settings) -> &mut String {
+        match self {
+            Self::Add => &mut settings.hotkey_add,
+            Self::Toggle => &mut settings.hotkey_toggle,
+            Self::Trade => &mut settings.hotkey_trade,
+            Self::Clear => &mut settings.hotkey_clear,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hotkey::Hotkey;
+
+    #[test]
+    fn every_command_has_a_hotkey_of_its_own() {
+        let mut settings = Settings::default();
+        for (number, command) in Command::ALL.into_iter().enumerate() {
+            assert_eq!(command as usize, number, "Windows knows it by this number");
+            assert_eq!(Hotkey::parse(command.hotkey(&settings)).is_ok(), command.is_needed(), "{command:?}");
+            *command.hotkey_mut(&mut settings) = format!("F{}", number + 5);
+        }
+        for (number, command) in Command::ALL.into_iter().enumerate() {
+            assert_eq!(*command.hotkey(&settings), format!("F{}", number + 5));
+        }
+    }
+}

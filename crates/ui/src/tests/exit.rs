@@ -1,0 +1,95 @@
+//! What is in the file of the settings when the program ends.
+
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::thread::sleep;
+
+/// A made-up disk. Every write takes this long, and the first ones fail.
+fn disk(screen: &Screen, slow: Duration, failures: usize) -> Arc<Mutex<Option<Settings>>> {
+    let (file, tries) = (Arc::new(Mutex::new(None)), AtomicUsize::new(0));
+    let written = file.clone();
+    screen.app.shared.save_with(move |settings| {
+        sleep(slow);
+        if tries.fetch_add(1, SeqCst) < failures {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        *written.lock().unwrap() = Some(settings.clone());
+        Ok(())
+    });
+    file
+}
+
+fn close(screen: &mut Screen) {
+    eframe::App::on_exit(&mut screen.app, None);
+}
+
+#[test]
+fn a_change_is_written_when_the_program_is_closed_right_after_it() {
+    for (slow, failures) in [(0, 0), (80, 0), (5, 4)] {
+        let mut screen = Screen::with_stones(Settings::default());
+        let file = disk(&screen, Duration::from_millis(slow), failures);
+        let change = |screen: &mut Screen, change: fn(&mut Settings)| screen.app.change_settings(change);
+        change(&mut screen, |s| s.undercut = 7);
+        change(&mut screen, |s| s.free_position = Some([1, 2]));
+        screen.app.apply(&screen.context.clone(), Action::CloseDetails);
+        change(&mut screen, |s| s.opacity = 70);
+        if failures > 0 {
+            // None of the four threads has managed to write anything.
+            sleep(Duration::from_millis(200));
+            assert_eq!(*file.lock().unwrap(), None);
+        }
+        close(&mut screen);
+        let saved = file.lock().unwrap().clone().expect("nothing is written");
+        assert_eq!(saved, screen.state().settings, "{slow} ms, {failures} failures");
+        assert_eq!((saved.undercut, saved.opacity, saved.free_position, saved.details_open), (7, 70, Some([1, 2]), false));
+    }
+}
+
+#[test]
+fn threads_that_save_late_do_not_bring_an_older_change_back() {
+    for round in 0..150 {
+        let mut screen = Screen::new(Settings::default());
+        let file = disk(&screen, Duration::from_micros(round % 5 * 150), 0);
+        for undercut in 1..8 {
+            screen.app.change_settings(|s| s.undercut = undercut);
+            screen.app.shared.show_details(undercut % 2 == 0);
+            if undercut as u64 == round % 9 {
+                sleep(Duration::from_micros(200));
+            }
+        }
+        close(&mut screen);
+        let at_exit = file.lock().unwrap().clone().unwrap();
+        assert_eq!(at_exit, screen.state().settings);
+        sleep(Duration::from_millis(3));
+        assert_eq!(*file.lock().unwrap(), Some(at_exit), "round {round}");
+    }
+}
+
+/// The thread that writes tells about it, and nothing else draws the panel.
+#[test]
+fn a_failure_to_write_is_told_without_another_change() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let _file = disk(&screen, Duration::from_millis(20), usize::MAX);
+    let (told, heard) = std::sync::mpsc::channel();
+    screen.app.shared.watch(move || {
+        let _ = told.send(());
+    });
+    screen.app.change_settings(|s| s.undercut = 7);
+    while !screen.sees("The settings could not be saved: permission denied") {
+        heard.recv_timeout(Duration::from_secs(5)).expect("the panel is not drawn again");
+        screen.frame(Vec::new());
+    }
+    assert_eq!(screen.state().settings.undercut, 7);
+}
+
+/// The settings are open when the program is closed: what is on that page and not saved is not wanted.
+#[test]
+fn an_open_page_of_settings_is_not_saved_at_the_end() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let file = disk(&screen, Duration::ZERO, 0);
+    screen.open_settings("Panel");
+    screen.app.settings.as_mut().unwrap().draft.scale = 125;
+    screen.wait();
+    close(&mut screen);
+    assert!(file.lock().unwrap().as_ref().is_none_or(|settings| settings.scale == 100));
+}

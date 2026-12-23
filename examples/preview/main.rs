@@ -1,0 +1,183 @@
+//! Draws the panel with made-up data and saves a picture of it:
+//! `cargo run --example preview -- list picture.png`
+//!
+//! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
+//! `problems`, `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. After `tablets-`, the
+//! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
+//! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
+//! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
+//! the real pictures, or `orbs=folder` for those saved as `chaos.png`, `Breach_Tablet.png` and so on.
+//!
+//! `live picture.png stone.txt tablet.txt` prices real items from text files first.
+
+mod cells;
+mod items;
+mod network;
+
+use app::{run_worker, Shared};
+use cells::cells;
+use eframe::egui::{self, Event, PointerButton, Pos2};
+use items::{fill, STONES, TABLETS};
+use network::network;
+use pictures::{set_pictures, stop_waiting};
+use settings::{Choice, Settings, StashTab, ThemeName};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use trade::{Icon, Market, Rates, TradeClient};
+use ui::App;
+use win::PANEL_WIDTH;
+
+struct Preview {
+    shared: Arc<Shared>,
+    app: App,
+    mode: String,
+    output: String,
+    frame: u32,
+    /// Where to click, frame by frame.
+    clicks: Vec<Pos2>,
+}
+
+impl eframe::App for Preview {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        // Every click takes three frames: move, press, release.
+        let step = self.frame.saturating_sub(4);
+        let Some(&pos) = self.clicks.get(step as usize / 3) else { return };
+        match step % 3 {
+            0 => input.events.push(Event::PointerMoved(pos)),
+            n => input.events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: n == 1,
+                modifiers: Default::default(),
+            }),
+        }
+    }
+
+    fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
+        self.app.update(context, frame);
+        if self.mode == "live" && self.shared.lock().entries.iter().any(|e| e.is_queued()) {
+            return;
+        }
+        self.frame += 1;
+        if self.frame == 24 {
+            context.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        let shot = context
+            .input(|i| i.events.iter().find_map(|e| if let Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+        if let Some(image) = shot {
+            let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+            save(&self.output, image.width() as u32, image.height() as u32, &bytes);
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        context.request_repaint();
+    }
+}
+
+fn save(path: &str, width: u32, height: u32, rgba: &[u8]) {
+    let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().unwrap().write_image_data(rgba).unwrap();
+}
+
+fn main() -> eframe::Result {
+    stop_waiting(); // for those that are not given here
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mode = args.first().map_or("list", |s| s.as_str());
+    let (tablets, mode) = mode.strip_prefix("tablets-").map_or((false, mode), |mode| (true, mode));
+    let mode = mode.to_string();
+    let output = args.get(1).cloned().unwrap_or_else(|| "preview.png".into());
+    let options = args.get(2..).unwrap_or_default();
+    let number = |prefix: &str| options.iter().find_map(|o| o.strip_prefix(prefix)?.parse::<i32>().ok());
+    let height = number("h").unwrap_or(820) as f32;
+    let mut settings = Settings { league: "Conquerors of Wraeclast".into(), scale: number("s").unwrap_or(100), ..Default::default() };
+    settings.theme = ThemeName::ALL.iter().map(|(t, _)| *t).find(|t| options.iter().any(|o| o == t.id())).unwrap_or_default();
+    settings.compact = mode == "compact";
+    settings.details_open = !options.iter().any(|o| o == "closed");
+    if mode == "settings-5" {
+        // Addresses that are reserved for documentation.
+        settings.proxies = [21, 48, 77, 102].map(|n| format!("http://203.0.113.{n}:8080")).to_vec();
+        settings.proxies.push("socks5://198.51.100.14:1080".into());
+    }
+    settings.warn_mods.insert("Players are periodically Cursed with Elemental Weakness".into());
+    let scale = settings.scale as f32 / 100.0;
+    if let Some(folder) = options.iter().find_map(|o| o.strip_prefix("orbs=")) {
+        let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
+        let pictures = files.filter(|file| file.extension().is_some_and(|e| e == "png"));
+        let icon = |file: std::path::PathBuf| Icon {
+            name: file.file_stem().unwrap().to_string_lossy().replace('_', " "),
+            png: std::fs::read(&file).unwrap(),
+        };
+        set_pictures(pictures.map(icon).collect());
+    }
+    if options.iter().any(|o| o == "orbs") {
+        let load = TradeClient::default().icons().expect("the own connection is always there");
+        let (pictures, complete) = load(&|_| false);
+        assert!(complete, "the pictures could not be loaded");
+        set_pictures(pictures);
+    }
+    let tab = match mode.as_str() {
+        "inventory" => Some(StashTab::Off),
+        "stash" => Some(StashTab::Waystones),
+        "quad" => Some(StashTab::Quad),
+        _ => None,
+    };
+    if let Some(tab) = tab {
+        cells(&output, number("h").unwrap_or(1440), tab);
+        return Ok(());
+    }
+    let shared = Shared::new(settings.clone());
+    let rates = Rates::fixed(&[("divine", 294.0), ("chaos", 10.7), ("alch", 0.4), ("perfect-orb-of-transmutation", 34.0)]);
+    let mut clicks = Vec::new();
+    if mode == "live" {
+        for path in options {
+            assert!(shared.lock().add(&std::fs::read_to_string(path).unwrap()));
+        }
+        let shared = shared.clone();
+        std::thread::spawn(move || run_worker(shared));
+    } else {
+        shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
+        shared.lock().rates = Some(rates);
+        if mode != "empty" {
+            match (tablets, mode.as_str()) {
+                (true, "only") => fill(&shared, &rates, &[], &TABLETS, false),
+                (true, _) => fill(&shared, &rates, &STONES[4..], &TABLETS[2..], mode == "weaker"),
+                _ => fill(&shared, &rates, &STONES, &[], mode == "weaker"),
+            }
+        }
+        let network = network(&shared.lock().settings.proxies);
+        shared.lock().network = network;
+        if mode == "problems" {
+            let mut state = shared.lock();
+            state.hotkey_problem = Some("Another program is using Ctrl+Q. Close it or choose another hotkey in the settings.".into());
+            state.trade_problem = Some("no connection (timeout: global)".into());
+            state.waiting_until = Some(Instant::now() + Duration::from_secs(15));
+            state.selected = Some(6);
+        }
+        if let Some(n) = number("n") {
+            let mut state = shared.lock();
+            state.selected = state.entries.get(n as usize - 1).map(|entry| entry.id);
+        }
+        if mode == "limits" {
+            // Raises one limit and switches another one off; works with the usual size only.
+            clicks = if tablets {
+                vec![Pos2::new(258.0, 532.0), Pos2::new(400.0, 464.0)]
+            } else {
+                vec![Pos2::new(81.0, 481.0), Pos2::new(230.0, 461.0)]
+            };
+        }
+    }
+    let viewport =
+        egui::ViewportBuilder::default().with_inner_size([PANEL_WIDTH * scale, height * scale]).with_decorations(false).with_active(false);
+    let native = eframe::NativeOptions { viewport, ..Default::default() };
+    let create = move |cc: &eframe::CreationContext| {
+        let mut app = App::new(shared.clone(), &cc.egui_ctx, ());
+        if mode == "modifiers" {
+            app.open_modifiers();
+        }
+        if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
+            app.open_settings(tab - 1);
+        }
+        Ok(Box::new(Preview { shared, app, mode, output, frame: 0, clicks }) as Box<dyn eframe::App>)
+    };
+    eframe::run_native("preview", native, Box::new(create))
+}

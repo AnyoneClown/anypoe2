@@ -1,0 +1,179 @@
+//! The list: its order, what it scrolls to, and that nothing in it moves by itself.
+
+use super::*;
+use eframe::egui::pos2;
+
+#[test]
+fn a_press_shows_the_item_above_its_details() {
+    for compact in [false, true] {
+        let mut screen = Screen::new(Settings { compact, ..Default::default() });
+        for i in 1..=30 {
+            assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+        }
+        screen.wait();
+        for i in [1, 30, 12] {
+            // As the hotkey does it: the panel may be drawn before the details open.
+            screen.state().pick(i);
+            screen.wait();
+            screen.app.shared.show_details(true);
+            screen.wait();
+            let name = format!("Stone {i}");
+            assert_eq!(screen.texts.iter().filter(|(text, _)| *text == name).count(), 2, "{name} in the list and in the details");
+            screen.app.shared.show_details(false);
+            screen.wait();
+        }
+    }
+}
+
+#[test]
+fn an_answer_moves_nothing() {
+    for compact in [false, true] {
+        let mut screen = Screen::with_stones(Settings { compact, ..Default::default() });
+        for i in 0..12 {
+            assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+        }
+        assert!(screen.state().add(TABLET));
+        screen.wait();
+        // The row in the middle is the one the details are about, and then the one on top.
+        for name in ["Stone 9", "Breach Tablet"] {
+            screen.click(name);
+            let (rows, picture) = (screen.rows(), screen.texts.clone());
+            // They come from the last one to the first, as in the queue: dear, cheap, and without a price.
+            let ids: Vec<u64> = screen.state().entries.iter().map(|e| e.id).collect();
+            for (n, id) in ids.into_iter().enumerate() {
+                screen.price(id, (n % 3 > 0).then_some(1000.0 / (n * n) as f64));
+                assert_eq!(screen.rows(), rows);
+                assert_eq!(screen.moved(&picture), Vec::<String>::new(), "after the answer about {id}");
+            }
+            let mut state = screen.state();
+            let settings = state.settings.clone();
+            state.rates = Some(Rates::fixed(&[("divine", 50.0), ("chaos", 3.0)]));
+            state.apply_settings(settings); // the prices follow the rates
+            state.entries.iter_mut().for_each(|e| e.status = Status::Failed("trade answered 400".into()));
+            state.trade_problem = Some("no connection (the address was not found)".into());
+            state.hotkey_problem = Some("Another program is using Ctrl+Q. Close it.".into());
+            state.notify("Something that has to be read");
+            drop(state);
+            screen.wait();
+            assert_eq!(screen.moved(&picture), Vec::<String>::new());
+            let mut state = screen.state();
+            (state.trade_problem, state.hotkey_problem, state.notice) = (None, None, None);
+            state.entries.iter_mut().for_each(|e| (e.status, e.result) = (Status::Pending, None));
+            drop(state);
+            screen.wait();
+        }
+    }
+}
+
+#[test]
+fn the_list_is_sorted_when_the_player_asks_for_it() {
+    /// The rows as they are drawn. The list comes after the details, so a name is found there.
+    fn rows(screen: &Screen) -> Vec<String> {
+        let mut rows = screen.rows();
+        rows.sort_by(|a, b| screen.find(a).y.total_cmp(&screen.find(b).y));
+        rows
+    }
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.size.y = 1080.0;
+    assert!(screen.state().add(&stone("Bad Stone")));
+    for (id, ex) in [(1, Some(30.0)), (2, Some(70.0)), (3, Some(50.0)), (4, None)] {
+        screen.price(id, ex);
+    }
+    assert_eq!(rows(&screen), ["Bad Stone", "Third Stone", "Second Stone", "First Stone"]);
+    screen.click("Sort");
+    assert_eq!(rows(&screen), ["Second Stone", "Third Stone", "First Stone", "Bad Stone"], "what has no price comes last");
+    screen.price(1, 500.0);
+    assert!(screen.state().add(&stone("New Stone")));
+    screen.wait();
+    assert_eq!(rows(&screen), ["New Stone", "Second Stone", "Third Stone", "First Stone", "Bad Stone"]);
+}
+
+#[test]
+fn a_row_tells_why_there_is_no_price() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().entries[1].status = Status::Failed("trade answered 400".into());
+    screen.wait();
+    screen.hover(screen.find("Failed"));
+    assert!(screen.sees("trade answered 400"));
+}
+
+#[test]
+fn the_list_begins_at_the_same_place_whatever_is_in_it() {
+    let mut screen = Screen::new(Settings::default());
+    let above = screen.find("Monster Rarity");
+    let mut first = None;
+    for (text, name) in [(TABLET, "Breach Tablet"), (&stone("First Stone"), "First Stone"), (TABLET, "Breach Tablet")] {
+        assert!(screen.state().add(text));
+        screen.wait();
+        assert_eq!(screen.find("Monster Rarity"), above);
+        assert_eq!(screen.find(name).y, *first.get_or_insert(screen.find(name).y));
+        screen.state().clear();
+        screen.wait();
+    }
+}
+
+#[test]
+fn the_list_scrolls_only_to_what_the_player_has_picked() {
+    let mut screen = Screen::with_stones(Settings::default());
+    for i in 0..20 {
+        assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+    }
+    screen.wait();
+    assert!(screen.sees("Stone 19") && !screen.sees("First Stone"));
+    // The player looks at the end of the list, and nothing pulls it back.
+    screen.frame(vec![Event::PointerMoved(screen.find("Stone 19"))]);
+    for _ in 0..100 {
+        let delta = vec2(0.0, -30.0);
+        screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+    }
+    screen.wait();
+    let count = |screen: &Screen, name: &str| screen.texts.iter().filter(|(text, _)| text == name).count();
+    screen.click("Sort");
+    assert_eq!(count(&screen, "Stone 19"), 1, "the selected one is only in the details");
+    let picture = screen.texts.clone();
+    assert!(screen.sees("First Stone") && !screen.sees("Stone 18"));
+    for id in [23, 1, 10] {
+        screen.price(id, 40.0);
+        assert_eq!(screen.moved(&picture), Vec::<String>::new());
+    }
+    // The next one is selected when it leaves, and stays selected when it comes back.
+    screen.state().remove(23);
+    screen.wait();
+    let selected = screen.state().selected().unwrap().item.name.clone();
+    assert_eq!(count(&screen, &selected), 1);
+    screen.click("Undo");
+    assert_eq!((count(&screen, &selected), screen.rows().len()), (1, 23));
+    // Something was pressed in the game: a new one, and one from the list again.
+    for (name, other) in [("New Stone", "First Stone"), ("First Stone", "New Stone"), ("New Stone", "First Stone")] {
+        assert!(screen.state().add(&stone(name)));
+        screen.wait();
+        assert_eq!((count(&screen, name), count(&screen, other)), (2, 0), "in the list and in the details");
+    }
+    // Pressed again, it comes into sight again.
+    let elsewhere = |screen: &mut Screen| {
+        screen.frame(vec![Event::PointerMoved(pos2(200.0, 150.0))]);
+        for _ in 0..100 {
+            let delta = vec2(0.0, -30.0);
+            screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+        }
+        screen.wait();
+        count(screen, "New Stone")
+    };
+    assert_eq!(elsewhere(&mut screen), 1);
+    assert!(screen.state().add(&stone("New Stone")));
+    screen.wait();
+    assert_eq!(count(&screen, "New Stone"), 2);
+}
+
+#[test]
+fn a_row_at_the_lower_edge_is_not_hidden_by_its_details() {
+    let mut screen = Screen::with_stones(Settings::default());
+    for i in 0..20 {
+        assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+    }
+    screen.wait();
+    screen.click("Stone 19"); // the details are closed, and there is more room for the list
+    let last = screen.texts.iter().rev().find(|(text, _)| text.starts_with("Stone ")).unwrap().0.clone();
+    screen.click(&last);
+    assert_eq!(screen.texts.iter().filter(|(text, _)| *text == last).count(), 2, "{last} is in the list and in the details");
+}

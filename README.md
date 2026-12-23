@@ -11,7 +11,7 @@ Tells you what to ask for your Path of Exile 2 waystones and tablets. The panel 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. Start `waystone-pricer.exe` (see [Building](#building)). The current league is selected automatically; another one, including a private league, can be set in the settings.
 3. Open your inventory or stash, point at a waystone or a tablet and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
-4. Go on with the others. There is no need to wait: they form a queue, and the newest one is priced first.
+4. Go on with the others. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
 **Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. A hidden panel stays hidden: the next **Ctrl+Q** brings back only the prices, and a second one on the same item brings back the panel too. Hotkeys only work while the game is the active window, and all of them can be changed.
@@ -71,7 +71,7 @@ https://example.com/list.txt
 
 The last one is a link to a list, which is read again at every start. HTTP, HTTPS, SOCKS4 and SOCKS5 proxies are supported, up to 100 at a time.
 
-The tab shows for every address how many searches it has used, whether its limit is reached and when it will be free again. Each search goes to the address that has been used the least, and none of them goes over its own limit. A proxy that does not answer, or that trade does not let in, is left out and checked again later. Your own connection can be switched off.
+The tab shows for every address how many searches it has used, whether its limit is reached and when it will be free again. Each search goes to the address that has been used the least, and none of them goes over its own limit. For this, every line needs an IP address of its own: two that lead to the same one do not know of each other. A proxy that does not answer, or that trade does not let in, is left out and checked again later. Your own connection can be switched off.
 
 > [!WARNING]
 > The [terms of use](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy) of Grinding Gear Games forbid getting around the limits of their website. They do not mention proxies, but this may well be seen as that, so using them is your own risk. Without proxies on the list, nothing of this is used.
@@ -112,7 +112,7 @@ The suggested price is the middle of the five cheapest listings, one for each se
 
 A half of a pair only adds to the price. A tablet without a key modifier is compared by the others in its row, one of which has to stay, and a tablet with none of these by its type and its uses.
 
-This is what players wanted in December 2026: the prices on trade were compared with the [guide of Maxroll](https://maxroll.gg/poe2/currency/tablet-farming-strategy), and Delirium and Overseer are the least certain. The table is in `src/item/worth.rs`. To add a modifier or to leave one out, click it on the **Modifiers** tab.
+This is what players wanted in December 2026: the prices on trade were compared with the [guide of Maxroll](https://maxroll.gg/poe2/currency/tablet-farming-strategy), and Delirium and Overseer are the least certain. The table is in `crates/item/src/worth.rs`. To add a modifier or to leave one out, click it on the **Modifiers** tab.
 
 ### The columns
 
@@ -147,21 +147,6 @@ You need Rust 1.88 or newer. The `msvc` toolchain also needs the Visual Studio C
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Tests: `cargo test`. With the `windows-gnu` toolchain, run `build.ps1` once first and add `target\dlltool\release` to `PATH`.
+`check.ps1` checks the code like CI does. [AGENTS.md](AGENTS.md) tells where everything is, what must stay true, and how several people or agents can work on it at the same time. To add another kind of items, begin with the comment at the top of `crates/item/src/lib.rs`.
 
-| Path | What it does |
-| --- | --- |
-| `src/item/` | reads the copied text of an item; every kind of items has its rules in a file of its own. `tablets.txt` has the types and modifiers of tablets in every language, and `examples/tablet_data.rs` writes it |
-| `src/net/` | the own connection and the proxies, the limit of each |
-| `src/trade/` | requests to the trade site, currency rates, pictures; the rest of the program knows only the `Market` trait |
-| `src/pricing/` | the search conditions (`query.rs`), the price (`estimate.rs`), and as few searches as possible (`engine.rs`) |
-| `src/app/` | the list of items (`state.rs`), how the threads share it and notice its changes (`shared.rs`, `watched.rs`), and the thread that prices the items (`worker.rs`) |
-| `src/marks/` | which cell of the inventory or the stash holds which item (`board.rs`), what is open, concluded from keys and clicks (`tracker.rs`), the shop told from the stash (`window.rs`), and what a press of the hotkey is answered with (`reply.rs`) |
-| `src/settings/` | everything the player can choose, and `settings.json` |
-| `src/win/` | hotkeys, clipboard, the windows over the game |
-| `src/ui/` | the interface |
-| `examples/` | pricing from files, pictures of the panel, a check of the hotkeys without the game, and `bench.rs`, which measures the speed |
-
-To add another kind of items, write its rules in `src/item/` and add it to `Kind`. The compiler points at most of what has to be drawn for it, and the comment at the top of `src/item/mod.rs` lists what else knows only waystones and tablets.
-
-The Exo 2 font is distributed under the OFL (`assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game once and keeps them in the folder `pictures` next to it.
+The Exo 2 font is distributed under the OFL (`crates/paint/assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game once and keeps them in the folder `pictures` next to it.

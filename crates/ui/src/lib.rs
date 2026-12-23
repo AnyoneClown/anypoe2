@@ -1,0 +1,272 @@
+//! The panel: a list of waystones and tablets, the details of the selected one, and the settings.
+//!
+//! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
+//! state is no longer locked. Each part of the panel has a file or a folder of its own.
+
+mod actions;
+mod details;
+mod footer;
+mod format;
+mod list;
+mod orbs;
+mod proxies;
+mod settings_page;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod title_bar;
+mod widgets;
+
+use actions::Action;
+use app::{must_be_unlocked, Desktop, LockedState, Notice, Shared, State};
+use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
+use settings::ThemeName;
+use settings_page::SettingsPage;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use theme::theme;
+use title_bar::title_bar;
+use widgets::stroke;
+
+const NOTICE_TIME: Duration = Duration::from_secs(6);
+/// Long enough to notice that the wrong button was pressed.
+const UNDO_TIME: Duration = Duration::from_secs(12);
+/// The second click of a double click comes sooner than this, in seconds, and closer than this to the
+/// first one, in points.
+const DOUBLE_CLICK: f64 = 0.3;
+const SAME_PLACE: f32 = 8.0;
+const TITLE_HEIGHT: f32 = 34.0;
+/// Space on both sides of the panel.
+const SIDE: i8 = 10;
+
+pub struct App {
+    shared: Arc<Shared>,
+    desktop: Box<dyn Desktop>,
+    settings: Option<SettingsPage>,
+    details: details::Details,
+    /// The theme and the scale applied last.
+    look: Option<(ThemeName, i32)>,
+    /// The list has scrolled to the item of this pick; see `State::picks`.
+    shown: u64,
+    has_system_fonts: bool,
+    /// Closing the program loses the list, so it takes a second click soon after the first. The time
+    /// here and below is that of the interface, in seconds.
+    close_asked: Option<f64>,
+    /// The last click whose double click would do something else.
+    guarded: Option<Guarded>,
+    /// A click that came in the same frame as another one, and everything after it.
+    waiting: Vec<egui::Event>,
+    /// Where the messages are.
+    line: Rect,
+}
+
+/// A click that has changed what the next one does.
+struct Guarded {
+    place: Pos2,
+    /// How far from it the second one could be.
+    reach: f32,
+    /// When the next frame began. Before that nobody could see what the first one has done.
+    since: Option<f64>,
+}
+
+impl App {
+    pub fn new(shared: Arc<Shared>, context: &egui::Context, desktop: impl Desktop + 'static) -> Self {
+        theme::install_fonts(context, Vec::new());
+        // The size is a setting here, and Ctrl+Plus would change it without saving.
+        context.options_mut(|o| o.zoom_with_keyboard = false);
+        let redrawn = context.clone();
+        shared.watch(move || redrawn.request_repaint());
+        Self {
+            shared,
+            desktop: Box::new(desktop),
+            settings: None,
+            details: Default::default(),
+            look: None,
+            shown: 0,
+            has_system_fonts: false,
+            close_asked: None,
+            guarded: None,
+            waiting: Vec::new(),
+            line: Rect::NOTHING,
+        }
+    }
+
+    /// Opens the settings on the tab with this number. For the preview example.
+    pub fn open_settings(&mut self, tab: usize) {
+        let state = self.shared.lock();
+        self.settings = Some(SettingsPage::new(&state, tab));
+    }
+
+    /// Shows the modifiers of the selected item. For the preview example.
+    pub fn open_modifiers(&mut self) {
+        self.details.tab = details::Tab::Modifiers;
+    }
+
+    /// What it does may take a while, or wait for another thread.
+    fn desktop(&self) -> &dyn Desktop {
+        must_be_unlocked();
+        &*self.desktop
+    }
+
+    /// Returns whether the fonts of Windows are needed from now on.
+    fn follow_settings(&mut self, context: &egui::Context, state: &State) -> bool {
+        let name = self.settings.as_ref().map_or(state.settings.theme, |page| page.draft.theme);
+        let look = (name, state.settings.scale);
+        if self.look != Some(look) {
+            self.look = Some(look);
+            theme::apply(context, name);
+            context.set_zoom_factor(look.1 as f32 / 100.0);
+        }
+        if self.has_system_fonts {
+            return false;
+        }
+        let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
+        let mut texts = names.chain([state.settings.league.as_str()]);
+        self.has_system_fonts = texts.any(theme::needs_system_fonts);
+        self.has_system_fonts
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
+        self.frame(context);
+    }
+
+    /// The second click of a double click is not meant for what the first one has put under the mouse.
+    fn raw_input_hook(&mut self, context: &egui::Context, input: &mut egui::RawInput) {
+        let is_left = |event: &egui::Event, down: bool| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } if *pressed == down);
+        // What the first one does is known only after its frame. When a frame takes long, both come in the
+        // same one, and then the second one waits for the next.
+        input.events.splice(0..0, self.waiting.drain(..));
+        let first = input.events.iter().position(|event| is_left(event, false)).unwrap_or(input.events.len());
+        if let Some(second) = input.events[first..].iter().position(|event| is_left(event, true)) {
+            self.waiting = input.events.split_off(first + second);
+            context.request_repaint();
+        }
+
+        let (Some(guarded), Some(now)) = (&mut self.guarded, input.time) else { return };
+        if now < *guarded.since.get_or_insert(now) + DOUBLE_CLICK {
+            input.events.retain(|event| match event {
+                egui::Event::PointerButton { pos, .. } if is_left(event, true) => pos.distance(guarded.place) >= guarded.reach,
+                _ => true,
+            });
+        }
+    }
+
+    /// The last change may still be on its way to the file.
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        let _ = self.shared.save_settings();
+    }
+
+    /// The colour of whatever is not painted, for example for a moment while the panel is resized.
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        theme().background.to_normalized_gamma_f32()
+    }
+}
+
+impl App {
+    fn frame(&mut self, context: &egui::Context) {
+        let mut actions = Vec::new();
+        let had_list = egui::Popup::is_any_open(context);
+        let shared = self.shared.clone();
+        let needs_fonts;
+        {
+            let mut state = shared.lock();
+            needs_fonts = self.follow_settings(context, &state);
+            // What is being read stays, and so does the link that is about to be pressed.
+            if !context.input(|i| i.pointer.hover_pos()).is_some_and(|place| self.line.contains(place)) {
+                expire_notices(context, &mut state);
+            }
+            self.draw(context, &state, &mut actions);
+            schedule_repaint(context, &state, self.settings.is_some());
+        }
+        if needs_fonts {
+            must_be_unlocked();
+            theme::install_fonts(context, paint::system_fonts());
+            // They are there only from the next pass on, and this one has the same sign for every such letter.
+            context.request_discard("fonts for another language");
+        }
+        // A drop-down list has opened or closed under the mouse, or one of them has opened instead of another.
+        let has_list = had_list || egui::Popup::is_any_open(context);
+        if has_list && context.input(|i| i.pointer.any_click()) {
+            self.guard_second_click(context, SAME_PLACE);
+        }
+        for action in actions {
+            self.apply(context, action);
+        }
+    }
+
+    fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+        let t = theme();
+        let chrome = Frame::new().fill(t.chrome);
+        egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
+            title_bar(ui, state, self.settings.is_some(), actions);
+        });
+        if let Some(page) = &mut self.settings {
+            self.line = page.show(context, state, actions);
+            return;
+        }
+
+        let frame = chrome.inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 9 });
+        let footer = egui::TopBottomPanel::bottom("footer").frame(frame).show_separator_line(false);
+        self.line = footer.show(context, |ui| footer::footer(ui, state, actions)).inner;
+
+        if let Some(entry) = state.selected().filter(|_| state.settings.details_open) {
+            let height = details::Details::height(context.content_rect().height());
+            let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
+            egui::TopBottomPanel::bottom("details").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
+                let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
+                ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
+                self.details.show(ui, entry, state, actions);
+            });
+        }
+        // Only what the player does may scroll the list.
+        let scroll_to = state.selected.filter(|_| self.shown != state.picks);
+        self.shown = state.picks;
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+            // They are there whatever is in the list, so that it always begins at the same place.
+            list::property_filter(ui, &state.settings, actions);
+            if state.entries.is_empty() {
+                list::empty(ui, state);
+            } else {
+                list::list(ui, state, scroll_to, actions);
+            }
+        });
+    }
+}
+
+/// Notices leave on time even when nothing else redraws the panel. The state is written to only when one of
+/// them does, or every frame would look like a change of it to the other threads.
+fn expire_notices(context: &egui::Context, state: &mut LockedState) {
+    let is_over = |notice: &Option<Notice>, time: Duration| {
+        let Some(notice) = notice else { return false };
+        match time.checked_sub(notice.at.elapsed()) {
+            Some(left) if !left.is_zero() => {
+                context.request_repaint_after(left + Duration::from_millis(20));
+                false
+            }
+            _ => true,
+        }
+    };
+    if is_over(&state.notice, NOTICE_TIME) {
+        state.notice = None;
+    }
+    if is_over(&state.removal, UNDO_TIME) {
+        state.forget_removed();
+    }
+}
+
+fn schedule_repaint(context: &egui::Context, state: &State, in_settings: bool) {
+    let ahead = |until: Option<Instant>| until.is_some_and(|until| until > Instant::now());
+    // The Proxies tab and the hint of the footer count down too.
+    if in_settings || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
+        context.request_repaint_after(Duration::from_secs(1));
+    } else if !state.entries.is_empty() {
+        context.request_repaint_after(Duration::from_secs(60)); // the ages of prices and listings
+    }
+}
+
+/// Puts controls inside a card that is already painted, without moving what comes after it.
+fn place<R>(ui: &mut Ui, min: Pos2, size: egui::Vec2, layout: Layout, add: impl FnOnce(&mut Ui) -> R) -> R {
+    add(&mut ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(min, size)).layout(layout)))
+}

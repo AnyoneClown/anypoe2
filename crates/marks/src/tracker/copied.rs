@@ -1,0 +1,133 @@
+//! What a copied item changes: it tells where it lies, and so which tab of the stash or shop is open.
+
+use super::{Marks, Placed, Stash};
+use crate::board::{Mark, Place};
+use crate::layout::{Area, Cell, Container, Layout, Tab, Tabs, Target};
+use crate::window::Copied;
+use crate::{Item, Known};
+
+impl Marks {
+    /// Something that is kept in this tab was copied in the stash, so this tab is open.
+    pub fn open_tab(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.lose_page(); // it has changed unnoticed
+            self.tab = tab;
+        }
+    }
+
+    /// The same as `put_at`, and whether the price of the item was over that point already.
+    pub fn answer_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> (bool, Placed) {
+        let was_shown = matches!(item, Item::Known(known) if self.shows(game, point, known.id));
+        (was_shown, self.put_at(game, tabs, point, item))
+    }
+
+    /// Something was copied at this point of the screen.
+    pub(super) fn put_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> Placed {
+        let target = |tab| Layout::of(game, tab).target(point.0, point.1);
+        let known = match item {
+            Item::Known(known) => known,
+            Item::Other => {
+                if let Target::Cell(container, cell) = target(self.tab) {
+                    self.put_other(container, cell);
+                }
+                return Placed::Nowhere;
+            }
+            Item::Unread => return Placed::Nowhere,
+        };
+        let own = tabs.holding(known.class);
+        let in_stash = target(own);
+        if let Target::Cell(Container::Inventory, cell) = in_stash {
+            self.put(Container::Inventory, cell, point, known);
+            return Placed::Over;
+        }
+        let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
+        let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));
+        // Without a price, an item is only in the shop if that is open already.
+        let maybe_shop = known.is_listed || (self.tab.in_shop && self.stash != Stash::Closed);
+        if stash.is_none() && (shop.is_none() || !maybe_shop) {
+            return if in_stash == Target::Tabs { Placed::WrongTab } else { Placed::Nowhere };
+        }
+        let copied = Copied::new(point, known, shop, stash);
+        let is_first = self.trail.is_empty();
+        self.trail.push(copied);
+        let mut in_shop = if is_first { maybe_shop && copied.is_for_shop() } else { self.tab.in_shop };
+        let mut found = vec![copied];
+        if let Some(misjudged) = self.trail.misjudged(in_shop).filter(|_| !is_first) {
+            found = misjudged.to_vec();
+            self.take_back(&mut found, in_shop);
+            in_shop = !in_shop;
+        }
+        // The last of them is the one that has just been copied.
+        let mut placed = Placed::Nowhere;
+        for Copied { point, item, .. } in found {
+            let tab = if in_shop { Tab::SHOP } else { tabs.holding(item.class) };
+            placed = Placed::Nowhere;
+            if let Target::Cell(Container::Stash, cell) = Layout::of(game, tab).target(point.0, point.1) {
+                self.open_tab(tab);
+                self.put(Container::Stash, cell, point, item);
+                placed = Placed::Over;
+            }
+        }
+        placed
+    }
+
+    /// These items do not lie in the shop, or in the stash, where they were put. Those that have left it
+    /// since then do not come back, and the last one has not been put anywhere yet.
+    fn take_back(&mut self, copied: &mut Vec<Copied>, from_shop: bool) {
+        let last = copied.pop();
+        copied.retain(|c| self.board.take_back(c.item.id, c.point, from_shop));
+        copied.extend(last);
+    }
+
+    /// An item was copied in this cell, so what it lies in is certainly open. The stash opens the
+    /// inventory too.
+    pub fn put(&mut self, container: Container, cell: Cell, point: (i32, i32), item: Known) {
+        if !self.needs_keys() {
+            // The keys were not followed until now.
+            (self.typing, self.dialog) = (false, None);
+            self.doubtful.clear();
+        }
+        let place = match container {
+            Container::Inventory => Place::Inventory,
+            Container::Stash => {
+                let page = self.find_page(cell, item);
+                self.stash = Stash::Page(page);
+                Place::Page(page)
+            }
+        };
+        self.board.put(Mark { place, cell, item, removed: false, point });
+        if place == Place::Inventory && self.taken.is_some_and(|(c, _)| c == cell) {
+            self.taken = None;
+        }
+        (self.open, self.hidden) = (true, false);
+    }
+
+    /// The page of the open tab that has this item in this cell. Another item there tells that the tab
+    /// has changed unnoticed: an item does not leave the stash without a click.
+    fn find_page(&mut self, cell: Cell, item: Known) -> u32 {
+        let shown = self.stash.page();
+        // What lies in the cell now tells whether that click was a step.
+        let spot = (self.tab, cell);
+        let doubtful = self.doubtful.contains(&spot);
+        self.doubtful.retain(|s| *s != spot);
+        let Some(known) = self.board.recognise(self.tab, shown, cell, item) else {
+            if doubtful {
+                self.board.remove_from_tab(self.tab, cell);
+            }
+            return shown.filter(|page| self.board.is_free(*page, cell)).unwrap_or_else(|| self.board.new_page(self.tab));
+        };
+        if let Some(shown) = shown.filter(|shown| *shown != known) {
+            self.board.join(shown, known);
+        }
+        known
+    }
+
+    /// Something else lies in this cell.
+    pub(super) fn put_other(&mut self, container: Container, cell: Cell) {
+        match (container, self.stash) {
+            (Container::Inventory, _) => self.board.remove(Place::Inventory, cell),
+            (Container::Stash, Stash::Page(page)) if self.board.has(Place::Page(page), cell) => self.change_tab(),
+            _ => {}
+        }
+    }
+}
