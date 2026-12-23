@@ -81,7 +81,7 @@ trait Rules {
     fn has_own_modifiers(&self) -> bool {
         false
     }
-    /// Its place in the filter of the list.
+    /// Its place in the sorted list.
     fn group(&self) -> Group;
     /// The name of the type in the language of the client, if it says more than the name of the item.
     fn title(&self) -> Option<&'static str> {
@@ -137,7 +137,7 @@ pub struct Target {
     pub eight_mods: bool,
 }
 
-/// What the list can be narrowed to.
+/// The parts of the sorted list, in their order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
     Waystones,

@@ -1,15 +1,15 @@
 //! The lines below the list: what is going on, what everything is worth, and the main buttons.
 
 use super::theme::{semibold, theme};
-use super::widgets::{button, link, note, segmented, Icon, Tone};
+use super::widgets::{button, icon, link, note, Icon, Tone};
 use super::{format, proxies, Action, SIDE};
 use crate::app::{count, State};
 use crate::net::Health;
-use crate::settings::{Choice, Sort};
-use eframe::egui::{vec2, Align, Label, Layout, Rect, RichText, Ui};
+use eframe::egui::{vec2, Align, Color32, Label, Layout, Rect, Response, RichText, Sense, Ui};
 use std::time::Instant;
 
-pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+/// Returns the place of the line with the messages.
+pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
     let t = theme();
     let queued = state.entries.iter().filter(|e| e.is_queued()).count();
     // A thin line along the top edge shows how much of the list is priced.
@@ -21,56 +21,31 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         ui.painter().rect_filled(bar.with_max_x(edge.left() + edge.width() * done.max(0.03)), 0, t.accent);
     }
 
-    // The line keeps its height whatever is written on it, so the panel does not jump.
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 20.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_min_height(20.0);
-        if let Some(notice) = &state.notice {
-            if notice.undo {
-                ui.scope(|ui| {
-                    // Room for the button after a long name.
-                    ui.set_max_width(ui.available_width() - 45.0);
-                    ui.add(Label::new(RichText::new(&notice.text).size(12.5).color(t.text)).truncate());
-                });
-                if link(ui, "Undo").clicked() {
-                    actions.push(Action::Undo);
-                }
-            } else {
-                let text = RichText::new(&notice.text).size(12.5).color(t.warn);
-                ui.add(Label::new(text).truncate()).on_hover_text(&notice.text);
-            }
-            return;
+    // The total is always there, and whatever there is to say gets the rest of the line.
+    let line = one_line(ui, Layout::right_to_left(Align::Center), |ui| {
+        let (priced, total) = state.total();
+        if priced > 0 {
+            ui.label(RichText::new(format!("≈ {}", format::value(total, state.rates.as_ref()))).font(semibold(14.0)).color(t.accent));
+            note(ui, format!("{priced} priced"), t.dim);
         }
-        let waiting = state.waiting_until.and_then(|t| t.checked_duration_since(Instant::now())).map(|d| d.as_secs() + 1);
-        let has = |health: fn(&Health) -> bool| state.network.routes.iter().any(|r| health(&r.health));
-        let works = has(|h| *h == Health::Works);
-        let limited = |until: Option<Instant>| until.is_some_and(|until| until > Instant::now());
-        let free = state.network.routes.iter().any(|r| r.health == Health::Works && !limited(r.limited_until));
-        let status = match waiting {
-            // The queue looks every moment whether a check has ended, so there is nothing to count down.
-            _ if queued > 0 && !free && has(|h| *h == Health::Checking) => format!("Checking the proxies, {queued} waiting"),
-            Some(left) if queued > 0 && (state.trade_problem.is_some() || !works) => {
-                format!("Next try in {}, {queued} waiting", format::countdown(left))
-            }
-            Some(left) if queued > 0 => format!("Trade limit: {} left, {queued} waiting", format::countdown(left)),
-            _ if queued > 0 => format!("Pricing, {queued} left"),
-            _ if state.entries.is_empty() => String::new(),
-            _ if state.group().is_some() => format!("{} of {}", state.shown().len(), count(&state.entries)),
-            _ => count(&state.entries),
-        };
-        note(ui, status, t.dim).on_hover_ui(|ui| proxies::summary(ui, state));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (priced, total) = state.total();
-            if priced > 0 {
-                ui.label(RichText::new(format!("≈ {}", format::value(total, state.rates.as_ref()))).font(semibold(14.0)).color(t.accent));
-                note(ui, format!("{priced} priced"), t.dim);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.scope(|ui| {
+                // Room for the link after a long text.
+                ui.set_max_width(ui.available_width() - if state.removal.is_some() { 45.0 } else { 0.0 });
+                status(state, queued).show(ui, state);
+            });
+            // Something else may have been said since then, so the hint tells what the link is about.
+            if state.removal.as_ref().is_some_and(|removal| link(ui, "Undo").on_hover_text(&removal.text).clicked()) {
+                actions.push(Action::Undo);
             }
         });
     });
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if let Some(sort) = segmented(ui, Sort::ALL, state.settings.sort, None) {
-            actions.push(Action::Sort(sort));
+        let hint = "Kinds together, the dearest first.\nNew items still go on top.";
+        if button(ui, Some(Icon::Sort), "Sort", Tone::Plain, state.entries.len() > 1).on_hover_text(hint).clicked() {
+            actions.push(Action::Arrange);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let any = !state.entries.is_empty();
@@ -84,17 +59,148 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 actions.push(Action::Paste);
             }
 
-            let outdated = state.entries.iter().any(|e| !e.is_queued() && e.is_outdated());
-            let count = state.entries.iter().filter(|e| e.needs_search()).count();
-            let (tone, hint) = match count {
-                _ if outdated => (Tone::Accent, "The search conditions have changed since some prices were found"),
-                0 if queued < state.entries.len() => (Tone::Plain, "All prices are less than 10 minutes old"),
-                _ => (Tone::Plain, "Look again for prices that are old or were not found"),
+            // How many there are is told only by the hint: on the button the number would change its size.
+            let stale: Vec<_> = state.entries.iter().filter(|e| e.needs_search()).collect();
+            let what = if stale.is_empty() { "items".into() } else { count(stale.iter().copied()) };
+            let (tone, hint) = if stale.iter().any(|e| e.is_outdated()) {
+                (Tone::Accent, format!("Search again for {what}.\nThe search conditions have changed since some prices were found."))
+            } else if any && queued == 0 && stale.is_empty() {
+                (Tone::Plain, "Everything was searched for less than 10 minutes ago".into())
+            } else {
+                (Tone::Plain, format!("Search again for {what} with an old price or a failed search"))
             };
-            let text = if count > 0 { format!("Reprice {count}") } else { "Reprice".into() };
-            if button(ui, Some(Icon::Refresh), &text, tone, count > 0).on_hover_text(hint).clicked() {
+            if button(ui, Some(Icon::Refresh), "Reprice", tone, !stale.is_empty()).on_hover_text(hint).clicked() {
                 actions.push(Action::Reprice);
             }
         });
     });
+    line
+}
+
+/// A line that keeps its height whatever is written on it, so the panel does not jump. Returns its place.
+pub fn one_line(ui: &mut Ui, layout: Layout, add: impl FnOnce(&mut Ui)) -> Rect {
+    let line = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 20.0));
+    ui.allocate_ui_with_layout(line.size(), layout, |ui| {
+        ui.set_min_height(line.height());
+        add(ui);
+    });
+    line
+}
+
+/// What is said on the line. All messages share it, so that none of them has to push anything away.
+pub struct Line {
+    text: String,
+    color: Color32,
+    /// The whole of it, for those who point at the line.
+    more: Vec<String>,
+    is_problem: bool,
+    /// The limits of trade have to do with it.
+    with_limits: bool,
+}
+
+impl Line {
+    pub fn show(&self, ui: &mut Ui, state: &State) -> Response {
+        if self.is_problem {
+            let (rect, _) = ui.allocate_exact_size(vec2(13.0, 16.0), Sense::hover());
+            icon(ui.painter(), Icon::Warning, rect.center(), 5.5, self.color);
+        }
+        let text = Label::new(RichText::new(&self.text).size(12.5).color(self.color));
+        let response = ui.add(text.truncate().show_tooltip_when_elided(false));
+        if self.more.is_empty() && !self.with_limits {
+            return response;
+        }
+        response.on_hover_ui(|ui| {
+            for text in &self.more {
+                note(ui, text, theme().text);
+            }
+            if self.with_limits {
+                proxies::summary(ui, state);
+            }
+        })
+    }
+}
+
+/// The last thing that was said, for as long as it is worth reading.
+pub fn said(state: &State) -> Option<Line> {
+    let t = theme();
+    let notices = [(&state.notice, t.warn), (&state.removal, t.text)];
+    let (notice, color) = notices.into_iter().filter_map(|(notice, color)| Some((notice.as_ref()?, color))).max_by_key(|(n, _)| n.at)?;
+    Some(Line { text: notice.text.clone(), color, more: vec![notice.text.clone()], is_problem: false, with_limits: false })
+}
+
+/// What does not work until it is fixed, the most important first.
+pub fn problem(state: &State) -> Option<Line> {
+    let connection = [state.network.problem(), state.trade_problem.as_deref()];
+    let with_limits = connection.iter().any(Option::is_some);
+    let all = [state.game_problem.as_deref()].into_iter().chain(connection).chain([state.hotkey_problem.as_deref()]);
+    let more: Vec<String> = all.flatten().map(capitalized).collect();
+    Some(Line { text: brief(more.first()?).into(), color: theme().warn, more, is_problem: true, with_limits })
+}
+
+fn status(state: &State, queued: usize) -> Line {
+    let plain = |text: String| Line { text, color: theme().dim, more: Vec::new(), is_problem: false, with_limits: true };
+    if let Some(said) = said(state) {
+        return said;
+    }
+    match problem(state) {
+        // Without the keys there is nothing to price, and everything else can wait until there is.
+        Some(problem) if queued == 0 || state.game_problem.is_some() => problem,
+        // This is why the prices do not come.
+        Some(problem) if state.is_stuck() => Line { text: format!("{}, {}", problem.text, next_step(state)), ..problem },
+        _ if queued > 0 => match waiting(state) {
+            Some(what) => plain(format!("{queued} waiting, {what}")),
+            None => plain(format!("Pricing, {queued} left")),
+        },
+        _ if state.entries.is_empty() => plain(String::new()),
+        _ => plain(count(&state.entries)),
+    }
+}
+
+/// What the queue waits for, if it does. The time comes last, so the words before it do not move.
+fn waiting(state: &State) -> Option<String> {
+    let routes = &state.network.routes;
+    let has = |health: fn(&Health) -> bool| routes.iter().any(|r| health(&r.health));
+    let limited = |until: Option<Instant>| until.is_some_and(|until| until > Instant::now());
+    let free = routes.iter().any(|r| r.health == Health::Works && !limited(r.limited_until));
+    if !free && has(|h| *h == Health::Checking) {
+        // The queue looks every moment whether a check has ended, so there is nothing to count down.
+        return Some("checking the proxies".into());
+    }
+    let left = state.waiting_until?.checked_duration_since(Instant::now())?;
+    let what = if state.trade_problem.is_none() && has(|h| *h == Health::Works) { "trade limit" } else { "next try in" };
+    Some(format!("{what} {}", format::countdown(left.as_secs() + 1)))
+}
+
+fn next_step(state: &State) -> String {
+    waiting(state).unwrap_or_else(|| "trying again".into())
+}
+
+/// The beginning of a problem: what does not work. The rest explains it.
+fn brief(problem: &str) -> &str {
+    let end = [". ", ": ", " ("].iter().filter_map(|sign| problem.find(sign)).min();
+    &problem[..end.unwrap_or(problem.len())]
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_is_told_from_its_explanation() {
+        for (problem, short) in [
+            ("no connection (the address was not found)", "No connection"),
+            ("trade answered 403. Open the trade site in a browser to see why", "Trade answered 403"),
+            ("Could not load the leagues: trade answered 503", "Could not load the leagues"),
+            ("Another program is using Ctrl+.. Close it or choose another hotkey", "Another program is using Ctrl+."),
+            ("trade answered 503", "Trade answered 503"),
+            ("", ""),
+        ] {
+            assert_eq!(brief(&capitalized(problem)), short);
+        }
+    }
 }

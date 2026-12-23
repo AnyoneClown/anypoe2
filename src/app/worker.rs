@@ -181,8 +181,12 @@ impl<M: Market> Worker<M> {
             state.waiting_until = limited_until;
             self.shared.redraw_after(Duration::ZERO);
         }
-        if limited_until.is_none() && self.failures > 0 && state.trade_problem.take().is_some() {
-            self.shared.redraw_after(Duration::ZERO); // nothing is being tried any more
+        if limited_until.is_none() && self.failures > 0 {
+            // Nothing is being tried any more, and the next item does not have to wait for its first try.
+            (self.failures, self.silent_until) = (0, None);
+            if state.trade_problem.take().is_some() {
+                self.shared.redraw_after(Duration::ZERO);
+            }
         }
         if let Some(at) = limited_until {
             wait_until = Some(wait_until.map_or(at, |t| t.min(at)));
@@ -289,7 +293,7 @@ impl<M: Market> Worker<M> {
                 self.failures += 1;
                 self.silent_until = Some(until);
                 not_before = Some(until);
-                state.trade_problem = Some(format!("Trying again: {text}"));
+                state.trade_problem = Some(text.clone());
                 message = Some(text);
             }
             Some(TradeError::Rejected(text)) => {
@@ -321,15 +325,15 @@ impl<M: Market> Worker<M> {
                 }
             }
             entry.not_before = not_before;
-            entry.status = match failed.clone() {
+            entry.set_status(match failed.clone() {
                 Some(text) => Status::Failed(text),
                 None if not_before.is_some() => Status::Pending,
                 None => Status::Done,
-            };
+            });
         }
         if let Some(text) = failed.filter(|_| self.refusals >= 2) {
             for entry in state.entries.iter_mut().filter(|e| e.status == Status::Pending) {
-                entry.status = Status::Failed(text.clone());
+                entry.set_status(Status::Failed(text.clone()));
             }
             self.refusals = 0;
         }
@@ -497,6 +501,7 @@ mod tests {
         let state = w.shared.lock();
         assert_eq!(state.total(), (2, 20.0));
         assert!(state.rates.as_ref().unwrap().is_complete());
+        assert!(state.entries.iter().all(|e| e.has_answer() && !e.is_answer_seen()), "the answers have only just come");
     }
 
     #[test]
@@ -600,6 +605,25 @@ mod tests {
     }
 
     #[test]
+    fn an_item_added_after_that_is_tried_at_once() {
+        let mut w = worker(vec![TradeError::Temporary("no connection".into()); MAX_ATTEMPTS + 1], &["A"]);
+        for _ in 0..MAX_ATTEMPTS {
+            w.drain();
+            w.silent_until = w.silent_until.map(|_| Instant::now());
+            w.shared.lock().entries[0].not_before = None;
+        }
+        assert_eq!((w.statuses(), w.engine.market.searches), (vec![Status::Failed("no connection".into())], MAX_ATTEMPTS));
+        // The last pause is a minute long, and the panel would call it the limit of trade.
+        w.silent_until = Some(Instant::now() + Duration::from_secs(60));
+        w.failures = MAX_ATTEMPTS;
+        assert_eq!(w.drain(), None);
+        assert!(w.shared.lock().add(&text("B")));
+        let wait = w.drain().unwrap() - Instant::now();
+        assert_eq!((w.engine.market.searches, wait.as_secs() + 1), (MAX_ATTEMPTS + 1, RETRY_PAUSES[0]));
+        assert!(w.shared.lock().is_stuck());
+    }
+
+    #[test]
     fn a_rejected_retry_ends_the_retries() {
         let errors = vec![TradeError::Temporary("no connection".into()), TradeError::Rejected("trade answered 400".into())];
         let mut w = worker(errors, &["A"]);
@@ -622,6 +646,7 @@ mod tests {
         w.drain();
         assert_eq!(w.engine.market.searches, 2);
         assert!(w.statuses().iter().all(|s| matches!(s, Status::Failed(_))));
+        assert!(w.shared.lock().entries.iter().all(|e| !e.is_answer_seen()), "nobody could see that yet");
     }
 
     #[test]

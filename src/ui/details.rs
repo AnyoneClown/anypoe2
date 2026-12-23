@@ -2,7 +2,8 @@
 
 use super::theme::{rarity_color, regular, semibold, theme};
 use super::widgets::{
-    button, confidence_bars, elided, icon, icon_button, link, note, pips, price, put, segmented, stroke, tablet_tile, Icon, Tone, ROUND,
+    button, confidence_bars, elided, icon, icon_button, link, note, pieces, pips, price, put, segmented, stroke, tablet_tile, Icon, Tone,
+    ROUND,
 };
 use super::{format, place, Action};
 use crate::app::{plural, Entry, State, Status};
@@ -10,7 +11,9 @@ use crate::item::{Item, Kind, Limits, Measure, Rarity, PROPS};
 use crate::pricing::{Comparable, Confidence, Estimate, PriceResult, QuerySpec};
 use crate::settings::Settings;
 use crate::trade::unix_now;
-use eframe::egui::{pos2, vec2, Align, Align2, Color32, Layout, Painter, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui, Vec2};
+use eframe::egui::{
+    pos2, vec2, Align, Align2, Color32, Label, Layout, Painter, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui, Vec2,
+};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Tab {
@@ -26,6 +29,8 @@ pub struct Details {
     draft: Option<(u64, Limits, Limits)>,
 }
 
+/// The name of the item and what is said about it, or the picture of a tablet beside them.
+const HEADER: f32 = 46.0;
 /// The tiles with the limits.
 const TILE: f32 = 46.0;
 const GAP: f32 = 5.0;
@@ -38,23 +43,16 @@ fn tile_rows(item: &Item) -> usize {
 }
 
 impl Details {
-    /// The space needed: most of it goes to the listings, and without them a few lines are enough.
-    pub fn height(entry: &Entry, window: f32) -> f32 {
-        if entry.result.is_some() {
-            (window * 0.52).clamp(250.0, 470.0) + (tile_rows(&entry.item) - 1) as f32 * (TILE + GAP)
-        } else {
-            132.0
-        }
+    /// The same for every item, with a price or without, so that nothing moves when the price comes.
+    pub fn height(window: f32) -> f32 {
+        (window * 0.55).clamp(250.0, 470.0)
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
         header(ui, entry, actions);
-        let Some(result) = &entry.result else {
-            ui.add_space(4.0);
-            return waiting(ui, entry, actions);
-        };
+        let Some(result) = &entry.result else { return waiting(ui, entry, actions) };
         summary(ui, entry, result, state, actions);
-        self.limits(ui, entry, result, actions);
+        let changed = self.limits(ui, entry, result);
 
         ui.horizontal(|ui| {
             let found = result.estimate.comparables.len();
@@ -63,28 +61,31 @@ impl Details {
             if let Some(tab) = segmented(ui, &options, self.tab, None) {
                 self.tab = tab;
             }
+            // This place is always here, so changing a limit moves nothing.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let skipped = result.estimate.unknown_currency;
-                let spec = &result.spec;
-                let only = conditions(spec);
-                let mut hint = format!("Other {}s are not compared.", entry.item.noun());
-                if let Some(switches) = switches(spec) {
-                    hint += &format!("\n{switches}");
+                let is_changed = changed.is_some();
+                if let Some(limits) = changed {
+                    if button(ui, Some(Icon::Refresh), "Search again", Tone::Accent, !entry.is_queued()).clicked() {
+                        actions.push(Action::Search(entry.id, Some(limits)));
+                    }
+                    if link(ui, "Reset").clicked() {
+                        self.draft = None;
+                    }
+                } else if entry.custom.is_some()
+                    && link(ui, "Automatic limits").on_hover_text("Search with the usual limits again").clicked()
+                {
+                    actions.push(Action::Search(entry.id, None));
                 }
-                if self.tab == Tab::Modifiers {
-                    return;
-                }
-                if spec.missing > 0 {
-                    let mods = spec.mods();
-                    let weaker = "Too few tablets have all of them, so this one may be worth more.";
-                    note(ui, format!("With {} of {mods} modifiers", mods - spec.missing), theme().warn).on_hover_text(weaker);
-                } else if skipped == 0 && !only.is_empty() {
-                    note(ui, format!("Only {}", only.join(", ")), theme().faint).on_hover_text(hint);
-                }
-                if skipped > 0 {
-                    note(ui, format!("{skipped} skipped"), theme().warn)
-                        .on_hover_text(format!("There is no exchange rate for the currency of {} yet", plural(skipped, "listing")));
-                }
+                // The note begins at the same place whatever is on the right.
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| match self.tab {
+                    _ if is_changed && result.spec.missing > 0 => {
+                        let hint = "Now some of them may be missing. In a search with your own limits all of these are needed, \
+                                    so turn off those that are not.";
+                        note(ui, "All needed", theme().warn).on_hover_text(hint);
+                    }
+                    Tab::Listings if !is_changed => about_search(ui, entry, result),
+                    _ => {}
+                });
             });
         });
         match self.tab {
@@ -94,8 +95,8 @@ impl Details {
     }
 
     /// Tiles with everything that matters: what the item has, and what a listing must have to be
-    /// compared with it.
-    fn limits(&mut self, ui: &mut Ui, entry: &Entry, result: &PriceResult, actions: &mut Vec<Action>) {
+    /// compared with it. Returns the limits if they are no longer those of the search.
+    fn limits(&mut self, ui: &mut Ui, entry: &Entry, result: &PriceResult) -> Option<Limits> {
         let item = &entry.item;
         let current = &result.spec.limits;
         let mut limits = match self.draft.take() {
@@ -121,26 +122,35 @@ impl Details {
             limits.sort_unstable();
         }
 
-        let changed = limits != *current;
-        if changed || entry.custom.is_some() {
-            ui.horizontal(|ui| {
-                if changed {
-                    if button(ui, Some(Icon::Refresh), "Search with these limits", Tone::Accent, !entry.is_queued()).clicked() {
-                        actions.push(Action::Search(entry.id, Some(limits.clone())));
-                    }
-                    if link(ui, "Reset").clicked() {
-                        limits = current.clone();
-                    }
-                    if result.spec.missing > 0 {
-                        let hint = "Now some of them may be missing. In a search with your own limits, turn off those that may.";
-                        note(ui, "All of these will be needed", theme().warn).on_hover_text(hint);
-                    }
-                } else if link(ui, "Back to automatic limits").clicked() {
-                    actions.push(Action::Search(entry.id, None));
-                }
-            });
+        if limits == *current {
+            return None;
         }
-        self.draft = (limits != *current).then(|| (entry.id, current.clone(), limits));
+        self.draft = Some((entry.id, current.clone(), limits.clone()));
+        Some(limits)
+    }
+}
+
+/// What the listings have in common, or what is wrong with them.
+fn about_search(ui: &mut Ui, entry: &Entry, result: &PriceResult) {
+    let t = theme();
+    let (spec, skipped) = (&result.spec, result.estimate.unknown_currency);
+    if spec.missing > 0 {
+        let mods = spec.mods();
+        let weaker = "Too few tablets have all of them, so this one may be worth more.";
+        note(ui, format!("With {} of {mods} modifiers", mods - spec.missing), t.warn).on_hover_text(weaker);
+    }
+    if skipped > 0 {
+        let hint = format!("There is no exchange rate for the currency of {} yet", plural(skipped, "listing"));
+        note(ui, format!("{skipped} skipped"), t.warn).on_hover_text(hint);
+    }
+    let only = conditions(spec);
+    if spec.missing == 0 && skipped == 0 && !only.is_empty() {
+        let mut hint = format!("Other {}s are not compared.", entry.item.noun());
+        if let Some(switches) = switches(spec) {
+            hint += &format!("\n{switches}");
+        }
+        let text = RichText::new(format!("Only {}", only.join(", "))).size(12.5).color(t.faint);
+        ui.add(Label::new(text).truncate().show_tooltip_when_elided(false)).on_hover_text(hint);
     }
 }
 
@@ -296,13 +306,13 @@ impl Tile<'_> {
 }
 
 fn header(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
-    let Some(tablet) = entry.item.tablet() else { return title(ui, entry, actions) };
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let (tile, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
-        tablet_tile(ui.painter(), tile, tablet);
-        ui.vertical(|ui| title(ui, entry, actions));
-    });
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+    let mut left = area.left();
+    if let Some(tablet) = entry.item.tablet() {
+        tablet_tile(ui.painter(), Rect::from_min_size(area.min, Vec2::splat(HEADER)), tablet);
+        left += HEADER + 10.0;
+    }
+    place(ui, pos2(left, area.top()), vec2(area.right() - left, HEADER), Layout::top_down(Align::Min), |ui| title(ui, entry, actions));
 }
 
 fn title(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
@@ -347,18 +357,27 @@ fn title(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
             actions.push(Action::Remove(entry.id));
         }
         if icon_button(ui, Icon::Hide, vec2(26.0, 24.0), "Close the details (or click the row again)").clicked() {
-            actions.push(Action::Select(None));
+            actions.push(Action::CloseDetails);
         }
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        for (i, (text, color)) in parts.into_iter().enumerate() {
-            if i > 0 {
-                note(ui, "·", t.faint);
-            }
-            note(ui, text, color);
+    if parts.is_empty() {
+        return;
+    }
+    let mut line: Vec<(&str, Color32)> = Vec::new();
+    for (text, color) in &parts {
+        if !line.is_empty() {
+            line.push(("  ·  ", t.faint));
         }
-    });
+        line.push((text, *color));
+    }
+    // One line whatever is said, or the price below would move.
+    let galley = pieces(ui.painter(), regular(12.5), &line, ui.available_width());
+    let cut = galley.elided;
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    put(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, galley);
+    if cut {
+        response.on_hover_text(line.iter().map(|(text, _)| *text).collect::<String>());
+    }
 }
 
 /// What the listings have in common besides the limits in the tiles.
@@ -379,18 +398,46 @@ fn switches(spec: &QuerySpec) -> Option<&'static str> {
     })
 }
 
-/// Nothing has been found yet.
+/// Where the price is, or is going to be.
+fn card(ui: &mut Ui) -> Rect {
+    let t = theme();
+    let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
+    ui.painter().rect(card, 7, t.surface, stroke(1.0, t.line), StrokeKind::Inside);
+    card
+}
+
+/// The buttons at the right end of the first line of the card.
+fn card_buttons(ui: &mut Ui, card: Rect, add: impl FnOnce(&mut Ui)) {
+    place(ui, pos2(card.right() - 232.0, card.top() + 11.0), vec2(220.0, 28.0), Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        add(ui);
+    });
+}
+
+/// Nothing has been found yet. It is said in the place of the price.
 fn waiting(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
     let t = theme();
-    match &entry.status {
-        Status::Failed(message) => {
-            note(ui, format!("Could not be priced: {message}"), t.bad);
+    let card = card(ui);
+    let (state, color, more) = match &entry.status {
+        Status::Failed(why) => ("Could not be priced", t.bad, why.as_str()),
+        Status::Working => ("Searching…", t.dim, "The listings of similar items are on their way"),
+        _ => ("Queued", t.dim, "The newest item is priced first"),
+    };
+    let left = card.left() + 12.0;
+    ui.painter().text(pos2(left, card.top() + 25.0), Align2::LEFT_CENTER, state, semibold(17.0), color);
+    let line = Rect::from_min_max(pos2(left, card.top() + 43.0), pos2(card.right() - 12.0, card.top() + 63.0));
+    let text = elided(ui.painter(), more, regular(12.5), t.dim, line.width());
+    let cut = text.elided;
+    put(ui.painter(), line.left_center(), Align2::LEFT_CENTER, text);
+    if cut {
+        ui.interact(line, ui.id().with("why"), Sense::hover()).on_hover_text(more);
+    }
+    if matches!(entry.status, Status::Failed(_)) {
+        card_buttons(ui, card, |ui| {
             if button(ui, Some(Icon::Refresh), "Try again", Tone::Plain, true).clicked() {
                 actions.push(Action::Search(entry.id, entry.custom.clone()));
             }
-        }
-        Status::Working => drop(note(ui, "Looking for similar listings…", t.dim)),
-        _ => drop(note(ui, "In the queue. The newest item is priced first.", t.dim)),
+        });
     }
 }
 
@@ -399,8 +446,7 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, acti
     let t = theme();
     let estimate = &result.estimate;
     let rates = state.rates.as_ref();
-    let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
-    ui.painter().rect(card, 7, t.surface, stroke(1.0, t.line), StrokeKind::Inside);
+    let card = card(ui);
     let (left, right) = (card.left() + 12.0, card.right() - 12.0);
     let fresh = entry.status == Status::Done && !entry.is_outdated();
 
@@ -420,9 +466,7 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, acti
     }
 
     // Right: what can be done with it.
-    let buttons = pos2(right - 220.0, line - 14.0);
-    place(ui, buttons, vec2(220.0, 28.0), Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+    card_buttons(ui, card, |ui| {
         if button(ui, Some(Icon::Open), "Trade", Tone::Plain, true).on_hover_text("Open this search on the trade site").clicked() {
             actions.push(Action::Open(result.url.clone()));
         }
@@ -537,17 +581,20 @@ fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State) {
     let all = &result.estimate.comparables;
     if all.is_empty() {
         ui.add_space(6.0);
-        let text = if result.estimate.unknown_currency > 0 {
-            "All the listings found are priced in currencies without a known exchange rate."
-        } else {
-            "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again."
-        };
-        note(ui, text, t.dim);
-        if let Some(switches) = switches(&result.spec) {
-            let only = conditions(&result.spec).join(", ");
-            note(ui, format!("Only these {}s were searched for: {only}.", entry.item.noun()), t.dim);
-            note(ui, switches, t.dim);
-        }
+        // A low panel has no room for all of it.
+        ScrollArea::vertical().id_salt(("nothing", entry.id)).min_scrolled_height(0.0).show(ui, |ui| {
+            let text = if result.estimate.unknown_currency > 0 {
+                "All the listings found are priced in currencies without a known exchange rate."
+            } else {
+                "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again."
+            };
+            note(ui, text, t.dim);
+            if let Some(switches) = switches(&result.spec) {
+                let only = conditions(&result.spec).join(", ");
+                note(ui, format!("Only these {}s were searched for: {only}.", entry.item.noun()), t.dim);
+                note(ui, switches, t.dim);
+            }
+        });
         return;
     }
     let width = ui.available_width();

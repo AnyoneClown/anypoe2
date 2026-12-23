@@ -1,12 +1,13 @@
 //! The list of waystones and tablets and what stands above it.
 
-use super::theme::{rarity_color, regular, semibold, tablet_color, theme};
+use super::theme::{rarity_color, regular, semibold, theme};
 use super::widgets::{confidence_bars, elided, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND};
 use super::{format, orbs, Action, SIDE};
 use crate::app::{plural, Entry, State, Status};
-use crate::item::{table, Group, Item, Kind, Measure, PROPS};
+use crate::item::{table, Item, Kind, Measure, PROPS};
 use crate::pricing::Confidence;
 use crate::settings::Settings;
+use eframe::egui::style::ScrollAnimation;
 use eframe::egui::{
     pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui, Vec2,
 };
@@ -14,57 +15,10 @@ use std::collections::BTreeSet;
 
 const ROW_HEIGHT: f32 = 54.0;
 const COMPACT_HEIGHT: f32 = 32.0;
-
-/// What there is in the list, by pictures. A click leaves only one kind in it.
-pub fn group_filter(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
-    let t = theme();
-    let groups = state.groups();
-    let chosen = state.group();
-    let chips: Vec<(Option<Group>, usize)> =
-        std::iter::once((None, state.entries.len())).chain(groups.into_iter().map(|(group, count)| (Some(group), count))).collect();
-    Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 0 }).show(ui, |ui| {
-        const GAP: f32 = 4.0;
-        let count = chips.len() as f32;
-        let width = ((ui.available_width() - GAP * (count - 1.0)) / count).min(62.0);
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        for (i, (group, count)) in chips.into_iter().enumerate() {
-            let rect = Rect::from_min_size(row.min + vec2((width + GAP) * i as f32, 0.0), vec2(width, row.height()));
-            let response = ui.interact(rect, ui.id().with(("group", group)), Sense::click());
-            let on = group == chosen;
-            let (fill, border, ink) = match (on, response.hovered()) {
-                (true, _) => (t.selected, t.accent.gamma_multiply(0.75), t.text),
-                (false, true) => (t.hover, t.line, t.text),
-                (false, false) => (t.inset, t.line, t.dim),
-            };
-            let p = ui.painter();
-            p.rect(rect, ROUND, fill, stroke(1.0, border), StrokeKind::Inside);
-            let sign = pos2(rect.left() + rect.width() / 2.0 - 9.0, rect.center().y);
-            let number = pos2(rect.left() + rect.width() / 2.0 + 14.0, rect.center().y);
-            let hint = match group {
-                None => {
-                    p.text(sign, Align2::CENTER_CENTER, "All", regular(12.5), ink);
-                    "Everything in the list".to_string()
-                }
-                Some(Group::Waystones) => {
-                    logo(p, sign, 10.0);
-                    plural(count, "waystone")
-                }
-                Some(Group::Tablets(base)) => {
-                    // The pictures are dark and look alike when they are small.
-                    let line =
-                        Rect::from_min_max(pos2(rect.left() + 8.0, rect.bottom() - 4.0), pos2(rect.right() - 8.0, rect.bottom() - 2.0));
-                    p.rect_filled(line, 1, tablet_color(base).gamma_multiply(if on { 1.0 } else { 0.65 }));
-                    orbs::tablet(p, sign - vec2(0.0, 1.5), 27.0, base, base, 1.0);
-                    plural(count, base)
-                }
-            };
-            p.text(number, Align2::CENTER_CENTER, count.to_string(), semibold(13.0), ink);
-            if response.on_hover_text(hint).clicked() {
-                actions.push(Action::ShowGroup(group.filter(|_| !on)));
-            }
-        }
-    });
-}
+/// The room for the price and for the line below it. It is there before they are, so that what stands to
+/// the left of them is cut at the same place all the time.
+const PRICE_WIDTH: f32 = 136.0;
+const RANGE_WIDTH: f32 = 96.0;
 
 /// Chips that turn the properties on and off for every search.
 pub fn property_filter(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Action>) {
@@ -164,11 +118,12 @@ pub fn list(ui: &mut Ui, state: &State, scroll_to: Option<u64>, actions: &mut Ve
             // The id belongs to the item, not to the place: the list may change under the mouse.
             let response = ui.push_id(entry.id, |ui| row(ui, entry, state)).inner;
             if scroll_to == Some(entry.id) {
-                response.scroll_to_me(None);
+                // At once: rows on the move are hard to click.
+                response.scroll_to_me_animation(None, ScrollAnimation::none());
             }
             if response.clicked() {
-                let selected = state.selected == Some(entry.id);
-                actions.push(Action::Select((!selected).then_some(entry.id)));
+                let is_open = state.settings.details_open && state.selected == Some(entry.id);
+                actions.push(if is_open { Action::CloseDetails } else { Action::Pick(entry.id) });
             }
             if response.middle_clicked() {
                 actions.push(Action::Remove(entry.id));
@@ -218,6 +173,12 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
 
     let right = rect.right() - 12.0;
     let (price_left, below_left) = price_column(ui, entry, state, rect.with_max_x(right), compact);
+    if let Status::Failed(why) = &entry.status {
+        let place = rect.with_min_x(price_left.min(below_left));
+        // Senses only hovering, so clicks still go to the row.
+        ui.interact(place, response.id.with("failure"), Sense::hover()).on_hover_text(why);
+    }
+    let (price_left, below_left) = (price_left.min(right - PRICE_WIDTH), below_left.min(right - RANGE_WIDTH));
 
     let left = badge.right() + 10.0;
     let mut right = price_left - 12.0;
@@ -266,7 +227,7 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
             Status::Pending => say("Queued", t.faint),
             Status::Working => say("Searching…", t.dim),
             Status::Failed(_) => say("Failed", t.bad),
-            Status::Done => say("No similar listings", t.dim),
+            Status::Done => say("No listings", t.dim),
         };
     };
     // An outdated price is dimmed until it is found again.

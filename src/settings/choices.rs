@@ -93,25 +93,6 @@ choice! {
 }
 
 choice! {
-    /// Where the panel appears over the game.
-    Side {
-        Auto = "auto" / "On the side of the cursor",
-        Right = "right" / "Beside the inventory",
-        Left = "left" / "Beside the stash",
-        Free = "free" / "Where I leave it",
-    } default Auto
-}
-
-choice! {
-    /// `Kind` puts the waystones first, by tier, and then the tablets by type.
-    Sort {
-        Newest = "newest" / "Newest",
-        Price = "price" / "Price",
-        Kind = "tier" / "Type",
-    } default Newest
-}
-
-choice! {
     /// The kind of a tab in the stash: they differ in the place and size of their cells.
     StashTab {
         Off = "off" / "Off",

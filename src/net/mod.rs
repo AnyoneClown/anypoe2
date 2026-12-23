@@ -65,6 +65,6 @@ impl Network {
     pub fn problem(&self) -> Option<&'static str> {
         let down = |r: &RouteStatus| matches!(&r.health, Health::Down { until, .. } if *until > Instant::now());
         let proxies = !self.failed_lists.is_empty() || self.routes.iter().any(|r| !r.source.is_empty());
-        (proxies && self.routes.iter().all(down)).then_some("No connection works right now. The Proxies tab of the settings tells why.")
+        (proxies && self.routes.iter().all(down)).then_some("No connection works. The Proxies tab of the settings tells why.")
     }
 }

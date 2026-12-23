@@ -70,6 +70,7 @@ pub enum Icon {
     Instant,
     Person,
     Hide,
+    Sort,
 }
 
 /// Points around a centre, given in units of `r`.
@@ -128,6 +129,11 @@ pub fn icon(painter: &Painter, icon: Icon, c: Pos2, r: f32, color: Color32) {
             filled(&[(-0.4, -0.95), (0.4, -0.95), (0.4, -0.35), (-0.4, -0.35)]);
         }
         Icon::Hide => line(&[(-0.75, -0.3), (0.0, 0.4), (0.75, -0.3)]),
+        Icon::Sort => {
+            for (y, end) in [(-0.65, 0.9), (0.0, 0.35), (0.65, -0.2)] {
+                line(&[(-0.9, y), (end, y)]);
+            }
+        }
         Icon::Plus => {
             line(&[(-0.75, 0.0), (0.75, 0.0)]);
             line(&[(0.0, -0.75), (0.0, 0.75)]);

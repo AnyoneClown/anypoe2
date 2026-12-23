@@ -12,6 +12,13 @@ pub struct Area {
     pub height: i32,
 }
 
+impl Area {
+    /// The game does not fill a wider screen than this: it leaves a black bar of this width at both sides.
+    pub fn black_bar(&self) -> f32 {
+        (self.width as f32 - self.height as f32 * 2.4).max(0.0) / 2.0
+    }
+}
+
 /// Column and row.
 pub type Cell = (i32, i32);
 
@@ -167,10 +174,8 @@ pub struct Layout {
 
 impl Layout {
     pub fn of(game: Area, tab: Tab) -> Self {
-        let height = game.height as f32;
-        // On wider screens the game leaves black bars at both sides.
-        let bar = (game.width as f32 - height * 2.4).max(0.0) / 2.0;
-        let (left, top, unit) = (game.left as f32 + bar, game.top as f32, height / UNITS);
+        let bar = game.black_bar();
+        let (left, top, unit) = (game.left as f32 + bar, game.top as f32, game.height as f32 / UNITS);
         let right = (game.left + game.width) as f32 - bar;
         let grid = |x: f32, y: f32, cell: f32, columns, rows| Grid { left: x, top: top + y * unit, cell: cell * unit, columns, rows };
         let folder = if tab.in_folder { FOLDER } else { 0.0 };

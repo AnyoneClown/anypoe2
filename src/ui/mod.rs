@@ -18,24 +18,26 @@ mod theme;
 mod title_bar;
 mod widgets;
 
-pub use stamps::{draw as draw_stamps, Picture, StampPainter};
+pub use stamps::{draw as draw_stamps, draw_tip, Picture, StampPainter};
 
-use crate::app::{Shared, State};
-use crate::item::Group;
+use crate::app::{Notice, Shared, State};
 use crate::settings::ThemeName;
 use actions::Action;
-use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Sense, Ui, UiBuilder};
-use footer::footer;
+use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
 use settings_page::SettingsPage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::theme;
 use title_bar::title_bar;
-use widgets::{icon, note, stroke, Icon};
+use widgets::stroke;
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to notice that the wrong button was pressed.
 const UNDO_TIME: Duration = Duration::from_secs(12);
+/// The second click of a double click comes sooner than this, in seconds, and closer than this to the
+/// first one, in points.
+const DOUBLE_CLICK: f64 = 0.3;
+const SAME_PLACE: f32 = 8.0;
 const TITLE_HEIGHT: f32 = 34.0;
 /// Space on both sides of the panel.
 const SIDE: i8 = 10;
@@ -46,11 +48,27 @@ pub struct App {
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
-    /// The item that was selected in the previous frame, and whether it had a result.
-    shown: Option<(u64, bool)>,
+    /// The list has scrolled to the item of this pick; see `State::picks`.
+    shown: u64,
     has_system_fonts: bool,
-    /// Closing the program loses the list, so it takes a second click soon after the first.
-    close_asked: Option<Instant>,
+    /// Closing the program loses the list, so it takes a second click soon after the first. The time
+    /// here and below is that of the interface, in seconds.
+    close_asked: Option<f64>,
+    /// The last click whose double click would do something else.
+    guarded: Option<Guarded>,
+    /// A click that came in the same frame as another one, and everything after it.
+    waiting: Vec<egui::Event>,
+    /// Where the messages are.
+    line: Rect,
+}
+
+/// A click that has changed what the next one does.
+struct Guarded {
+    place: Pos2,
+    /// How far from it the second one could be.
+    reach: f32,
+    /// When the next frame began. Before that nobody could see what the first one has done.
+    since: Option<f64>,
 }
 
 impl App {
@@ -59,7 +77,18 @@ impl App {
         // The size is a setting here, and Ctrl+Plus would change it without saving.
         context.options_mut(|o| o.zoom_with_keyboard = false);
         shared.attach(context);
-        Self { shared, settings: None, details: Default::default(), look: None, shown: None, has_system_fonts: false, close_asked: None }
+        Self {
+            shared,
+            settings: None,
+            details: Default::default(),
+            look: None,
+            shown: 0,
+            has_system_fonts: false,
+            close_asked: None,
+            guarded: None,
+            waiting: Vec::new(),
+            line: Rect::NOTHING,
+        }
     }
 
     /// Opens the settings on the tab with this number. For the preview example.
@@ -97,6 +126,27 @@ impl eframe::App for App {
         self.frame(context);
     }
 
+    /// The second click of a double click is not meant for what the first one has put under the mouse.
+    fn raw_input_hook(&mut self, context: &egui::Context, input: &mut egui::RawInput) {
+        let is_left = |event: &egui::Event, down: bool| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } if *pressed == down);
+        // What the first one does is known only after its frame. When a frame takes long, both come in the
+        // same one, and then the second one waits for the next.
+        input.events.splice(0..0, self.waiting.drain(..));
+        let first = input.events.iter().position(|event| is_left(event, false)).unwrap_or(input.events.len());
+        if let Some(second) = input.events[first..].iter().position(|event| is_left(event, true)) {
+            self.waiting = input.events.split_off(first + second);
+            context.request_repaint();
+        }
+
+        let (Some(guarded), Some(now)) = (&mut self.guarded, input.time) else { return };
+        if now < *guarded.since.get_or_insert(now) + DOUBLE_CLICK {
+            input.events.retain(|event| match event {
+                egui::Event::PointerButton { pos, .. } if is_left(event, true) => pos.distance(guarded.place) >= guarded.reach,
+                _ => true,
+            });
+        }
+    }
+
     /// The colour of whatever is not painted, for example for a moment while the panel is resized.
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         theme().background.to_normalized_gamma_f32()
@@ -106,13 +156,22 @@ impl eframe::App for App {
 impl App {
     fn frame(&mut self, context: &egui::Context) {
         let mut actions = Vec::new();
+        let had_list = egui::Popup::is_any_open(context);
         let shared = self.shared.clone();
         {
             let mut state = shared.lock();
             self.follow_settings(context, &state);
-            expire_notice(context, &mut state);
+            // What is being read stays, and so does the link that is about to be pressed.
+            if !context.input(|i| i.pointer.hover_pos()).is_some_and(|place| self.line.contains(place)) {
+                expire_notices(context, &mut state);
+            }
             self.draw(context, &state, &mut actions);
             schedule_repaint(context, &state, self.settings.is_some());
+        }
+        // A drop-down list has opened or closed under the mouse, or one of them has opened instead of another.
+        let has_list = had_list || egui::Popup::is_any_open(context);
+        if has_list && context.input(|i| i.pointer.any_click()) {
+            self.guard_second_click(context, SAME_PLACE);
         }
         for action in actions {
             self.apply(context, action);
@@ -125,30 +184,17 @@ impl App {
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
             title_bar(ui, state, self.settings.is_some(), actions);
         });
-        let problems = [state.hotkey_problem.as_deref(), state.network.problem(), state.trade_problem.as_deref()];
-        let problems: Vec<&str> = problems.into_iter().flatten().collect();
-        if !problems.is_empty() {
-            let frame = Frame::new().fill(t.background.lerp_to_gamma(t.warn, 0.16)).inner_margin(Margin::symmetric(SIDE, 7));
-            egui::TopBottomPanel::top("problems").frame(frame).show_separator_line(false).show(context, |ui| {
-                for text in problems {
-                    ui.horizontal_top(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
-                        icon(ui.painter(), Icon::Warning, rect.center(), 6.0, t.warn);
-                        ui.vertical(|ui| note(ui, text, t.text));
-                    });
-                }
-            });
-        }
         if let Some(page) = &mut self.settings {
-            page.show(context, state, actions);
+            self.line = page.show(context, state, actions);
             return;
         }
 
         let frame = chrome.inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 9 });
-        egui::TopBottomPanel::bottom("footer").frame(frame).show_separator_line(false).show(context, |ui| footer(ui, state, actions));
+        let footer = egui::TopBottomPanel::bottom("footer").frame(frame).show_separator_line(false);
+        self.line = footer.show(context, |ui| footer::footer(ui, state, actions)).inner;
 
-        if let Some(entry) = state.selected() {
-            let height = details::Details::height(entry, context.content_rect().height());
+        if let Some(entry) = state.selected().filter(|_| state.settings.details_open) {
+            let height = details::Details::height(context.content_rect().height());
             let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
             egui::TopBottomPanel::bottom("details").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
                 let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
@@ -156,21 +202,12 @@ impl App {
                 self.details.show(ui, entry, state, actions);
             });
         }
-        // The row may move, or the details may cover it, when the item gets its first result.
-        let shown = state.selected().map(|e| (e.id, e.result.is_some()));
-        let scroll_to = state.selected.filter(|_| self.shown != shown);
-        self.shown = shown;
+        // Only what the player does may scroll the list.
+        let scroll_to = state.selected.filter(|_| self.shown != state.picks);
+        self.shown = state.picks;
         egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
-            let groups = state.groups();
-            if groups.len() > 1 {
-                list::group_filter(ui, state, actions);
-            }
-            let has_stones = groups.is_empty() || groups.contains_key(&Group::Waystones);
-            if has_stones && !matches!(state.group(), Some(Group::Tablets(_))) {
-                list::property_filter(ui, &state.settings, actions);
-            } else {
-                ui.add_space(if groups.len() > 1 { 8.0 } else { 10.0 });
-            }
+            // They are there whatever is in the list, so that it always begins at the same place.
+            list::property_filter(ui, &state.settings, actions);
             if state.entries.is_empty() {
                 list::empty(ui, state);
             } else {
@@ -181,12 +218,22 @@ impl App {
 }
 
 /// Notices leave on time even when nothing else redraws the panel.
-fn expire_notice(context: &egui::Context, state: &mut State) {
-    let Some(notice) = &state.notice else { return };
-    let time = if notice.undo { UNDO_TIME } else { NOTICE_TIME };
-    match time.checked_sub(notice.at.elapsed()) {
-        Some(left) if !left.is_zero() => context.request_repaint_after(left + Duration::from_millis(20)),
-        _ => state.dismiss_notice(),
+fn expire_notices(context: &egui::Context, state: &mut State) {
+    let is_over = |notice: &Option<Notice>, time: Duration| {
+        let Some(notice) = notice else { return false };
+        match time.checked_sub(notice.at.elapsed()) {
+            Some(left) if !left.is_zero() => {
+                context.request_repaint_after(left + Duration::from_millis(20));
+                false
+            }
+            _ => true,
+        }
+    };
+    if is_over(&state.notice, NOTICE_TIME) {
+        state.notice = None;
+    }
+    if is_over(&state.removal, UNDO_TIME) {
+        state.forget_removed();
     }
 }
 

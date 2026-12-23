@@ -3,7 +3,10 @@
 use crate::item::{Item, Limits, Measure};
 use crate::pricing::{Conditions, PriceResult, CACHE_TIME};
 use crate::settings::Settings;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Nobody sees an answer and presses a key sooner than this.
+const REACTION_TIME: Duration = Duration::from_millis(350);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -20,6 +23,8 @@ pub struct Entry {
     /// Stays visible while the item is being priced again.
     pub result: Option<PriceResult>,
     pub priced_at: Option<Instant>,
+    /// When the player got the answer they had waited for.
+    pub(super) answered_at: Option<Instant>,
     /// Search limits chosen by hand.
     pub custom: Option<Limits>,
     /// Those of them whose modifiers have been left out of every search since then.
@@ -44,6 +49,7 @@ impl Entry {
             status: Status::Pending,
             result: None,
             priced_at: None,
+            answered_at: None,
             custom: None,
             left_out: Limits::new(),
             conditions: None,
@@ -63,6 +69,17 @@ impl Entry {
         Some(self.result.as_ref()?.estimate.price.as_ref()?.ex)
     }
 
+    /// The price is known, or that there is none, or why. An older price counts while a new one is looked for.
+    pub fn has_answer(&self) -> bool {
+        self.price_ex().is_some() || !self.is_queued()
+    }
+
+    /// The answer has been there for long enough to be seen. A press that comes sooner was meant for the sign
+    /// of waiting.
+    pub(super) fn is_answer_seen(&self) -> bool {
+        self.has_answer() && self.answered_at.is_none_or(|at| at.elapsed() >= REACTION_TIME)
+    }
+
     pub(super) fn queue(&mut self) {
         self.status = Status::Pending;
         self.version += 1;
@@ -72,10 +89,23 @@ impl Entry {
 
     /// Writes a price down, and what it was found with.
     pub fn set_result(&mut self, result: PriceResult, conditions: Conditions, settings: &Settings) {
+        self.note_answer();
         self.priced_at = Some(result.found_at);
         self.result = Some(result);
         self.conditions = Some(conditions);
         self.check_conditions(settings);
+    }
+
+    pub(super) fn set_status(&mut self, status: Status) {
+        self.note_answer();
+        self.status = status;
+    }
+
+    /// Something may be about to answer the player.
+    fn note_answer(&mut self) {
+        if !self.has_answer() {
+            self.answered_at = Some(Instant::now());
+        }
     }
 
     pub(super) fn forget_result(&mut self) {

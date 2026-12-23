@@ -5,8 +5,8 @@
 //! `problems`, `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. After `tablets-`, the
 //! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
-//! `s125`, `n2` to select the second item, and `orbs` for the real pictures, or `orbs=folder` for
-//! those saved as `chaos.png`, `Breach_Tablet.png` and so on.
+//! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
+//! the real pictures, or `orbs=folder` for those saved as `chaos.png`, `Breach_Tablet.png` and so on.
 //!
 //! `live picture.png stone.txt tablet.txt` prices real items from text files first.
 
@@ -416,6 +416,7 @@ fn main() -> eframe::Result {
     let mut settings = Settings { league: "Conquerors of Wraeclast".into(), scale: number("s").unwrap_or(100), ..Default::default() };
     settings.theme = ThemeName::ALL.iter().map(|(t, _)| *t).find(|t| options.iter().any(|o| o == t.id())).unwrap_or_default();
     settings.compact = mode == "compact";
+    settings.details_open = !options.iter().any(|o| o == "closed");
     if mode == "settings-5" {
         // Addresses that are reserved for documentation.
         settings.proxies = [21, 48, 77, 102].map(|n| format!("http://203.0.113.{n}:8080")).to_vec();
@@ -472,7 +473,7 @@ fn main() -> eframe::Result {
         if mode == "problems" {
             let mut state = shared.lock();
             state.hotkey_problem = Some("Another program is using Ctrl+Q. Close it or choose another hotkey in the settings.".into());
-            state.trade_problem = Some("Trying again: no connection (timeout: global)".into());
+            state.trade_problem = Some("no connection (timeout: global)".into());
             state.waiting_until = Some(Instant::now() + Duration::from_secs(15));
             state.selected = Some(6);
         }
@@ -483,9 +484,9 @@ fn main() -> eframe::Result {
         if mode == "limits" {
             // Raises one limit and switches another one off; works with the usual size only.
             clicks = if tablets {
-                vec![Pos2::new(114.0, 508.0), Pos2::new(400.0, 440.0)]
+                vec![Pos2::new(258.0, 532.0), Pos2::new(400.0, 464.0)]
             } else {
-                vec![Pos2::new(81.0, 508.0), Pos2::new(230.0, 488.0)]
+                vec![Pos2::new(81.0, 481.0), Pos2::new(230.0, 461.0)]
             };
         }
     }

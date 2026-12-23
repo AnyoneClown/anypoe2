@@ -1,6 +1,7 @@
 //! The settings. A copy is edited, and it takes effect only after Save; the theme and the opacity
 //! are shown right away.
 
+use super::footer::{self, one_line, said};
 use super::proxies::Proxies;
 use super::theme::{regular, semibold, theme, THEMES};
 use super::widgets::{button, choice, icon, key_caps, link, note, segmented, slider, stroke, toggle, Icon, Tone, ROUND};
@@ -48,7 +49,9 @@ pub struct SettingsPage {
     /// Whether a field had the focus in the previous frame: egui takes it away on Escape before the
     /// page is drawn.
     had_focus: bool,
-    was_reset: bool,
+    /// Where the panel was when everything was reset. It goes back to its usual place, unless it has
+    /// been moved since then.
+    reset_from: Option<Option<[i32; 2]>>,
 }
 
 impl SettingsPage {
@@ -63,24 +66,18 @@ impl SettingsPage {
             capture: None,
             refused: None,
             had_focus: false,
-            was_reset: false,
+            reset_from: None,
         }
     }
 
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    /// Returns the place of the line with the messages.
+    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let before = (self.draft.theme, self.draft.opacity);
         if self.draft.league == self.opened.league && self.draft.league != state.settings.league {
             // The league was detected while the page was open.
             self.draft.league = state.settings.league.clone();
             self.opened.league = state.settings.league.clone();
-        }
-        if self.opened.side != state.settings.side {
-            // The panel was dragged while the page was open.
-            if self.draft.side == self.opened.side {
-                self.draft.side = state.settings.side;
-            }
-            self.opened.side = state.settings.side;
         }
         // Escape first closes an open list or stops the capture, and only then the page.
         let escape = context.input(|i| i.key_pressed(Key::Escape));
@@ -90,14 +87,16 @@ impl SettingsPage {
         }
 
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        egui::TopBottomPanel::bottom("save").frame(chrome).show_separator_line(false).show(context, |ui| {
-            if let Some(notice) = &state.notice {
-                note(ui, &notice.text, t.warn);
-            }
+        let save = egui::TopBottomPanel::bottom("save").frame(chrome).show_separator_line(false).show(context, |ui| {
             let problem = self.problem();
-            if let Some(problem) = problem {
-                note(ui, problem, t.bad);
-            }
+            // As below the list, one line has the place for everything there is to say.
+            let line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
+                if let Some(problem) = problem {
+                    note(ui, problem, t.bad);
+                } else if let Some(line) = said(state).or_else(|| footer::problem(state)) {
+                    line.show(ui, state);
+                }
+            });
             ui.horizontal(|ui| {
                 if button(ui, Some(Icon::Check), "Save", Tone::Accent, problem.is_none()).clicked() {
                     actions.push(Action::CloseSettings { save: true });
@@ -107,13 +106,17 @@ impl SettingsPage {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if link(ui, "Reset to defaults")
-                        .on_hover_text("Everything except the league, the account, the proxies and the modifiers you marked")
+                        .on_hover_text(
+                            "Everything except the league, the account, the proxies and the modifiers you marked. \
+                             The panel goes back to its usual place too.",
+                        )
                         .clicked()
                     {
-                        self.reset();
+                        self.reset(state);
                     }
                 });
             });
+            line
         });
 
         egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
@@ -142,6 +145,7 @@ impl SettingsPage {
             actions.push(Action::Preview(Box::new(preview)));
             context.request_repaint();
         }
+        save.inner
     }
 
     /// The draft together with everything that has changed outside this page since it was opened.
@@ -152,32 +156,29 @@ impl SettingsPage {
             ignored_mods: current.ignored_mods.clone(),
             proxies: current.proxies.clone(),
             own_connection: current.own_connection,
-            sort: current.sort,
             free_position: current.free_position,
+            details_open: current.details_open,
             ..self.draft.clone()
         };
-        if self.was_reset {
-            let default = Settings::default();
-            (settings.compare_by, settings.sort) = (default.compare_by, default.sort);
+        if let Some(place) = self.reset_from {
+            settings.compare_by = Settings::default().compare_by;
+            settings.free_position = current.free_position.filter(|now| Some(*now) != place);
         }
         if self.draft.league == self.opened.league || self.draft.league.trim().is_empty() {
             settings.league = current.league.clone();
-        }
-        if self.draft.side == self.opened.side {
-            settings.side = current.side;
         }
         settings.league = settings.league.trim().to_string();
         settings.account = settings.account.trim().to_string();
         settings
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, state: &State) {
         let old = std::mem::take(&mut self.draft);
         self.draft.league = old.league;
         self.draft.account = old.account;
         self.refused = None;
         self.capture = None;
-        self.was_reset = true;
+        self.reset_from = Some(state.settings.free_position);
     }
 
     fn hotkey(&mut self, index: usize) -> &mut String {
@@ -211,7 +212,7 @@ impl SettingsPage {
         let t = theme();
         let d = &mut self.draft;
         section(ui, "What to search");
-        field(ui, "League", if state.leagues.is_empty() { "The list has not loaded yet" } else { "" });
+        field(ui, "League", "");
         const PRIVATE: &str = "Private league…";
         let shown = match (self.private_league, d.league.is_empty()) {
             (true, _) => PRIVATE,
@@ -225,6 +226,9 @@ impl SettingsPage {
                     d.league = league.clone();
                     self.private_league = false;
                 }
+            }
+            if state.leagues.is_empty() {
+                note(ui, "The list has not loaded yet", t.faint);
             }
             if ui.selectable_label(self.private_league, PRIVATE).clicked() {
                 self.private_league = true;
@@ -336,16 +340,6 @@ impl SettingsPage {
         slider(ui, &mut d.opacity, OPACITY, 5, percent);
         switch(ui, "Compact list", "One line for each item", &mut d.compact);
 
-        section(ui, "Place");
-        field(
-            ui,
-            "Position over the game",
-            "Dragging the panel by its title also puts it where you leave it. It moves up and down only when its height is below 100%.",
-        );
-        choice(ui, "side", &mut d.side, 260.0);
-        field(ui, "Height", "Of the game window, but never too low for the details");
-        slider(ui, &mut d.height, HEIGHT, 5, percent);
-
         section(ui, "Prices over the items");
         switch(
             ui,
@@ -374,19 +368,6 @@ impl SettingsPage {
         } else {
             self.capture = None; // the field is gone
         }
-
-        let d = &mut self.draft;
-        section(ui, "Showing and hiding");
-        switch(
-            ui,
-            "Show when an item is added",
-            "Otherwise it appears only by its hotkey or when something goes wrong",
-            &mut d.open_on_add,
-        );
-        switch(ui, "Hide together with the game", "When you switch to another program", &mut d.hide_with_game);
-        switch(ui, "Start minimized", "", &mut d.start_minimized);
-        field(ui, "Hide after", "Unless the cursor is over the panel or prices are still being found");
-        slider(ui, &mut d.auto_hide, AUTO_HIDE, 5, |v| if v == 0 { "Never".into() } else { format!("{v} s") });
     }
 
     fn hotkeys(&mut self, ui: &mut Ui) {

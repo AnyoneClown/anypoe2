@@ -4,8 +4,9 @@ use super::*;
 use crate::app::Status;
 use crate::item::Measure;
 use crate::net::{Health, Network, RouteStatus, Usage};
+use crate::pricing::testing::priced;
 use crate::pricing::{estimate, Conditions, PriceResult, QuerySpec};
-use crate::settings::{Settings, Side, Sort};
+use crate::settings::{Choice, ListingStatus, Settings};
 use crate::trade::{unix_now, Listing, Rates};
 use eframe::egui::pos2;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
@@ -22,27 +23,26 @@ struct Screen {
     texts: Vec<(String, Rect)>,
     time: f64,
     size: egui::Vec2,
+    /// The panel has asked to be closed.
+    is_closed: bool,
 }
 
 impl Screen {
     fn new(settings: Settings) -> Self {
         let context = egui::Context::default();
         let app = App::new(Shared::new(settings), &context);
-        let mut screen = Self { app, context, texts: Vec::new(), time: 0.0, size: SIZE };
+        let mut screen = Self { app, context, texts: Vec::new(), time: 0.0, size: SIZE, is_closed: false };
         screen.wait();
         screen
     }
 
-    /// Three waystones, the last one with a price and one dangerous modifier.
+    /// Three waystones, the last one with a price and one dangerous modifier. Its details are open.
     fn with_stones(settings: Settings) -> Self {
-        let mut screen = Self::new(settings);
+        let mut screen = Self::new(Settings { details_open: true, ..settings });
         let mut state = screen.app.shared.lock();
         state.leagues = vec!["Standard".into(), "Hardcore".into()];
         for name in ["First Stone", "Second Stone", "Third Stone"] {
-            let text = format!(
-                "Item Class: Waystones\nRarity: Rare\n{name}\nWaystone (Tier 15)\n--------\nItem Rarity: +42%\nPack Size: +20%\n--------\n{{ Prefix Modifier }}\nMonsters are 15(10-20)% Armoured\n"
-            );
-            assert!(state.add(&text));
+            assert!(state.add(&stone(name)));
         }
         let rates = Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]);
         let listing = |i: usize| Listing {
@@ -115,14 +115,18 @@ impl Screen {
     fn frame(&mut self, events: Vec<Event>) {
         self.time += 0.05;
         let modifiers = events.iter().find_map(|e| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None });
-        let input = RawInput {
+        let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             modifiers: modifiers.unwrap_or_default(),
             events,
             ..Default::default()
         };
+        // As the window library does it.
+        eframe::App::raw_input_hook(&mut self.app, &self.context, &mut input);
         let output = self.context.clone().run(input, |context| self.app.frame(context));
+        let mut commands = output.viewport_output.values().flat_map(|viewport| &viewport.commands);
+        self.is_closed |= commands.any(|command| *command == egui::ViewportCommand::Close);
         self.texts.clear();
         for clipped in output.shapes {
             self.collect(&clipped.shape, clipped.clip_rect);
@@ -142,11 +146,50 @@ impl Screen {
         }
     }
 
-    /// Lets the panel settle after a change.
+    /// Lets the panel settle after a change, and then nobody clicks for a moment.
     fn wait(&mut self) {
         for _ in 0..3 {
             self.frame(Vec::new());
         }
+        self.time += DOUBLE_CLICK;
+    }
+
+    /// The texts that are at another place than in the picture before. Those that are not in both of
+    /// them, or are there several times, do not count, and neither does the footer: it has other news.
+    fn moved(&self, before: &[(String, Rect)]) -> Vec<String> {
+        let footer = self.footer();
+        let place = |texts: &[(String, Rect)], text: &str| {
+            let mut places = texts.iter().filter(|(t, _)| t == text).map(|(_, r)| r.min);
+            places.next().filter(|_| places.next().is_none())
+        };
+        let is_moved = |text: &String| place(before, text).zip(place(&self.texts, text)).is_some_and(|(old, new)| old != new);
+        let texts = self.texts.iter().map(|(text, _)| text).filter(|text| !footer.contains(text));
+        texts.filter(|text| is_moved(text)).cloned().collect()
+    }
+
+    /// The line above the buttons, from left to right.
+    fn footer(&self) -> Vec<String> {
+        let buttons = self.find("Sort").y;
+        let mut line: Vec<_> = self.texts.iter().filter(|(_, r)| (buttons - 40.0..buttons - 14.0).contains(&r.center().y)).collect();
+        line.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        line.into_iter().map(|(text, _)| text.clone()).collect()
+    }
+
+    /// What they say about each of the waystones in these tests, below its name.
+    fn shows_details(&self) -> bool {
+        self.texts.iter().any(|(text, _)| text.starts_with("Tier 15"))
+    }
+
+    /// Trade has answered.
+    fn price(&mut self, id: u64, ex: impl Into<Option<f64>>) {
+        let mut state = self.state();
+        let settings = state.settings.clone();
+        let entry = state.entries.iter_mut().find(|e| e.id == id).unwrap();
+        let (result, conditions) = priced(&entry.item, ex.into(), &settings);
+        entry.set_result(result, conditions, &settings);
+        entry.status = Status::Done;
+        drop(state);
+        self.wait();
     }
 
     fn sees(&self, text: &str) -> bool {
@@ -177,6 +220,22 @@ impl Screen {
         (0..20).for_each(|_| self.frame(Vec::new()));
     }
 
+    /// The second click comes 0.2 seconds after the first one, and by then the panel has been drawn anew.
+    fn quick_clicks(&mut self, places: [Pos2; 2]) {
+        for pos in places {
+            self.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            self.frame(Vec::new());
+        }
+        self.wait();
+    }
+
+    fn double_click(&mut self, pos: Pos2) {
+        self.quick_clicks([pos, pos]);
+    }
+
     fn press_button(&mut self, pos: Pos2, button: PointerButton) {
         self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {
@@ -194,6 +253,11 @@ impl Screen {
         self.app.shared.lock()
     }
 
+    /// The names of the waystones and the tablets from top to bottom.
+    fn rows(&self) -> Vec<String> {
+        self.state().shown().iter().map(|e| e.item.name.clone()).collect()
+    }
+
     fn open_settings(&mut self, tab: &str) {
         self.app.apply(&self.context.clone(), Action::OpenSettings);
         self.wait();
@@ -201,29 +265,393 @@ impl Screen {
     }
 }
 
+fn stone(name: &str) -> String {
+    format!("Item Class: Waystones\nRarity: Rare\n{name}\nWaystone (Tier 15)\n--------\nItem Rarity: +42%\nPack Size: +20%\n--------\n{{ Prefix Modifier }}\nMonsters are 15(10-20)% Armoured\n")
+}
+
 #[test]
 fn a_row_opens_and_closes_the_details() {
     let mut screen = Screen::with_stones(Settings::default());
-    assert!(screen.sees("Tier 15"), "the newest waystone is selected by itself");
-    assert!(screen.sees("Reliable"));
+    assert!(screen.shows_details() && screen.sees("Reliable"), "the newest waystone is selected by itself");
     screen.click("Third Stone");
-    assert_eq!(screen.state().selected, None);
-    assert!(!screen.sees("Tier 15"));
+    assert!(!screen.shows_details() && !screen.state().settings.details_open);
+    assert_eq!(screen.state().selected, Some(3), "the row stays marked");
     screen.click("Second Stone");
-    assert!(screen.sees("In the queue. The newest item is priced first."));
+    assert!(screen.shows_details() && screen.sees("The newest item is priced first"));
+    screen.click("Third Stone");
+    assert!(screen.sees("Reliable"), "another row changes what the details are about");
+}
+
+#[test]
+fn only_the_player_opens_the_details() {
+    let mut screen = Screen::new(Settings::default());
+    for name in ["First Stone", "Second Stone"] {
+        assert!(screen.state().add(&stone(name)));
+        screen.wait();
+        assert!(!screen.shows_details(), "closed at the very first start, and nothing opens them");
+    }
+    screen.price(1, 5.0);
+    assert!(!screen.shows_details());
+    screen.click("First Stone");
+    assert!(screen.shows_details());
+    // They stay open and show what is added.
+    assert!(screen.state().add(&stone("Third Stone")));
+    screen.wait();
+    assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Third Stone").count(), 2, "in the list and in the details");
+    // It is the same after the next start.
+    for open in [true, false] {
+        let mut again = Screen::new(screen.state().settings.clone());
+        assert!(again.state().add(&stone("First Stone")));
+        again.wait();
+        assert_eq!(again.shows_details(), open);
+        screen.click("Third Stone");
+    }
+}
+
+#[test]
+fn a_double_click_only_opens_the_details() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.click("Third Stone");
+    screen.size.y = 540.0;
+    screen.wait();
+    for name in ["First Stone", "Second Stone", "Third Stone"] {
+        let settings = screen.state().settings.clone();
+        screen.double_click(screen.find(name));
+        assert!(screen.shows_details(), "the second click has not closed them");
+        assert_eq!(screen.state().settings, Settings { details_open: true, ..settings }, "and has hit nothing else");
+        screen.click(name);
+        assert!(!screen.shows_details(), "a later click counts");
+    }
+    screen.click("Third Stone");
+    screen.double_click(screen.find("Second Stone"));
+    assert!(screen.shows_details(), "they are about another item now");
+    assert_eq!(screen.state().selected, Some(2));
+    screen.double_click(screen.find("Second Stone"));
+    assert!(!screen.shows_details(), "the second click has not opened them again");
+}
+
+#[test]
+fn a_press_shows_the_item_above_its_details() {
+    for compact in [false, true] {
+        let mut screen = Screen::new(Settings { compact, ..Default::default() });
+        for i in 1..=30 {
+            assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+        }
+        screen.wait();
+        for i in [1, 30, 12] {
+            // As the hotkey does it: the panel may be drawn before the details open.
+            screen.state().pick(i);
+            screen.wait();
+            screen.app.shared.show_details(true);
+            screen.wait();
+            let name = format!("Stone {i}");
+            assert_eq!(screen.texts.iter().filter(|(text, _)| *text == name).count(), 2, "{name} in the list and in the details");
+            screen.app.shared.show_details(false);
+            screen.wait();
+        }
+    }
+}
+
+#[test]
+fn a_double_click_removes_only_one() {
+    let mut screen = Screen::with_stones(Settings::default());
+    // The button has no text. It is on the right of the name in the details.
+    let y = screen.texts.iter().filter(|(text, _)| text == "Third Stone").map(|(_, r)| r.center().y).fold(0.0, f32::max);
+    let trash = pos2(SIZE.x - 51.0, y);
+    screen.double_click(trash);
+    assert_eq!(screen.rows(), ["Second Stone", "First Stone"]);
+    screen.click_at(trash);
+    assert_eq!(screen.rows(), ["First Stone"], "a later click removes the next one");
+
+    // Rows are removed one after another without moving the mouse, as quickly as the player likes.
+    let mut screen = Screen::with_stones(Settings::default());
+    let row = screen.find("Third Stone");
+    screen.frame(vec![Event::PointerMoved(row)]);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            screen.frame(vec![Event::PointerButton { pos: row, button: PointerButton::Middle, pressed, modifiers: Modifiers::NONE }]);
+        }
+        screen.frame(Vec::new());
+    }
+    assert_eq!(screen.rows(), ["First Stone"]);
+
+    let mut screen = Screen::new(Settings {
+        proxies: ["http://10.0.0.1:80", "http://10.0.0.2:80", "http://10.0.0.3:80"].map(String::from).to_vec(),
+        ..Default::default()
+    });
+    screen.open_settings("Proxies");
+    screen.double_click(pos2(SIZE.x - 27.0, screen.find("10.0.0.1:80: loading…").y));
+    assert_eq!(screen.state().settings.proxies, ["http://10.0.0.2:80", "http://10.0.0.3:80"]);
+
+    let marks = ["Monsters are #% Armoured", "Monsters have #% more Life", "Players are Cursed"].map(String::from);
+    let mut screen = Screen::new(Settings { warn_mods: marks.clone().into(), ..Default::default() });
+    screen.open_settings("Search");
+    screen.size.y = 1400.0;
+    screen.wait();
+    screen.double_click(pos2(screen.find("Remove").x, screen.find(&marks[0]).y));
+    assert!(screen.state().settings.warn_mods.iter().eq(&marks[1..]));
+}
+
+#[test]
+fn a_quick_click_somewhere_else_counts() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.click("Third Stone");
+    screen.quick_clicks([screen.find("Second Stone"), screen.find("First Stone")]);
+    assert!(screen.shows_details());
+    assert_eq!(screen.state().selected, Some(1), "the list was not deaf to the second one");
+}
+
+#[test]
+fn a_double_click_only_closes_the_settings() {
+    let mut screen = Screen::new(Settings::default());
+    let cross = pos2(SIZE.x - 17.0, 17.0);
+    screen.open_settings("Panel");
+    screen.double_click(cross);
+    assert!(screen.sees("Nothing to price yet") && !screen.is_closed, "without a list the program would have ended");
+
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.price(1, 500.0);
+    let rows = screen.rows();
+    for button in ["Save", "Cancel"] {
+        screen.open_settings("Panel");
+        screen.double_click(screen.find(button));
+        assert!(screen.sees("Third Stone"));
+        assert_eq!(screen.rows(), rows, "the list has not been sorted");
+    }
+    // After Cancel everything is where it was, so a quick click on something else counts.
+    let (row, clear) = (screen.find("Third Stone"), screen.find("Clear"));
+    assert!(screen.shows_details());
+    screen.open_settings("Panel");
+    screen.quick_clicks([screen.find("Cancel"), row]);
+    assert!(!screen.shows_details());
+    // When the panel gets another size, the same point of the screen is another one of the panel.
+    screen.open_settings("Panel");
+    screen.quick_clicks([screen.find("Save"), clear]);
+    assert_eq!(screen.rows(), rows);
+    // After a key, a click is just a click, also where the mouse was at that moment.
+    screen.open_settings("Panel");
+    screen.frame(vec![Event::PointerMoved(clear)]);
+    let key = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    screen.frame(vec![key]);
+    screen.click_at(clear);
+    assert!(screen.sees("Nothing to price yet"));
+    screen.click("Undo");
+    assert_eq!(screen.rows(), rows);
+    // Under the button that opens them there is nothing to press, and they stay open.
+    screen.double_click(pos2(SIZE.x - 85.0, 17.0));
+    assert!(screen.sees("Save"));
+}
+
+#[test]
+fn a_double_click_only_chooses_from_a_list() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Search");
+    let mut wanted = Settings::default();
+    for (choice, label) in ListingStatus::ALL {
+        // The first one opens the list, and it does not close at once.
+        screen.double_click(screen.find(wanted.listing_status.label()));
+        screen.double_click(screen.find(label));
+        wanted.listing_status = *choice;
+        assert_eq!(screen.app.settings.as_ref().unwrap().draft, wanted, "nothing below {label:?} has been pressed");
+    }
+    // The first one closes the list that is open and opens another.
+    let label = wanted.listing_status.label();
+    screen.click("Any time");
+    screen.double_click(screen.find(label));
+    let (_, other) = ListingStatus::ALL.iter().find(|(_, other)| *other != label).unwrap();
+    assert!(!screen.sees("Last hour") && screen.sees(other));
+}
+
+#[test]
+fn a_double_click_is_one_click_however_long_a_frame_takes() {
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    // How many of its four events come together, one frame after another.
+    for frames in [&[1, 1, 1, 1][..], &[1, 2, 1], &[2, 2], &[2, 1, 1], &[3, 1], &[1, 3], &[4]] {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.click("Third Stone");
+        assert!(!screen.shows_details());
+        let double_click = |screen: &mut Screen, pos: Pos2| {
+            let mut events = [true, false, true, false].map(|pressed| button(pos, pressed)).into_iter();
+            screen.frame(vec![Event::PointerMoved(pos)]);
+            for together in frames {
+                screen.time += if *together > 1 { 0.5 } else { 0.0 };
+                screen.frame(events.by_ref().take(*together).collect());
+            }
+            screen.wait();
+        };
+        let row = screen.find("Second Stone");
+        double_click(&mut screen, row);
+        assert!(screen.shows_details(), "{frames:?}");
+        let y = screen.texts.iter().filter(|(text, _)| text == "Second Stone").map(|(_, r)| r.center().y).fold(0.0, f32::max);
+        double_click(&mut screen, pos2(SIZE.x - 51.0, y));
+        assert_eq!(screen.rows(), ["Third Stone", "First Stone"], "{frames:?}");
+        // Two clicks on different things are two clicks.
+        let [undo, sort] = ["Undo", "Clear"].map(|text| screen.find(text));
+        screen.frame(vec![Event::PointerMoved(undo), button(undo, true), button(undo, false), button(sort, true), button(sort, false)]);
+        screen.wait();
+        assert!(screen.sees("Nothing to price yet"));
+        screen.click("Undo");
+        assert_eq!(screen.rows(), ["Third Stone", "Second Stone", "First Stone"], "the first one counted too");
+    }
+}
+
+#[test]
+fn an_answer_moves_nothing() {
+    for compact in [false, true] {
+        let mut screen = Screen::with_stones(Settings { compact, ..Default::default() });
+        for i in 0..12 {
+            assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+        }
+        assert!(screen.state().add(TABLET));
+        screen.wait();
+        // The row in the middle is the one the details are about, and then the one on top.
+        for name in ["Stone 9", "Breach Tablet"] {
+            screen.click(name);
+            let (rows, picture) = (screen.rows(), screen.texts.clone());
+            // They come from the last one to the first, as in the queue: dear, cheap, and without a price.
+            let ids: Vec<u64> = screen.state().entries.iter().map(|e| e.id).collect();
+            for (n, id) in ids.into_iter().enumerate() {
+                screen.price(id, (n % 3 > 0).then_some(1000.0 / (n * n) as f64));
+                assert_eq!(screen.rows(), rows);
+                assert_eq!(screen.moved(&picture), Vec::<String>::new(), "after the answer about {id}");
+            }
+            let mut state = screen.state();
+            let settings = state.settings.clone();
+            state.rates = Some(Rates::fixed(&[("divine", 50.0), ("chaos", 3.0)]));
+            state.apply_settings(settings); // the prices follow the rates
+            state.entries.iter_mut().for_each(|e| e.status = Status::Failed("trade answered 400".into()));
+            state.trade_problem = Some("no connection (the address was not found)".into());
+            state.hotkey_problem = Some("Another program is using Ctrl+Q. Close it.".into());
+            state.notify("Something that has to be read");
+            drop(state);
+            screen.wait();
+            assert_eq!(screen.moved(&picture), Vec::<String>::new());
+            let mut state = screen.state();
+            (state.trade_problem, state.hotkey_problem, state.notice) = (None, None, None);
+            state.entries.iter_mut().for_each(|e| (e.status, e.result) = (Status::Pending, None));
+            drop(state);
+            screen.wait();
+        }
+    }
+}
+
+#[test]
+fn the_list_is_sorted_when_the_player_asks_for_it() {
+    /// The rows as they are drawn. The list comes after the details, so a name is found there.
+    fn rows(screen: &Screen) -> Vec<String> {
+        let mut rows = screen.rows();
+        rows.sort_by(|a, b| screen.find(a).y.total_cmp(&screen.find(b).y));
+        rows
+    }
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.size.y = 1080.0;
+    assert!(screen.state().add(&stone("Bad Stone")));
+    for (id, ex) in [(1, Some(30.0)), (2, Some(70.0)), (3, Some(50.0)), (4, None)] {
+        screen.price(id, ex);
+    }
+    assert_eq!(rows(&screen), ["Bad Stone", "Third Stone", "Second Stone", "First Stone"]);
+    screen.click("Sort");
+    assert_eq!(rows(&screen), ["Second Stone", "Third Stone", "First Stone", "Bad Stone"], "what has no price comes last");
+    screen.price(1, 500.0);
+    assert!(screen.state().add(&stone("New Stone")));
+    screen.wait();
+    assert_eq!(rows(&screen), ["New Stone", "Second Stone", "Third Stone", "First Stone", "Bad Stone"]);
+}
+
+#[test]
+fn the_hint_tells_how_many_are_searched_for_again() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let place = |screen: &Screen| screen.texts.iter().find(|(text, _)| text == "Reprice").unwrap().1;
+    let before = place(&screen);
+    let mut hint = |status: Status, wanted: &str| {
+        screen.state().entries.iter_mut().skip(1).for_each(|e| e.status = status.clone());
+        screen.wait();
+        assert_eq!(place(&screen), before, "{status:?}");
+        screen.hover(before.center());
+        assert!(screen.sees(wanted), "{status:?}");
+    };
+    hint(Status::Pending, "Search again for items with an old price or a failed search");
+    hint(Status::Failed("trade answered 400".into()), "Search again for 2 waystones with an old price or a failed search");
+    screen.state().entries.truncate(1);
+    screen.wait();
+    screen.hover(before.center());
+    assert!(screen.sees("Everything was searched for less than 10 minutes ago"));
+}
+
+#[test]
+fn a_long_text_pushes_nothing_away() {
+    const LONG: &str = "No price on the item: see Settings, Panel. If this is your stash, choose the right kind of its tab there.";
+    let place =
+        |screen: &Screen, start: &str| screen.texts.iter().rev().find(|(text, _)| text.starts_with(start)).map(|(_, r)| *r).unwrap();
+    for compact in [false, true] {
+        let mut screen = Screen::with_stones(Settings { compact, ..Default::default() });
+        screen.press_button(screen.find("First Stone"), PointerButton::Middle);
+        // The buttons are below the line and the sum is at its end.
+        let before = ["Sort", "≈ ", "1 priced"].map(|text| place(&screen, text));
+        screen.state().notify(LONG);
+        screen.wait();
+        assert_eq!(["Sort", "≈ ", "1 priced"].map(|text| place(&screen, text)), before);
+        let (undo, message) = (place(&screen, "Undo"), place(&screen, "No price on the item"));
+        assert!(message.right() <= undo.left() && undo.right() <= before[2].left(), "{message} {undo} {}", before[2]);
+        screen.click("Undo");
+        assert!(screen.sees("First Stone"));
+
+        // The name of an item is cut where its price is going to be, and its numbers before the range below.
+        let long_name = stone("Terror Edge with a Very Long Name That Goes On and On");
+        for (id, item, start) in [(4, long_name.as_str(), "Terror"), (5, TABLET, "7 uses")] {
+            assert!(screen.state().add(item));
+            screen.wait();
+            let before = place(&screen, start);
+            for ex in [None, Some(250.0), Some(250.0)] {
+                for status in [Status::Working, Status::Failed("trade answered 400".into())] {
+                    screen.state().entries.iter_mut().find(|e| e.id == id).unwrap().status = status.clone();
+                    screen.wait();
+                    assert_eq!(place(&screen, start), before, "{status:?}");
+                }
+                screen.price(id, ex);
+                assert_eq!(place(&screen, start), before, "{ex:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_row_tells_why_there_is_no_price() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().entries[1].status = Status::Failed("trade answered 400".into());
+    screen.wait();
+    screen.hover(screen.find("Failed"));
+    assert!(screen.sees("trade answered 400"));
 }
 
 #[test]
 fn a_removed_waystone_comes_back() {
     let mut screen = Screen::with_stones(Settings::default());
+    let rows = screen.rows();
     screen.press_button(screen.find("Second Stone"), PointerButton::Middle);
-    assert!(!screen.sees("Second Stone"));
+    assert!(!screen.sees("Second Stone") && screen.sees("Removed Second Stone"));
+    // Something else that is said in the meantime does not take the chance away.
+    screen.state().notify("Copied ~price 3 exalted");
+    screen.wait();
+    assert!(screen.sees("Copied ~price 3 exalted"));
     screen.click("Undo");
-    assert!(screen.sees("Second Stone"));
+    assert_eq!(screen.rows(), rows);
     screen.click("Clear");
-    assert!(screen.sees("Nothing to price yet"));
+    assert!(screen.sees("Nothing to price yet") && screen.sees("Cleared 3 waystones"));
     screen.click("Undo");
-    assert_eq!(screen.state().entries.len(), 3);
+    assert_eq!(screen.rows(), rows);
+    assert!(!screen.sees("Undo"));
+
+    // Each of them leaves in its own time.
+    let ago = |time: Duration| Instant::now().checked_sub(time).unwrap();
+    screen.click("Clear");
+    screen.state().notify("Copied ~price 3 exalted");
+    screen.state().notice.as_mut().unwrap().at = ago(NOTICE_TIME);
+    screen.wait();
+    assert!(!screen.sees("Copied ~price 3 exalted") && screen.sees("Undo"));
+    screen.state().removal.as_mut().unwrap().at = ago(UNDO_TIME);
+    screen.wait();
+    assert!(!screen.sees("Undo") && !screen.state().remembers(1));
 }
 
 #[test]
@@ -235,10 +663,27 @@ fn limits_are_changed_by_hand() {
     screen.click("Reset");
     assert!(screen.sees("≥ 42") && !screen.sees("Reset"));
     screen.click_at(limit);
-    screen.click("Search with these limits");
+    screen.click("Search again");
     let state = screen.state();
     assert_eq!(state.entries[0].custom, Some(vec![(Measure::Property(1), 20)]));
     assert!(state.entries[0].is_queued());
+}
+
+#[test]
+fn changing_the_limits_moves_nothing() {
+    for (mut screen, limit) in [(Screen::with_stones(Settings::default()), "≥ 42"), (Screen::with_tablet(Settings::default()), "≥ 6")] {
+        let picture = screen.texts.clone();
+        screen.click_at(screen.find(limit) + vec2(28.0, 0.0));
+        assert!(screen.sees("Search again"));
+        assert_eq!(screen.moved(&picture), Vec::<String>::new());
+        let limits = screen.state().entries[0].item.measures();
+        screen.state().entries[0].custom = Some(limits);
+        screen.click("Reset");
+        assert!(screen.sees("Automatic limits"));
+        assert_eq!(screen.moved(&picture), Vec::<String>::new());
+        screen.click("Automatic limits");
+        assert_eq!(screen.state().entries[0].custom, None);
+    }
 }
 
 #[test]
@@ -262,22 +707,18 @@ fn a_tablet_shows_its_type_and_uses() {
 }
 
 #[test]
-fn the_list_shows_one_type_at_a_time() {
-    let mut screen = Screen::with_tablet(Settings::default());
-    let all = screen.find("All");
-    // The chips after it are for the waystones and for the tablets.
-    let (stones, tablets) = (all + vec2(66.0, 0.0), all + vec2(132.0, 0.0));
-    screen.click_at(tablets);
-    assert!(!screen.sees("Second Stone") && screen.sees("Breach Tablet") && screen.sees("1 of 4 items"));
-    assert!(!screen.sees("Monster Rarity"), "the properties of waystones do not matter here");
-    screen.click_at(stones);
-    assert!(screen.sees("Second Stone") && !screen.sees("Planar Challenge") && screen.sees("3 of 4 items"));
-    // The same chip again brings everything back.
-    screen.click_at(stones);
-    assert!(screen.sees("Second Stone") && screen.sees("Breach Tablet") && screen.sees("4 items"));
-    screen.click_at(stones);
-    screen.click("All");
-    assert!(screen.sees("4 items"));
+fn the_list_begins_at_the_same_place_whatever_is_in_it() {
+    let mut screen = Screen::new(Settings::default());
+    let above = screen.find("Monster Rarity");
+    let mut first = None;
+    for (text, name) in [(TABLET, "Breach Tablet"), (&stone("First Stone"), "First Stone"), (TABLET, "Breach Tablet")] {
+        assert!(screen.state().add(text));
+        screen.wait();
+        assert_eq!(screen.find("Monster Rarity"), above);
+        assert_eq!(screen.find(name).y, *first.get_or_insert(screen.find(name).y));
+        screen.state().clear();
+        screen.wait();
+    }
 }
 
 #[test]
@@ -297,7 +738,7 @@ fn limits_of_a_tablet_are_changed_by_hand() {
     screen.click("any");
     assert!(screen.sees("required"));
     screen.click("required");
-    screen.click("Search with these limits");
+    screen.click("Search again");
     assert_eq!(screen.state().entries[0].custom, Some(vec![(uses, 7), (pack, 18), (reroll, -16)]));
     screen.click("Reset");
     assert!(screen.sees("≤ −18%") && screen.sees("required") && !screen.sees("Reset"));
@@ -313,9 +754,9 @@ fn a_tablet_found_without_one_of_its_modifiers_says_so() {
     assert!(screen.sees("They may lack 1 of the modifiers."));
     // Limits chosen by hand are what a listing must have.
     screen.click_at(screen.find("≥ 6") + vec2(28.0, 0.0));
-    assert!(screen.sees("All of these will be needed"));
+    assert!(screen.sees("All needed") && !screen.sees("With 2 of 3 modifiers"));
     screen.click("Reset");
-    assert!(!screen.sees("All of these will be needed"));
+    assert!(!screen.sees("All needed"));
     // The listings that are left out do not hide it.
     screen.state().entries[0].result.as_mut().unwrap().estimate.unknown_currency = 2;
     screen.wait();
@@ -330,7 +771,8 @@ fn a_unique_tablet_that_is_not_known_says_so() {
         let text = format!("Item Class: Tablet\nRarity: Unique\n{name}\nRitual Tablet\n--------\n5 uses remaining\n");
         assert!(screen.state().add(&text));
         screen.wait();
-        assert_eq!((screen.sees(name), screen.sees(notice)), (true, !known), "{name}");
+        let told = screen.texts.iter().any(|(text, _)| text.contains(notice));
+        assert_eq!((screen.sees(name), told), (true, !known), "{name}");
     }
 }
 
@@ -366,12 +808,34 @@ fn a_modifier_of_a_tablet_is_left_out_of_the_search() {
 fn closing_a_full_list_needs_two_clicks() {
     let mut screen = Screen::with_stones(Settings::default());
     let cross = pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
-    screen.click_at(cross);
-    assert!(screen.sees("Click again to close the program and lose 3 waystones"));
+    let click = |screen: &mut Screen| {
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            screen
+                .frame(vec![Event::PointerMoved(cross), Event::PointerButton { pos: cross, button, pressed, modifiers: Modifiers::NONE }]);
+        }
+    };
+    let warning = "Click again to close the program and lose 3 waystones";
+    click(&mut screen);
+    click(&mut screen);
+    assert!(!screen.is_closed, "a double click is one click");
+    screen.wait();
+    assert!(screen.sees(warning));
+    // Too late: this is the first click again.
+    screen.time += NOTICE_TIME.as_secs_f64();
+    click(&mut screen);
+    assert!(!screen.is_closed);
     // On the settings page the same button only leaves the page.
     screen.open_settings("Search");
     screen.click_at(cross);
     assert!(screen.sees("Third Stone"));
+    screen.wait();
+    click(&mut screen);
+    assert!(screen.is_closed, "the player has read it and clicks again");
+    // There is nothing to lose here.
+    let mut screen = Screen::new(Settings::default());
+    click(&mut screen);
+    assert!(screen.is_closed);
 }
 
 #[test]
@@ -488,80 +952,108 @@ fn listings_scroll_evenly_to_the_last_one() {
     }
     screen.wait();
     assert!(screen.sees("31"), "the most expensive listing");
-    let footer = screen.find("Newest").y;
+    let footer = screen.find("Sort").y;
     assert!(footer - last(&screen) < 80.0, "no gap below the last listing");
 }
 
 #[test]
-fn the_stone_stays_in_sight_when_its_price_moves_it() {
-    let mut screen = Screen::with_stones(Settings { sort: Sort::Price, ..Default::default() });
-    let mut state = screen.state();
-    let (listings, spec) = state.entries[0].result.as_ref().map(|r| (r.listings.clone(), r.spec.clone())).unwrap();
+fn the_list_scrolls_only_to_what_the_player_has_picked() {
+    let mut screen = Screen::with_stones(Settings::default());
     for i in 0..20 {
-        assert!(state.add(&format!("Item Class: Waystones\nRarity: Rare\nDear {i}\nWaystone (Tier 15)\n--------\nPack Size: +20%\n")));
+        assert!(screen.state().add(&stone(&format!("Stone {i}"))));
     }
-    let settings = state.settings.clone();
-    let rates = state.rates.unwrap();
-    let result = |factor: f64| {
-        let times = |l: &Arc<Listing>| Arc::new(Listing { amount: l.amount * factor, ..Listing::clone(l) });
-        let listings: Vec<Arc<Listing>> = listings.iter().map(times).collect();
-        let estimate = estimate(&listings, &[], &rates, &settings, 0);
-        PriceResult {
-            spec: spec.clone(),
-            own: Vec::new(),
-            url: String::new(),
-            total: None,
-            stage: 0,
-            estimate,
-            listings,
-            found_at: Instant::now(),
-        }
-    };
-    for entry in state.entries.iter_mut().filter(|e| e.item.name.starts_with("Dear")) {
-        (entry.status, entry.result) = (Status::Done, Some(result(5.0)));
-    }
-    assert!(state.add("Item Class: Waystones\nRarity: Rare\nCheap One\nWaystone (Tier 15)\n--------\nPack Size: +20%\n"));
-    drop(state);
     screen.wait();
-    let rows = |screen: &Screen| screen.texts.iter().filter(|(t, _)| t == "Cheap One").count();
-    assert_eq!(rows(&screen), 2, "in the list and in the details");
-    let mut state = screen.state();
-    (state.entries[0].status, state.entries[0].result) = (Status::Done, Some(result(0.5)));
-    drop(state);
-    for _ in 0..20 {
-        screen.wait(); // the list scrolls smoothly
+    assert!(screen.sees("Stone 19") && !screen.sees("First Stone"));
+    // The player looks at the end of the list, and nothing pulls it back.
+    screen.frame(vec![Event::PointerMoved(screen.find("Stone 19"))]);
+    for _ in 0..100 {
+        let delta = vec2(0.0, -30.0);
+        screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
     }
-    assert_eq!(rows(&screen), 2);
+    screen.wait();
+    let count = |screen: &Screen, name: &str| screen.texts.iter().filter(|(text, _)| text == name).count();
+    screen.click("Sort");
+    assert_eq!(count(&screen, "Stone 19"), 1, "the selected one is only in the details");
+    let picture = screen.texts.clone();
+    assert!(screen.sees("First Stone") && !screen.sees("Stone 18"));
+    for id in [23, 1, 10] {
+        screen.price(id, 40.0);
+        assert_eq!(screen.moved(&picture), Vec::<String>::new());
+    }
+    // The next one is selected when it leaves, and stays selected when it comes back.
+    screen.state().remove(23);
+    screen.wait();
+    let selected = screen.state().selected().unwrap().item.name.clone();
+    assert_eq!(count(&screen, &selected), 1);
+    screen.click("Undo");
+    assert_eq!((count(&screen, &selected), screen.rows().len()), (1, 23));
+    // Something was pressed in the game: a new one, and one from the list again.
+    for (name, other) in [("New Stone", "First Stone"), ("First Stone", "New Stone"), ("New Stone", "First Stone")] {
+        assert!(screen.state().add(&stone(name)));
+        screen.wait();
+        assert_eq!((count(&screen, name), count(&screen, other)), (2, 0), "in the list and in the details");
+    }
+    // Pressed again, it comes into sight again.
+    let elsewhere = |screen: &mut Screen| {
+        screen.frame(vec![Event::PointerMoved(pos2(200.0, 150.0))]);
+        for _ in 0..100 {
+            let delta = vec2(0.0, -30.0);
+            screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+        }
+        screen.wait();
+        count(screen, "New Stone")
+    };
+    assert_eq!(elsewhere(&mut screen), 1);
+    assert!(screen.state().add(&stone("New Stone")));
+    screen.wait();
+    assert_eq!(count(&screen, "New Stone"), 2);
 }
 
 #[test]
-fn a_panel_dragged_during_the_settings_can_be_put_back() {
+fn a_row_at_the_lower_edge_is_not_hidden_by_its_details() {
+    let mut screen = Screen::with_stones(Settings::default());
+    for i in 0..20 {
+        assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+    }
+    screen.wait();
+    screen.click("Stone 19"); // the details are closed, and there is more room for the list
+    let last = screen.texts.iter().rev().find(|(text, _)| text.starts_with("Stone ")).unwrap().0.clone();
+    screen.click(&last);
+    assert_eq!(screen.texts.iter().filter(|(text, _)| *text == last).count(), 2, "{last} is in the list and in the details");
+}
+
+#[test]
+fn a_place_chosen_by_dragging_is_kept_until_everything_is_reset() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.open_settings("Panel");
-    screen.app.change_settings(|s| (s.side, s.free_position) = (Side::Free, Some([10, 10])));
+    // The panel is dragged by its title while the page is open.
+    screen.app.change_settings(|s| s.free_position = Some([10, 20]));
     screen.wait();
-    screen.click("Where I leave it");
-    screen.click("Beside the inventory");
+    screen.click("Compact list");
     screen.click("Save");
-    assert_eq!(screen.state().settings.side, Side::Right);
-
-    // A choice that is not saved yet stays, and the original place can be chosen after it.
+    let saved = screen.state().settings.clone();
+    assert_eq!((saved.free_position, saved.compact), (Some([10, 20]), true));
     screen.open_settings("Panel");
-    screen.click("Beside the inventory");
-    screen.click("On the side of the cursor");
-    screen.app.change_settings(|s| s.side = Side::Free);
-    screen.wait();
-    screen.click("On the side of the cursor");
-    screen.click("Beside the inventory");
+    screen.click("Reset to defaults");
+    screen.click("Cancel");
+    assert_eq!(screen.state().settings.free_position, Some([10, 20]));
+    // What is done last counts.
+    screen.open_settings("Panel");
+    screen.click("Reset to defaults");
+    screen.app.change_settings(|s| s.free_position = Some([30, 40]));
     screen.click("Save");
-    assert_eq!(screen.state().settings.side, Side::Right);
+    assert_eq!(screen.state().settings.free_position, Some([30, 40]));
+    screen.open_settings("Panel");
+    screen.click("Reset to defaults");
+    screen.click("Save");
+    assert_eq!(screen.state().settings.free_position, None);
 }
 
 #[test]
 fn defaults_come_back_except_what_is_personal() {
     let warn_mods = std::collections::BTreeSet::from(["Monsters are #% Armoured".to_string()]);
-    let personal = Settings { league: "Standard".into(), account: "Me".into(), warn_mods, ..Default::default() };
-    let changed = Settings { compare_by: vec!["pack".into()], sort: Sort::Kind, undercut: 10, ..personal.clone() };
+    let personal = Settings { league: "Standard".into(), account: "Me".into(), warn_mods, details_open: true, ..Default::default() };
+    let changed = Settings { compare_by: vec!["pack".into()], undercut: 10, ..personal.clone() };
     let mut screen = Screen::with_stones(changed);
     screen.open_settings("Pricing");
     screen.click("Reset to defaults");
@@ -576,7 +1068,7 @@ fn cancel_discards_everything() {
     screen.click("Abyss");
     screen.click("Compact list");
     screen.click("Cancel");
-    assert_eq!(screen.state().settings, Settings::default());
+    assert_eq!(screen.state().settings, Settings { details_open: true, ..Default::default() });
 }
 
 #[test]
@@ -648,6 +1140,81 @@ fn proxies_are_added_and_removed() {
 }
 
 #[test]
+fn the_state_of_the_proxies_moves_nothing() {
+    let proxies = ["http://10.0.0.1:80", "http://10.0.0.2:80"].map(String::from).to_vec();
+    let mut screen = Screen::new(Settings { proxies: proxies.clone(), ..Default::default() });
+    screen.open_settings("Proxies");
+    let places = |screen: &Screen| ["Check again", "Remove all", "Add"].map(|text| screen.find(text));
+    let before = places(&screen);
+    let later = Instant::now() + Duration::from_secs(59);
+    let down = Health::Down { until: later, why: "no connection".into() };
+    for (health, limited_until) in [(Health::Checking, None), (Health::Works, None), (Health::Works, Some(later)), (down, None)] {
+        let route = |source: &String| RouteStatus {
+            source: source.clone(),
+            name: source.trim_start_matches("http://").into(),
+            health: health.clone(),
+            limited_until,
+            usage: Vec::new(),
+        };
+        screen.state().network = Network { routes: proxies.iter().map(route).collect(), ..Default::default() };
+        screen.wait();
+        assert!(screen.sees("10.0.0.2:80"));
+        assert_eq!(places(&screen), before);
+    }
+}
+
+#[test]
+fn the_leagues_move_nothing_when_they_arrive() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Search");
+    let before = screen.texts.clone();
+    screen.state().leagues = vec!["Standard".into()];
+    screen.wait();
+    assert_eq!(screen.texts, before);
+    screen.state().leagues.clear();
+    screen.wait();
+    screen.click("Detected automatically");
+    screen.wait();
+    assert!(screen.sees("The list has not loaded yet"), "why there is so little to choose from");
+}
+
+#[test]
+fn a_message_stays_while_it_is_read() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let long_ago = Instant::now().checked_sub(UNDO_TIME * 2).unwrap();
+    for in_settings in [false, true] {
+        if in_settings {
+            screen.open_settings("Panel");
+        }
+        screen.state().notify("Something that is long");
+        screen.wait();
+        screen.hover(screen.find("Something that is long"));
+        screen.state().notice.as_mut().unwrap().at = long_ago;
+        screen.wait();
+        assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Something that is long").count(), 2, "the line and its hint");
+        screen.frame(vec![Event::PointerMoved(pos2(200.0, 200.0))]);
+        assert!(!screen.sees("Something that is long"), "and leaves together with the mouse");
+    }
+}
+
+#[test]
+fn why_nothing_was_found_can_be_read_in_a_low_panel() {
+    let mut screen = Screen::with_tablet(Settings { match_corrupted: true, ..Default::default() });
+    let id = screen.state().entries[0].id;
+    screen.price(id, None);
+    screen.size.y = 600.0;
+    screen.wait();
+    let last = "The switch for corrupted items is in the settings, on the Search tab.";
+    assert!(!screen.sees(last), "there is no room for it");
+    let first = "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again.";
+    screen.hover(screen.find(first));
+    let (unit, delta, modifiers) = (egui::MouseWheelUnit::Point, vec2(0.0, -200.0), Modifiers::NONE);
+    screen.frame(vec![Event::MouseWheel { unit, delta, modifiers }]);
+    (0..20).for_each(|_| screen.frame(Vec::new()));
+    assert!(screen.sees(last));
+}
+
+#[test]
 fn the_footer_tells_what_the_queue_waits_for() {
     let mut screen = Screen::with_stones(Settings::default());
     let later = Instant::now() + Duration::from_secs(59);
@@ -660,18 +1227,52 @@ fn the_footer_tells_what_the_queue_waits_for() {
     };
     let down = Health::Down { until: later, why: "no connection".into() };
     screen.state().waiting_until = Some(later);
-    let mut footer = |routes| {
+    /// The line without the time at its end.
+    fn footer(screen: &mut Screen, routes: Vec<RouteStatus>) -> String {
         screen.state().network = Network { routes, ..Default::default() };
         screen.wait();
-        let starts = ["Trade limit: ", "Next try in ", "Checking the proxies, "];
-        starts.into_iter().filter(|start| screen.texts.iter().any(|(t, _)| t.starts_with(start))).collect::<Vec<_>>()
-    };
+        screen.footer()[0].trim_end_matches(|c: char| c.is_ascii_digit() || c == ':').trim_end().to_string()
+    }
     let used_up = || route(Health::Works, Some(later));
-    assert_eq!(footer(vec![used_up()]), ["Trade limit: "]);
-    assert_eq!(footer(vec![used_up(), route(down.clone(), None)]), ["Trade limit: "]);
-    assert_eq!(footer(vec![route(down, None)]), ["Next try in "]);
-    assert_eq!(footer(vec![route(Health::Checking, None)]), ["Checking the proxies, "]);
-    assert_eq!(footer(vec![used_up(), route(Health::Checking, None)]), ["Checking the proxies, "]);
+    assert_eq!(footer(&mut screen, vec![used_up()]), "2 waiting, trade limit");
+    assert_eq!(footer(&mut screen, vec![used_up(), route(down.clone(), None)]), "2 waiting, trade limit");
+    assert_eq!(footer(&mut screen, vec![route(down.clone(), None)]), "No connection works, next try in");
+    assert_eq!(footer(&mut screen, vec![route(Health::Checking, None)]), "2 waiting, checking the proxies");
+    assert_eq!(footer(&mut screen, vec![used_up(), route(Health::Checking, None)]), "2 waiting, checking the proxies");
+    screen.state().trade_problem = Some("trade answered 503".into());
+    assert_eq!(footer(&mut screen, vec![used_up()]), "Trade answered 503, next try in");
+    screen.state().waiting_until = None;
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "Trade answered 503, trying again");
+    screen.state().trade_problem = None;
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "Pricing, 2 left");
+    // A hotkey that does not work is no reason for the prices to be late, so it waits for its turn.
+    screen.state().game_problem = Some("The game runs as administrator. So it accepts no key presses.".into());
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "The game runs as administrator", "it comes before the queue");
+    screen.state().game_problem = None;
+    screen.state().hotkey_problem = Some("Another program is using Ctrl+Q. Close it.".into());
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "Pricing, 2 left");
+    screen.state().entries.iter_mut().for_each(|e| e.status = Status::Done);
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "Another program is using Ctrl+Q");
+    screen.hover(screen.find("Another program is using Ctrl+Q"));
+    assert!(screen.sees("Another program is using Ctrl+Q. Close it."));
+    screen.state().hotkey_problem = None;
+    assert_eq!(footer(&mut screen, vec![route(Health::Works, None)]), "3 waystones");
+}
+
+#[test]
+fn what_does_not_work_is_told_in_the_settings_too() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.open_settings("Search");
+    let save = screen.find("Save");
+    for (problem, text) in [("Another program is using Ctrl+Q. Close it.", "Another program is using Ctrl+Q"), ("", "")] {
+        screen.state().hotkey_problem = (!problem.is_empty()).then(|| problem.into());
+        screen.wait();
+        assert!(text.is_empty() || screen.sees(text));
+        assert_eq!(screen.find("Save"), save, "the buttons stay where they are");
+    }
+    screen.state().notify("Copied");
+    screen.wait();
+    assert!(screen.sees("Copied") && screen.find("Save") == save);
 }
 
 #[test]

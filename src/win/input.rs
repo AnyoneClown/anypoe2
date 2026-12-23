@@ -1,11 +1,12 @@
 //! Hotkeys and copying the item under the cursor. All of it runs in one thread of its own.
 
 use super::marks::{is_wheel, Prices};
-use super::{clipboard, cursor, find_game, game_is_active, open_url, panel, wide};
-use crate::app::Shared;
+use super::tip::TipWindow;
+use super::{client_rect, clipboard, cursor, find_game, game_is_active, open_url, panel, wide};
+use crate::app::{Added, Before, Shared};
 use crate::hotkey::{key_code, Hotkey};
 use crate::item;
-use crate::marks::{matched, Answer, Item, Known, Tabs};
+use crate::marks::{matched, reply, Answer, Item, Known, Placed, Reply, Tabs, Tip};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
@@ -24,13 +25,16 @@ const MSG_FOREGROUND: u32 = WM_APP + 2;
 const TIMER_TICK: usize = 1;
 const TIMER_COPY: usize = 2;
 const TIMER_PRICES: usize = 3;
-/// The change of the active window arrives as an event; this is only a safety net, and also the
-/// clock for hiding the panel.
+const TIMER_TIP: usize = 4;
+/// The change of the active window arrives as an event, and this is only a safety net. It also notices
+/// that the game has got another size.
 const TICK_MS: u32 = 1000;
 /// The game answers Ctrl+C within a frame or two. After this long it is not going to.
 const COPY_MS: u32 = 500;
 /// How often the prices over the items follow the keys, while it matters what is open.
 const PRICES_MS: u32 = 30;
+/// How often the answer beside the cursor looks whether it has something new to say.
+const TIP_MS: u32 = 100;
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
 
@@ -69,31 +73,33 @@ struct Input {
     overwritten: bool,
     /// The game has answered at least once since the last press.
     answered: bool,
+    /// The last item it has answered with.
+    added: Option<Added>,
     /// The clipboard change made by this program itself.
     own_change: u32,
     /// Where the cursor was at every press, and what the clipboard has brought since the first one.
     presses: Vec<(POINT, Instant)>,
     answers: Vec<Answer>,
+    /// Everything has been hidden since the last press, so nothing that it brings may show itself.
+    dismissed: bool,
+    /// The prices were hidden at the last press, so the player could not see that of the item.
+    was_hidden: bool,
     /// The prices over the items, and whether their timer is running.
     prices: Prices,
     following: bool,
-    /// The player knows already that the chosen kind of the stash tab is wrong.
+    /// The answer to the last press, where no price over the item can be one.
+    tip: TipWindow,
+    /// The player knows already that the chosen kind of the stash tab is wrong,
     warned_about_tab: bool,
-    /// The panel was put in its place at least once since the game appeared.
-    docked: bool,
-    hidden_with_game: bool,
-    last_used: Instant,
+    /// and that another program has taken the main hotkey.
+    warned_about_hotkey: bool,
 }
 
 /// What the input thread needs from the settings.
 #[derive(Default)]
 struct Options {
     hotkeys: [Option<Hotkey>; COMMANDS.len()],
-    open_on_add: bool,
     restore_clipboard: bool,
-    hide_with_game: bool,
-    auto_hide: Option<Duration>,
-    start_minimized: bool,
     price_marks: bool,
 }
 
@@ -121,18 +127,19 @@ pub fn run_input(shared: Arc<Shared>) {
             saved_text: None,
             overwritten: false,
             answered: false,
+            added: None,
             own_change: 0,
             presses: Vec::new(),
             answers: Vec::new(),
+            dismissed: false,
+            was_hidden: false,
             prices: Prices::new(),
             following: false,
+            tip: TipWindow::new(),
             warned_about_tab: false,
-            docked: false,
-            hidden_with_game: false,
-            last_used: Instant::now(),
+            warned_about_hotkey: false,
         };
         input.read_settings();
-        input.docked = input.options.start_minimized;
         input.on_foreground();
 
         let mut message: MSG = std::mem::zeroed();
@@ -141,8 +148,9 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_HOTKEY, id) if id < COMMANDS.len() => input.on_hotkey(COMMANDS[id]),
                 (WM_CLIPBOARDUPDATE, _) => input.on_clipboard(),
                 (WM_TIMER, TIMER_COPY) => input.on_copy_timeout(),
-                (WM_TIMER, TIMER_TICK) => input.on_tick(),
+                (WM_TIMER, TIMER_TICK) => input.on_foreground(),
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
+                (WM_TIMER, TIMER_TIP) => input.update_tip(),
                 (WM_INPUT, _) => {
                     input.on_mouse(message.lParam);
                     DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
@@ -165,15 +173,13 @@ impl Input {
         self.release_hotkeys();
         let state = self.shared.lock();
         let s = &state.settings;
-        self.options = Options {
+        let options = Options {
             hotkeys: [&s.hotkey_add, &s.hotkey_toggle, &s.hotkey_trade, &s.hotkey_clear].map(|text| Hotkey::parse(text).ok()),
-            open_on_add: s.open_on_add,
             restore_clipboard: s.restore_clipboard,
-            hide_with_game: s.hide_with_game,
-            auto_hide: (s.auto_hide > 0).then(|| Duration::from_secs(s.auto_hide as u64)),
-            start_minimized: s.start_minimized,
             price_marks: s.price_marks,
         };
+        self.warned_about_hotkey &= options.hotkeys == self.options.hotkeys;
+        self.options = options;
         let inventory_key = key_code(&s.inventory_key).unwrap_or(b'I' as u32);
         let tabs = Tabs::of(s);
         drop(state);
@@ -183,7 +189,6 @@ impl Input {
             self.prices.marks.clear();
         }
         self.update_prices(game_is_active());
-        self.last_used = Instant::now();
         self.update_hotkeys(game_is_active());
     }
 
@@ -201,41 +206,25 @@ impl Input {
 
         if active && !self.was_active {
             self.prices.on_return();
-            let hidden = std::mem::take(&mut self.hidden_with_game);
-            if hidden || (!self.docked && !panel::is_minimized()) {
-                self.show_panel();
-            }
-            self.docked = true;
-        }
-        let elsewhere = !active && !front.is_null() && front != panel::panel();
-        if elsewhere && self.options.hide_with_game && find_game().is_some() && panel::is_visible() && !panel::is_editing() {
-            panel::minimize_panel();
-            self.hidden_with_game = true;
         }
         self.was_active = active;
 
-        let found = find_game().is_some();
+        let game = find_game();
+        let found = game.is_some();
         if !found {
-            self.docked = false;
             self.prices.marks.clear();
+        } else if let Some(game) = game.and_then(client_rect).filter(|_| active) {
+            panel::stand(&game);
         }
+        self.follow_panel();
         self.update_prices(active);
+        self.update_tip();
         let mut state = self.shared.lock();
         if state.game_found != found {
             state.game_found = found;
+            state.game_problem = None; // it was that of the game that is not running any more
             drop(state);
             self.shared.changed();
-        }
-    }
-
-    fn on_tick(&mut self) {
-        self.on_foreground();
-        let Some(limit) = self.options.auto_hide else { return };
-        let busy = panel::is_editing() || panel::is_under_cursor() || self.shared.lock().entries.iter().any(|e| e.is_queued());
-        if busy || !panel::is_visible() || !game_is_active() {
-            self.last_used = Instant::now();
-        } else if self.last_used.elapsed() >= limit {
-            panel::minimize_panel();
         }
     }
 
@@ -258,11 +247,16 @@ impl Input {
         // A key that another program holds is tried again on every tick.
         let problem = (!taken.is_empty())
             .then(|| format!("Another program is using {}. Close it or choose another hotkey in the settings.", taken.join(" and ")));
-        let mut state = self.shared.lock();
-        if state.hotkey_problem != problem {
-            state.hotkey_problem = problem;
-            drop(state);
+        let is_new = self.shared.lock().hotkey_problem != problem;
+        if is_new {
+            self.shared.lock().hotkey_problem = problem;
             self.shared.changed();
+        }
+        // Without this key nothing works, and in the game nothing would tell why.
+        let main = Command::Add as usize;
+        let is_useless = self.options.hotkeys[main].is_some() && !self.registered[main];
+        if is_useless && !std::mem::replace(&mut self.warned_about_hotkey, true) {
+            self.show_panel();
         }
     }
 
@@ -284,18 +278,20 @@ impl Input {
             Command::Toggle => {
                 if panel::is_visible() {
                     panel::minimize_panel();
+                    self.tip.hide();
+                    self.dismissed = true;
                     self.prices.marks.set_hidden(true);
+                    self.update_prices(true);
                 } else {
                     self.show_panel();
                 }
-                self.update_prices(true);
             }
             Command::Trade => {
                 let url = self.shared.lock().selected().and_then(|e| Some(e.result.as_ref()?.url.clone()));
                 match url {
                     Some(url) if open_url(&url) => {}
-                    Some(_) => self.shared.lock().notify("Could not open the browser"),
-                    None => self.shared.lock().notify("The selected item has no price yet"),
+                    Some(_) => self.say("Could not open the browser", cursor()),
+                    None => self.say("The selected item has no price yet", cursor()),
                 }
             }
             Command::Clear => self.shared.lock().clear(),
@@ -304,11 +300,40 @@ impl Input {
         self.shared.changed();
     }
 
-    /// The prices hidden together with the panel come back with it.
     fn show_panel(&mut self) {
         panel::show();
-        self.prices.marks.set_hidden(false);
-        self.last_used = Instant::now();
+        self.follow_panel();
+        self.update_prices(game_is_active());
+    }
+
+    /// The prices hidden together with the panel come back with it, whoever has shown it: the player may
+    /// have used its button on the taskbar.
+    fn follow_panel(&mut self) {
+        if panel::is_visible() {
+            self.dismissed = false;
+            self.prices.marks.set_hidden(false);
+        }
+    }
+
+    // ---------- answers beside the cursor ----------
+
+    fn say(&mut self, words: &str, point: POINT) {
+        self.show_tip(Tip::words((point.x, point.y), words, Instant::now()));
+    }
+
+    fn show_tip(&mut self, tip: Tip) {
+        self.tip.set(tip);
+        unsafe { SetTimer(self.window, TIMER_TIP, TIP_MS, None) };
+        self.update_tip();
+    }
+
+    fn update_tip(&mut self) {
+        if !game_is_active() {
+            self.tip.hide();
+        } else if self.tip.update(&self.shared) {
+            return;
+        }
+        unsafe { KillTimer(self.window, TIMER_TIP) };
     }
 
     // ---------- prices over the items ----------
@@ -356,7 +381,9 @@ impl Input {
             self.saved_text = self.options.restore_clipboard.then(clipboard::read_unless_private).flatten();
             self.overwritten = false;
         }
-        self.answered = false;
+        self.tip.hide(); // it was about the previous press
+        (self.answered, self.dismissed) = (false, false);
+        self.was_hidden = self.prices.marks.is_hidden();
         self.copies_expected += 1;
         self.presses.push((cursor(), Instant::now()));
         unsafe {
@@ -375,52 +402,51 @@ impl Input {
         self.copies_expected -= 1;
         self.overwritten = true;
         self.answered = true;
-        let (item, failure) = match text {
-            None => (Item::Unread, Some("The clipboard is busy, press again")),
+        let item = match text {
+            None => Item::Unread,
             Some(text) => {
                 let mut state = self.shared.lock();
-                let added = state.add(&text);
-                match state.selected().filter(|_| added) {
-                    Some(entry) => (Item::Known(Known::of(entry)), None),
-                    None => (Item::Other, Some("This is neither a waystone nor a tablet")),
+                state.game_problem = None; // the game does accept the keys
+                self.added = state.take(&text);
+                match self.added.and_then(|added| state.find(added.id)) {
+                    Some(entry) => Item::Known(Known::of(entry)),
+                    None => Item::Other,
                 }
             }
         };
         self.answers.push(Answer { number: sequence, item, at });
-        self.show_answer(failure);
+        self.shared.changed();
         if self.copies_expected == 0 {
             self.finish_copying();
         }
     }
 
-    /// The game has not answered every press. If it has answered the last one, the earlier misses
-    /// no longer matter to the player.
+    /// The game has not answered every press, and it is not going to.
     fn on_copy_timeout(&mut self) {
-        let missed = std::mem::take(&mut self.copies_expected) > 0 && !self.answered;
-        if missed {
-            let elevated = find_game().is_some_and(runs_as_administrator);
-            self.show_answer(Some(if elevated {
-                "The game runs as administrator and does not accept key presses from Waystone Pricer. \
-                 Start it without administrator rights, or run Waystone Pricer as administrator too."
-            } else {
-                "Nothing was copied. Point at a waystone or a tablet and press again."
-            }));
-        }
+        self.copies_expected = 0;
         self.finish_copying();
     }
 
     fn finish_copying(&mut self) {
         unsafe { KillTimer(self.window, TIMER_COPY) };
         let (presses, answers) = (std::mem::take(&mut self.presses), std::mem::take(&mut self.answers));
-        if self.options.price_marks {
-            let fits = self.prices.put(&matched(&presses, &answers));
-            self.update_prices(game_is_active());
-            if !fits && !std::mem::replace(&mut self.warned_about_tab, true) {
-                self.show_answer(Some(
-                    "No price here: set your stash tab in Settings, Panel. In the shop, begin with an item that has a price.",
-                ));
-            }
+        let numbered: Vec<_> = presses.iter().enumerate().map(|(number, (point, at))| ((number, *point), *at)).collect();
+        let mut last = None;
+        for ((number, point), item) in matched(&numbered, &answers) {
+            let wants_price = self.options.price_marks;
+            let (was_shown, placed) = if wants_price { self.prices.put((point.x, point.y), item) } else { (false, Placed::Nowhere) };
+            last = (number + 1 == presses.len()).then_some((item, (was_shown && !self.was_hidden, placed)));
         }
+        if self.dismissed {
+            self.prices.marks.set_hidden(true); // they are over their items when they are shown again
+        }
+        let active = game_is_active();
+        self.update_prices(active);
+        // Nobody waits for an answer in another program, or after having hidden everything.
+        if let Some((point, _)) = presses.last().filter(|_| active && !self.dismissed) {
+            self.answer(*point, last);
+        }
+
         // An item that was on the clipboard before is not worth restoring.
         let saved = self.saved_text.take().filter(|text| self.overwritten && item::parse(text).is_none());
         if let Some(saved) = saved {
@@ -430,14 +456,56 @@ impl Input {
         }
     }
 
-    fn show_answer(&mut self, failure: Option<&str>) {
-        if let Some(text) = failure {
-            self.shared.lock().notify(text);
+    /// Tells the player what has come of the last press, unless the price over the item does. `result`
+    /// is what was copied there, whether its price was over it already, and where it is now.
+    fn answer(&mut self, point: POINT, result: Option<(Item, (bool, Placed))>) {
+        let (item, (was_shown, placed)) = match result {
+            Some(result) => result,
+            None if self.answered => return self.say("Too fast, press again", point),
+            None if find_game().is_some_and(runs_as_administrator) => {
+                self.shared.lock().game_problem = Some(
+                    "The game runs as administrator. So it accepts no key presses from Waystone Pricer: start the game \
+                     without administrator rights, or run Waystone Pricer as administrator too."
+                        .into(),
+                );
+                self.shared.changed();
+                self.say("The game runs as administrator", point);
+                return self.show_panel();
+            }
+            None => return self.say("Nothing copied", point),
+        };
+        let known = match item {
+            Item::Known(known) => known,
+            Item::Other => return self.say("Not a waystone or a tablet", point),
+            Item::Unread => return self.say("The clipboard is busy, press again", point),
+        };
+        if placed == Placed::WrongTab && !self.warned_about_tab {
+            // Nobody can read it while the panel is hidden.
+            self.warned_about_tab = panel::is_visible();
+            self.shared.lock().notify(
+                "No price on the item: see Settings, Panel. If this is your stash, choose the right kind of its tab there. \
+                 In the shop, begin with an item that has a price.",
+            );
+            self.shared.changed();
         }
-        if self.options.open_on_add || failure.is_some() {
-            self.show_panel();
+        if placed != Placed::Over {
+            self.show_tip(Tip::price((point.x, point.y), known.id, Instant::now()));
         }
-        self.shared.changed();
+        let before = self.added.filter(|added| added.id == known.id).map_or(Before::New, |added| added.before);
+        let is_stuck = self.shared.lock().is_stuck();
+        match reply(before, was_shown, placed, is_stuck) {
+            Reply::Price => {}
+            Reply::Details => {
+                self.shared.show_details(true);
+                self.shared.changed();
+                self.show_panel();
+                // Beside the cursor the price itself says more.
+                if panel::is_editing() && placed == Placed::Over {
+                    self.say("Close the settings to see more", point);
+                }
+            }
+            Reply::Panel => self.show_panel(),
+        }
     }
 }
 

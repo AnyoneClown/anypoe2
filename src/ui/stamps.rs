@@ -1,5 +1,6 @@
-//! Draws the prices over the inventory and the stash. Their windows are not egui's, because they
-//! have to be transparent and let clicks through, so the picture is made pixel by pixel.
+//! Draws the prices over the inventory and the stash, and the answers beside the cursor. Their windows
+//! are not egui's, because they have to be transparent and let clicks through, so the picture is made
+//! pixel by pixel.
 //!
 //! When a price arrives, all the others in the same window are still the same. So every cell is drawn
 //! once, kept, and only copied to its place after that; see [`StampPainter`].
@@ -12,7 +13,7 @@ use crate::settings::ThemeName;
 use ab_glyph::{point, Font, FontRef, Glyph, PxScale, ScaleFont};
 use eframe::egui::{Color32, ColorImage};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A cell that was not needed this many times in a row is forgotten.
 const KEPT_FOR: u32 = 8;
@@ -181,7 +182,7 @@ impl StampPainter {
         }
         self.drawings = self.drawings.wrapping_add(1);
         let now = self.drawings;
-        let theme = THEMES.iter().find(|t| t.name == theme).unwrap_or(&THEMES[0]);
+        let theme = named(theme);
         canvas.fill(0);
         for stamp in stamps {
             let known = self.cells.get_mut(&stamp.label);
@@ -223,17 +224,95 @@ pub fn draw(width: i32, height: i32, stamps: &[Stamp], theme: ThemeName) -> Pict
     picture
 }
 
-fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture>) -> Picture {
-    let (width, height, label) = (stamp.area.width, stamp.area.height, &stamp.label);
-    let mut picture = Picture::new(width, height);
+/// A price or a few words on a dark plate of this height. It is as wide as they need, but a price is not
+/// narrower than the sign that was there before it, so the plate keeps its size when the price comes.
+pub fn draw_tip(label: &Label, height: i32, theme: ThemeName) -> Picture {
+    let t = named(theme);
+    let line = Line::of(label);
     let size = height as f32;
-    let color = match label.tone {
-        _ if stamp.taken => t.good,
+    let big = size * 0.5;
+    let wide = line.width(big);
+    let width = (wide + size * 0.8).max(size * 2.8).ceil() as i32;
+    let mut picture = Picture::new(width, height);
+    let whole = [0, 0, width, height];
+    picture.fill(whole, t.chrome.gamma_multiply(0.95));
+    picture.frame(whole, ((size * 0.05).round() as i32).max(1), tone(label, t));
+    // The middle of the capital letters is the middle of the plate.
+    line.draw(&mut picture, (width as f32 - wide) / 2.0, (size * 0.5 + big * 0.36).round(), big, t, &mut HashMap::new());
+    picture
+}
+
+fn named(name: ThemeName) -> &'static Theme {
+    THEMES.iter().find(|t| t.name == name).unwrap_or(&THEMES[0])
+}
+
+fn tone(label: &Label, t: &Theme) -> Color32 {
+    match label.tone {
         Tone::Sure => t.accent,
         Tone::Unsure => t.warn,
         Tone::Waiting => t.dim,
         Tone::Unknown => t.bad,
-    };
+    }
+}
+
+/// The number and the orb. The better orbs look like the usual ones, so a letter is written for them,
+/// and without a picture the whole name. All the sizes follow that of the number.
+struct Line<'a> {
+    label: &'a Label,
+    unit: &'a str,
+    orb: Option<Arc<ColorImage>>,
+}
+
+impl<'a> Line<'a> {
+    const UNIT: f32 = 0.6875;
+    const ORB: f32 = 1.1875;
+    const GAP: f32 = 0.125;
+
+    fn of(label: &'a Label) -> Self {
+        let orb = pictures::picture(&label.currency);
+        let name = currency_names(&label.currency).0;
+        let unit = if orb.is_some() { name.split_once(' ').map_or("", |(letter, _)| letter) } else { name };
+        Self { label, unit, orb }
+    }
+
+    fn before_unit(&self, big: f32) -> f32 {
+        if self.unit.is_empty() {
+            0.0
+        } else {
+            big * Self::GAP
+        }
+    }
+
+    fn width(&self, big: f32) -> f32 {
+        let orb = if self.orb.is_some() { big * (Self::GAP + Self::ORB) } else { 0.0 };
+        letters(&self.label.amount, big, 0.0, 0.0).1 + self.before_unit(big) + letters(self.unit, big * Self::UNIT, 0.0, 0.0).1 + orb
+    }
+
+    fn draw(&self, picture: &mut Picture, x: f32, baseline: f32, big: f32, t: &Theme, orbs: &mut HashMap<(String, i32), Picture>) {
+        let (amount, end) = letters(&self.label.amount, big, x, baseline);
+        let (unit, end) = letters(self.unit, big * Self::UNIT, end + self.before_unit(big), baseline);
+        if let Some(orb) = &self.orb {
+            // Its middle is at the middle of the digits.
+            let (side, middle) = (big * Self::ORB, baseline - big * 0.35);
+            let size = side.round() as i32;
+            let orb = orbs.entry((self.label.currency.clone(), size)).or_insert_with(|| scaled(orb, size));
+            picture.put(orb, (end + big * Self::GAP).round() as i32, (middle - side / 2.0).round() as i32);
+        }
+        // Mixing the two up would be expensive, so Divine Orbs stand out.
+        let ink = if self.label.currency == "divine" { t.accent } else { t.text };
+        for glyph in amount.into_iter().chain(unit) {
+            let Some(outline) = font().outline_glyph(glyph) else { continue };
+            let corner = outline.px_bounds().min;
+            outline.draw(|x, y, coverage| picture.blend(corner.x as i32 + x as i32, corner.y as i32 + y as i32, ink, coverage));
+        }
+    }
+}
+
+fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture>) -> Picture {
+    let (width, height, label) = (stamp.area.width, stamp.area.height, &stamp.label);
+    let mut picture = Picture::new(width, height);
+    let size = height as f32;
+    let color = if stamp.taken { t.good } else { tone(label, t) };
     let edge = ((size * if stamp.taken { 0.06 } else { 0.036 }).round() as i32).max(1);
     let outer = [1, 1, width - 1, height - 1];
     let [left, top, right, bottom] = outer;
@@ -242,35 +321,15 @@ fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture
     // A dark line inside sets the frame off from a bright icon.
     picture.frame([left + edge, top + edge, right - edge, bottom - edge], 1, Color32::from_black_alpha(140));
 
-    // The number and the orb on one line, as large as fits. The better orbs look like the usual ones,
-    // so a letter is written for them, and without a picture the whole name.
-    let orb = pictures::picture(&label.currency);
-    let name = currency_names(&label.currency).0;
-    let unit = if orb.is_some() { name.split_once(' ').map_or("", |(letter, _)| letter) } else { name };
-    let (big, small, side) = (size * 0.32, size * 0.22, if orb.is_some() { size * 0.38 } else { 0.0 });
-    let gap = |shown: bool| if shown { size * 0.04 } else { 0.0 };
-    let (before_unit, before_orb) = (gap(!unit.is_empty()), gap(orb.is_some()));
-    let wanted = letters(&label.amount, big, 0.0, 0.0).1 + before_unit + letters(unit, small, 0.0, 0.0).1 + before_orb + side;
+    // As large as fits.
+    let line = Line::of(label);
+    let big = size * 0.32;
+    let wanted = line.width(big);
     let room = (right - left - 2 * edge) as f32 - size * 0.06;
     let shrink = (room / wanted.max(1.0)).min(1.0);
     let x = (left + right) as f32 / 2.0 - wanted * shrink / 2.0;
     let baseline = (bottom as f32 - edge as f32 - size * 0.09).round();
-    let (amount, end) = letters(&label.amount, big * shrink, x, baseline);
-    let (unit, end) = letters(unit, small * shrink, end + before_unit * shrink, baseline);
-    if let Some(orb) = orb {
-        // Its middle is at the middle of the digits.
-        let (side, middle) = (side * shrink, baseline - big * shrink * 0.35);
-        let size = side.round() as i32;
-        let orb = orbs.entry((label.currency.clone(), size)).or_insert_with(|| scaled(&orb, size));
-        picture.put(orb, (end + before_orb * shrink).round() as i32, (middle - side / 2.0).round() as i32);
-    }
-    // Mixing the two up would be expensive, so Divine Orbs stand out.
-    let ink = if label.currency == "divine" { t.accent } else { t.text };
-    for glyph in amount.into_iter().chain(unit) {
-        let Some(outline) = font().outline_glyph(glyph) else { continue };
-        let corner = outline.px_bounds().min;
-        outline.draw(|x, y, coverage| picture.blend(corner.x as i32 + x as i32, corner.y as i32 + y as i32, ink, coverage));
-    }
+    line.draw(&mut picture, x, baseline, big * shrink, t, orbs);
     picture
 }
 
@@ -322,6 +381,34 @@ mod tests {
             let striped = scaled(columns, side);
             let light = striped.iter().map(|p| (p >> 24) as f32).sum::<f32>() / striped.len() as f32;
             assert!((light - 127.5).abs() <= 1.0, "{side}: {light}");
+        }
+    }
+
+    #[test]
+    fn an_answer_has_room_for_its_words() {
+        pictures::set_pictures(vec![red()]);
+        for height in [30, 40, 60] {
+            let plate = |text: &str, currency: &str, tone| {
+                let label = Label { amount: text.into(), currency: currency.into(), tone };
+                let picture = draw_tip(&label, height, ThemeName::Ember);
+                assert_eq!((picture.height, picture.pixels.len()), (height, (picture.width * height) as usize));
+                // Windows adds the colours to the background, so none may be larger than the alpha.
+                assert!(picture.pixels.iter().all(|p| p >> 24 > 0xf0 && (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
+                picture
+            };
+            let waiting = plate("…", "", Tone::Waiting).width;
+            for (amount, currency) in [("35", "red"), ("~1", "divine"), ("7", "chaos")] {
+                assert_eq!(plate(amount, currency, Tone::Sure).width, waiting, "{amount} {currency} at {height}");
+            }
+            // Whatever is written, there is space on both sides of it.
+            for (text, currency) in [("Not a waystone or a tablet", ""), ("~1250", "red"), ("99", "perfect-chaos-orb")] {
+                let picture = plate(text, currency, Tone::Unsure);
+                let paper = picture.pixels[(picture.width * 3 + 3) as usize];
+                let is_empty = |x: i32| (3..height - 3).all(|y| picture.pixels[(y * picture.width + x) as usize] == paper);
+                let margin = (height as f32 * 0.35) as i32;
+                assert!((3..margin).all(|x| is_empty(x) && is_empty(picture.width - 1 - x)), "{text} at {height}");
+                assert!(!(margin..picture.width - margin).all(is_empty));
+            }
         }
     }
 

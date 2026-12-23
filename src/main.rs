@@ -23,8 +23,6 @@ fn main() -> ExitCode {
             .with_icon(Arc::new(icon()))
             .with_inner_size([win::PANEL_WIDTH * scale, 820.0])
             .with_decorations(false)
-            // The panel appears for a moment even if it starts minimized; it must not take the focus.
-            .with_active(!settings.start_minimized)
             // Without these, a borderless window still snaps to the edges of the screen.
             .with_resizable(false)
             .with_maximize_button(false),
@@ -36,9 +34,6 @@ fn main() -> ExitCode {
         Box::new(move |cc| {
             if let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) {
                 win::attach_panel(handle.hwnd.get(), &settings);
-            }
-            if settings.start_minimized {
-                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             let shared = app::Shared::new(settings);
             let app = App::new(shared.clone(), &cc.egui_ctx);

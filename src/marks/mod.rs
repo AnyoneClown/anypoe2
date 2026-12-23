@@ -9,10 +9,12 @@ mod answers;
 mod board;
 mod label;
 mod layout;
+mod reply;
 mod tracker;
 mod window;
 
 pub use answers::{matched, Answer, Item, Known};
 pub use label::{Label, Stamp, Tone};
 pub use layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
-pub use tracker::{Marks, Pressed};
+pub use reply::{reply, Reply, Tip};
+pub use tracker::{Marks, Placed, Pressed};

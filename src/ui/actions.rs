@@ -1,17 +1,21 @@
 //! Everything the panel can be asked to do, and how it is done.
 
-use super::{App, NOTICE_TIME};
+use super::{App, Guarded, NOTICE_TIME, SAME_PLACE};
 use crate::app::count;
-use crate::item::{Group, Limits, Measure};
-use crate::settings::{Settings, Side, Sort};
+use crate::item::{Limits, Measure};
+use crate::settings::Settings;
 use crate::win;
 use eframe::egui;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// Two clicks on the cross closer to each other than this, in seconds, are one hasty click.
+const HASTY: f64 = 0.6;
 
 /// Drawing only reads the state and collects these. They are carried out afterwards.
 pub(super) enum Action {
-    /// `None` closes the details.
-    Select(Option<u64>),
+    /// Shows the details of this item.
+    Pick(u64),
+    CloseDetails,
     Remove(u64),
     /// Price the item again, with search limits chosen by hand or with the usual ones.
     Search(u64, Option<Limits>),
@@ -23,10 +27,9 @@ pub(super) enum Action {
     ToggleWarning(String),
     /// Compare tablets by this modifier, or stop doing it.
     ToggleModifier(Measure),
-    ShowGroup(Option<Group>),
-    Sort(Sort),
+    Arrange,
     AddProxies(Vec<String>),
-    RemoveProxy(String),
+    RemoveProxies(Vec<String>),
     UseOwnConnection(bool),
     CheckProxies,
     Open(String),
@@ -46,31 +49,44 @@ pub(super) enum Action {
 
 impl App {
     pub(super) fn apply(&mut self, context: &egui::Context, action: Action) {
+        // After these the next click at the same place does something else.
+        match action {
+            Action::Pick(_)
+            | Action::CloseDetails
+            | Action::Remove(_)
+            | Action::RemoveProxies(_)
+            | Action::ToggleWarning(_)
+            | Action::ToggleModifier(_) => self.guard_second_click(context, SAME_PLACE),
+            // The panel may get another size and place, and with them another point of it under the mouse.
+            Action::CloseSettings { save: true } => self.guard_second_click(context, f32::INFINITY),
+            Action::CloseSettings { save: false } => self.guard_second_click(context, SAME_PLACE),
+            _ => {}
+        }
         // Window calls and slow ones first: none of them may run while the state is locked.
         match action {
             Action::Minimize => return win::minimize_panel(),
             Action::CloseProgram => {
+                let now = context.input(|i| i.time);
                 let mut state = self.shared.lock();
-                let sure = self.close_asked.is_some_and(|at| at.elapsed() < NOTICE_TIME);
-                if state.entries.is_empty() || sure {
+                let asked = self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64());
+                if state.entries.is_empty() || asked.is_some_and(|time| time >= HASTY) {
                     return context.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                self.close_asked = Some(Instant::now());
+                if asked.is_some() {
+                    return; // a double click is not an answer to what has only just been written
+                }
+                self.close_asked = Some(now);
                 let what = count(&state.entries);
                 state.notify(format!("Click again to close the program and lose {what}"));
             }
             Action::BeginDrag => return win::begin_drag(),
             Action::Drag => {
-                win::drag();
-                return context.request_repaint();
+                // A window that has been hidden does not hear of the release.
+                return if win::drag() { context.request_repaint() } else { context.stop_dragging() };
             }
             Action::EndDrag => {
-                let Some(position) = win::end_drag() else { return };
-                let was_free = self.shared.lock().settings.side == Side::Free;
-                self.change_settings(|s| (s.side, s.free_position) = (Side::Free, Some(position)));
-                if !was_free {
-                    self.shared.lock().notify("The panel will stay here. Its place can be changed in the settings.");
-                }
+                let Some(place) = win::end_drag() else { return };
+                self.change_settings(|s| s.free_position = place);
             }
             Action::Open(url) => {
                 if !win::open_url(&url) {
@@ -112,19 +128,22 @@ impl App {
                 }
             }),
             Action::ToggleModifier(measure) => self.change_settings(|s| s.toggle_modifier(measure)),
-            Action::ShowGroup(group) => self.shared.lock().show_group(group),
-            Action::Sort(sort) => self.change_settings(|s| s.sort = sort),
+            Action::Arrange => self.shared.lock().arrange(),
             Action::AddProxies(new) => self.change_settings(|s| {
                 let known = std::mem::take(&mut s.proxies);
                 s.proxies = known.iter().cloned().chain(new.into_iter().filter(|p| !known.contains(p))).collect();
             }),
-            Action::RemoveProxy(proxy) => self.change_settings(|s| {
-                s.proxies.retain(|p| *p != proxy);
+            Action::RemoveProxies(gone) => self.change_settings(|s| {
+                s.proxies.retain(|p| !gone.contains(p));
                 s.own_connection |= s.proxies.is_empty();
             }),
             Action::UseOwnConnection(on) => self.change_settings(|s| s.own_connection = on),
             Action::CheckProxies => self.shared.lock().check_proxies(),
-            Action::Select(id) => self.shared.lock().selected = id,
+            Action::Pick(id) => {
+                self.shared.lock().pick(id);
+                self.shared.show_details(true);
+            }
+            Action::CloseDetails => self.shared.show_details(false),
             Action::Remove(id) => self.shared.lock().remove(id),
             Action::Search(id, custom) => self.shared.lock().search_again(id, custom),
             Action::Reprice => self.shared.lock().reprice(),
@@ -132,6 +151,13 @@ impl App {
             Action::Undo => self.shared.lock().undo(),
         }
         self.shared.changed();
+    }
+
+    /// This click changes what the next one does if it is no farther away than that, and a double click
+    /// must not do both.
+    pub(super) fn guard_second_click(&mut self, context: &egui::Context, reach: f32) {
+        let place = context.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click()));
+        self.guarded = place.map(|place| Guarded { place, reach, since: None });
     }
 
     /// Applies the settings everywhere and saves them. The pricing thread changes them too, when it

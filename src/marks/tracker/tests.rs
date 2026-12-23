@@ -179,7 +179,7 @@ fn marks_follow_the_list() {
     state.undo();
     assert_eq!(shown(&mut marks, &state, now).len(), 2);
     state.remove(1);
-    state.dismiss_notice();
+    state.forget_removed();
     assert_eq!(shown(&mut marks, &state, now), [(1, false)]);
     assert_eq!(marks.board.marks.len(), 1);
 }
@@ -691,7 +691,7 @@ fn listed_items_get_their_prices_in_the_shop() {
     // The first and the last cells, and those that lie in a cell of the waystone tab too.
     let cells = [(0, 0), (1, 3), (1, 4), (1, 7), (11, 11)];
     for (id, cell) in (1..).zip(cells) {
-        assert!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, cell), listed(id)));
+        assert_eq!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, cell), listed(id)), Placed::Over);
         let layout = Layout::of(FULL_HD, marks.tab());
         let grid = layout.grid(Container::Stash).unwrap();
         let stamps = marks.stamps(&state, Container::Stash, grid);
@@ -725,15 +725,59 @@ fn listed_items_get_their_prices_in_the_shop() {
     // in the stash.
     let inventory = *Layout::of(FULL_HD, Tab::SHOP).grid(Container::Inventory).unwrap();
     let (whole, cell) = (inventory.whole(), inventory.place((2, 1)));
-    assert!(marks.put_at(FULL_HD, &tabs, (whole.left + cell.left + 9, whole.top + cell.top + 9), listed(2)));
+    assert_eq!(marks.put_at(FULL_HD, &tabs, (whole.left + cell.left + 9, whole.top + cell.top + 9), listed(2)), Placed::Over);
     assert_eq!(marks.board.marks.last().map(|m| (m.place, m.cell)), Some((Place::Inventory, (2, 1))));
     let normal = Tabs { waystones: Tab::new(StashTab::Normal, false), ..tabs };
-    assert!(marks.put_at(FULL_HD, &normal, (40, 130), listed(2)));
+    assert_eq!(marks.put_at(FULL_HD, &normal, (40, 130), listed(2)), Placed::Over);
     assert_eq!((marks.tab(), entries(&marks)), (normal.waystones, vec![(0, 2)]));
     // Without a price nothing tells that this is not a tab with wrong settings.
     marks.on_keys(ESCAPE);
-    assert!(!marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Known(waystone(4))));
-    assert!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Unread));
+    assert_eq!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Known(waystone(4))), Placed::WrongTab);
+    assert_eq!(marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (1, 1)), Item::Unread), Placed::Nowhere);
+    // In the world, and in the window of somebody else.
+    for point in [(960, 300), (1500, 300)] {
+        assert_eq!(marks.put_at(FULL_HD, &tabs, point, listed(4)), Placed::Nowhere, "{point:?}");
+    }
+}
+
+#[test]
+fn a_price_is_over_its_item_only_while_it_can_be_seen() {
+    let (tabs, now) = (Tabs::of(&Settings::default()), Instant::now());
+    let bag = |cell: Cell| {
+        let grid = *Layout::of(FULL_HD, tabs.waystones).grid(Container::Inventory).unwrap();
+        let (whole, place) = (grid.whole(), grid.place(cell));
+        (whole.left + place.left + place.width / 2, whole.top + place.top + place.height / 2)
+    };
+    let known = |id| Item::Known(waystone(id));
+    let mut marks = Marks::default();
+    let (first, second) = (bag((2, 1)), middle(tabs.waystones, (3, 3)));
+    assert!(!marks.shows(FULL_HD, first, 1));
+    marks.put_at(FULL_HD, &tabs, first, known(1));
+    marks.put_at(FULL_HD, &tabs, second, known(2));
+    assert!(marks.shows(FULL_HD, first, 1) && marks.shows(FULL_HD, second, 2));
+    // Another item, another cell, and a place without cells.
+    for (point, id) in [(first, 2), (bag((3, 1)), 1), (second, 1), ((960, 300), 1)] {
+        assert!(!marks.shows(FULL_HD, point, id), "{point:?} {id}");
+    }
+    // Everything the player hides with the second hotkey is brought back by the next press.
+    marks.set_hidden(true);
+    assert!(!marks.shows(FULL_HD, first, 1) && !marks.shows(FULL_HD, second, 2));
+    marks.put_at(FULL_HD, &tabs, first, known(1));
+    assert!(marks.shows(FULL_HD, first, 1) && marks.shows(FULL_HD, second, 2));
+    // Another tab has been opened, and then the stash has been closed.
+    marks.on_click(Target::Tabs, false, now);
+    assert!(marks.shows(FULL_HD, first, 1) && !marks.shows(FULL_HD, second, 2));
+    marks.on_keys(ESCAPE);
+    assert!(!marks.shows(FULL_HD, first, 1));
+
+    // What is asked is how it was before the press, because the press itself brings the price.
+    let mut marks = Marks::default();
+    let press = |marks: &mut Marks| marks.answer_at(FULL_HD, &tabs, second, known(2));
+    assert_eq!([press(&mut marks), press(&mut marks)], [(false, Placed::Over), (true, Placed::Over)]);
+    marks.set_hidden(true);
+    assert_eq!([press(&mut marks), press(&mut marks)], [(false, Placed::Over), (true, Placed::Over)]);
+    marks.on_click(Target::Tabs, false, now);
+    assert_eq!(press(&mut marks), (false, Placed::Over));
 }
 
 /// The items whose prices are shown over the stash now, by their cells, and the tab they are in.
@@ -854,7 +898,7 @@ fn prices_in_the_shop_do_not_depend_on_the_tabs_of_the_stash() {
     marks.put_at(FULL_HD, &stash, middle(stash.waystones, (4, 4)), listed(4));
     assert_eq!(marks.tab(), stash.waystones);
     // The first row of that tab is above the cells of the shop, but the player wants no prices in it.
-    assert!(Marks::default().put_at(FULL_HD, &off, middle(stash.waystones, (3, 0)), listed(5)));
+    assert_eq!(Marks::default().put_at(FULL_HD, &off, middle(stash.waystones, (3, 0)), listed(5)), Placed::Nowhere);
     marks.change_tabs(stash, off, find);
     assert_eq!(all(&marks).iter().map(|m| m.1).collect::<Vec<_>>(), [Tab::SHOP; 2]);
 }

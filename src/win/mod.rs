@@ -9,13 +9,16 @@
 
 mod clipboard;
 mod input;
+mod layered;
 mod marks;
 mod panel;
+mod tip;
 
 pub use clipboard::{read as read_clipboard, write as write_clipboard};
 pub use input::{run_input, settings_changed};
 pub use panel::{apply_settings, attach_panel, begin_drag, drag, end_drag, minimize_panel, set_editing, PANEL_WIDTH};
 
+use crate::marks::Area;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicPtr, Ordering::SeqCst};
@@ -66,6 +69,15 @@ fn client_rect(hwnd: HWND) -> Option<RECT> {
         }
     }
     Some(RECT { left: origin.x, top: origin.y, right: origin.x + rect.right, bottom: origin.y + rect.bottom })
+}
+
+fn game_area() -> Option<Area> {
+    find_game().and_then(client_rect).as_ref().map(area)
+}
+
+/// The same as a place and a size.
+fn area(rect: &RECT) -> Area {
+    Area { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }
 }
 
 fn cursor() -> POINT {

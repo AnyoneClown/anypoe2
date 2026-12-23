@@ -17,9 +17,6 @@ pub const UNDERCUT: RangeInclusive<i32> = 0..=30;
 pub const IGNORE_BELOW: RangeInclusive<i32> = 1..=200;
 pub const SCALE: RangeInclusive<i32> = 80..=150;
 pub const OPACITY: RangeInclusive<i32> = 60..=100;
-pub const HEIGHT: RangeInclusive<i32> = 50..=100;
-/// Seconds; 0 means the panel does not hide by itself.
-pub const AUTO_HIDE: RangeInclusive<i32> = 0..=60;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -66,20 +63,11 @@ pub struct Settings {
     pub theme: ThemeName,
     pub scale: i32,
     pub opacity: i32,
-    pub side: Side,
-    /// Panel height in percent of the game window.
-    pub height: i32,
     pub compact: bool,
-    pub sort: Sort,
-    /// Show the panel when an item is added.
-    pub open_on_add: bool,
-    /// Hide the panel while another program is active.
-    pub hide_with_game: bool,
-    /// Hide the panel this many seconds after the last use; 0: never.
-    pub auto_hide: i32,
-    pub start_minimized: bool,
-    /// The position for `Side::Free`: left and top in screen pixels.
+    /// Where the player has left the panel: left and top in screen pixels. `None`: beside the inventory.
     pub free_position: Option<[i32; 2]>,
+    /// The details of the selected item are open. They stay the way the player leaves them.
+    pub details_open: bool,
     /// Write the price of an item over its cell in the inventory and in the stash.
     pub price_marks: bool,
     /// The tab with the waystones, and whether it is in a folder.
@@ -133,15 +121,9 @@ impl Default for Settings {
             theme: ThemeName::default(),
             scale: 100,
             opacity: 100,
-            side: Side::default(),
-            height: 100,
             compact: false,
-            sort: Sort::default(),
-            open_on_add: true,
-            hide_with_game: false,
-            auto_hide: 0,
-            start_minimized: false,
             free_position: None,
+            details_open: false,
             price_marks: true,
             stash_tab: StashTab::Waystones,
             stash_folder: false,
@@ -192,7 +174,8 @@ impl Settings {
             theme: other.theme,
             scale: other.scale,
             opacity: other.opacity,
-            height: other.height,
+            free_position: other.free_position,
+            details_open: other.details_open,
             ..self.clone()
         };
         same == *other

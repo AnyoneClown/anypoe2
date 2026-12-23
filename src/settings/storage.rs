@@ -3,8 +3,9 @@
 use super::*;
 use crate::hotkey::{key_code, Hotkey};
 use crate::net::Source;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 impl Settings {
@@ -25,7 +26,8 @@ impl Settings {
 
     /// One unknown or mistyped value does not reset the rest.
     fn from_json(text: &str) -> Option<Self> {
-        let Ok(Value::Object(file)) = serde_json::from_str(text.trim_start_matches('\u{feff}')) else { return None };
+        let Ok(Value::Object(mut file)) = serde_json::from_str(text.trim_start_matches('\u{feff}')) else { return None };
+        keep_place(&mut file);
         let mut settings = Self::default();
         let Ok(Value::Object(mut merged)) = serde_json::to_value(&settings) else { return None };
         let known = file.into_iter().filter(|(key, _)| merged.contains_key(key)).collect::<Vec<_>>();
@@ -54,8 +56,6 @@ impl Settings {
             (&mut self.undercut, UNDERCUT),
             (&mut self.scale, SCALE),
             (&mut self.opacity, OPACITY),
-            (&mut self.height, HEIGHT),
-            (&mut self.auto_hide, AUTO_HIDE),
         ] {
             *value = (*value).clamp(*range.start(), *range.end());
         }
@@ -93,18 +93,57 @@ impl Settings {
         self
     }
 
-    /// Written to a temporary file first, so a crash cannot leave a half-written one.
+    /// Written to a temporary file first, so neither a crash nor a power cut can leave a half-written one.
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::path().ok_or(std::io::ErrorKind::NotFound)?;
         let temporary = path.with_file_name("settings.json.tmp");
-        fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+        file.sync_all()?; // or the disk could have the new name before it has what is in the file
+        drop(file);
         fs::rename(temporary, path)
+    }
+}
+
+/// Up to version 0.4.1 the panel had several places to choose from and a height in percent. The place
+/// the player had dragged it to counted only while it was the chosen one, and a panel as high as the
+/// game always stood at the top, whatever was written.
+fn keep_place(file: &mut Map<String, Value>) {
+    let Some(side) = file.remove("side") else { return };
+    if side != "free" {
+        file.remove("free_position");
+    } else if file.get("height").is_none_or(|height| *height == 100) {
+        if let Some(top) = file.get_mut("free_position").and_then(|place| place.get_mut(1)) {
+            *top = i32::MIN.into();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_stays_where_an_older_version_had_it() {
+        let place = |file: &str| Settings::from_json(file).unwrap().free_position;
+        assert_eq!(place(r#"{"side": "free", "height": 100, "free_position": [130, 22]}"#), Some([130, i32::MIN]));
+        assert_eq!(place(r#"{"side": "free", "free_position": [130, 22]}"#), Some([130, i32::MIN]));
+        assert_eq!(place(r#"{"side": "free", "height": 60, "free_position": [130, 400]}"#), Some([130, 400]));
+        // It was dragged once, but then another place was chosen.
+        assert_eq!(place(r#"{"side": "right", "height": 60, "free_position": [130, 400]}"#), None);
+        for never_dragged in [r#"{"side": "free", "height": 100, "free_position": null}"#, r#"{"side": "auto"}"#, "{}"] {
+            assert_eq!(place(never_dragged), None);
+        }
+        // This version writes neither, and what it writes is taken as it is.
+        let new = Settings { free_position: Some([130, 22]), ..Default::default() };
+        assert_eq!(Settings::from_json(&serde_json::to_string(&new).unwrap()), Some(new));
+    }
+
+    #[test]
+    fn settings_that_are_gone_do_not_disturb_the_others() {
+        let old = r#"{"sort": "tier", "auto_hide": 5, "hide_with_game": true, "open_on_add": false, "start_minimized": true, "height": 60, "scale": 120}"#;
+        assert_eq!(Settings::from_json(old), Some(Settings { scale: 120, ..Default::default() }));
+    }
 
     #[test]
     fn first_version_file_is_still_read() {
@@ -133,8 +172,13 @@ mod tests {
 
     #[test]
     fn saved_settings_are_read_back() {
-        let s =
-            Settings { theme: ThemeName::Abyss, listed_within: ListedWithin::Days3, free_position: Some([1, -2]), ..Default::default() };
+        let s = Settings {
+            theme: ThemeName::Abyss,
+            listed_within: ListedWithin::Days3,
+            free_position: Some([1, -2]),
+            details_open: true,
+            ..Default::default()
+        };
         assert_eq!(Settings::from_json(&serde_json::to_string(&s).unwrap()), Some(s));
         assert_eq!(Settings::from_json("not json"), None);
         assert_eq!(Settings::from_json("[]"), None);

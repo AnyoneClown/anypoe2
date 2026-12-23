@@ -27,6 +27,18 @@ pub struct Pressed {
     pub walk: bool,
 }
 
+/// Where the price of a copied item has gone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placed {
+    /// Over the item.
+    Over,
+    /// The item lies in something else than the inventory, the stash or the shop, or the player wants no
+    /// prices there.
+    Nowhere,
+    /// The item lies above the cells of its tab, so the player has chosen the wrong kind of tab.
+    WrongTab,
+}
+
 /// The stash, as far as is known.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Stash {
@@ -96,9 +108,21 @@ impl Marks {
         }
     }
 
-    /// Something was copied at this point of the screen. Returns `false` when a waystone or a tablet
-    /// lies above the cells of its tab: then the player has chosen the wrong kind of tab.
-    pub fn put_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> bool {
+    /// The same as [`Self::put_at`], and whether the price of the item was over that point already.
+    pub fn answer_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> (bool, Placed) {
+        let was_shown = matches!(item, Item::Known(known) if self.shows(game, point, known.id));
+        (was_shown, self.put_at(game, tabs, point, item))
+    }
+
+    /// The price of this item is over this point of the screen now.
+    fn shows(&self, game: Area, point: (i32, i32), id: u64) -> bool {
+        let Target::Cell(container, cell) = Layout::of(game, self.tab).target(point.0, point.1) else { return false };
+        let place = self.visible(container);
+        self.board.marks.iter().any(|m| Some(m.place) == place && (m.cell, m.item.id) == (cell, id))
+    }
+
+    /// Something was copied at this point of the screen.
+    pub fn put_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> Placed {
         let target = |tab| Layout::of(game, tab).target(point.0, point.1);
         let known = match item {
             Item::Known(known) => known,
@@ -106,22 +130,22 @@ impl Marks {
                 if let Target::Cell(container, cell) = target(self.tab) {
                     self.put_other(container, cell);
                 }
-                return true;
+                return Placed::Nowhere;
             }
-            Item::Unread => return true,
+            Item::Unread => return Placed::Nowhere,
         };
         let own = tabs.holding(known.class);
         let in_stash = target(own);
         if let Target::Cell(Container::Inventory, cell) = in_stash {
             self.put(Container::Inventory, cell, point, known);
-            return true;
+            return Placed::Over;
         }
         let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
         let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));
         // Without a price, an item is only in the shop if that is open already.
         let maybe_shop = known.is_listed || (self.tab.in_shop && self.stash != Stash::Closed);
         if stash.is_none() && (shop.is_none() || !maybe_shop) {
-            return in_stash != Target::Tabs;
+            return if in_stash == Target::Tabs { Placed::WrongTab } else { Placed::Nowhere };
         }
         let copied = Copied::new(point, known, shop, stash);
         let is_first = self.trail.is_empty();
@@ -133,14 +157,18 @@ impl Marks {
             self.take_back(&mut found, in_shop);
             in_shop = !in_shop;
         }
+        // The last of them is the one that has just been copied.
+        let mut placed = Placed::Nowhere;
         for Copied { point, item, .. } in found {
             let tab = if in_shop { Tab::SHOP } else { tabs.holding(item.class) };
+            placed = Placed::Nowhere;
             if let Target::Cell(Container::Stash, cell) = Layout::of(game, tab).target(point.0, point.1) {
                 self.open_tab(tab);
                 self.put(Container::Stash, cell, point, item);
+                placed = Placed::Over;
             }
         }
-        true
+        placed
     }
 
     /// These items do not lie in the shop, or in the stash, where they were put. Those that have left it
@@ -245,6 +273,10 @@ impl Marks {
 
     pub fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
     }
 
     pub fn on_keys(&mut self, pressed: Pressed) {
@@ -389,14 +421,19 @@ impl Marks {
         self.board.tidy(state);
     }
 
-    /// Everything to draw now in one of the grids.
-    pub fn stamps(&self, state: &State, container: Container, grid: &Grid) -> Vec<Stamp> {
-        let place = match (container, self.stash) {
+    /// What can be seen in this grid now, as far as is known.
+    fn visible(&self, container: Container) -> Option<Place> {
+        match (container, self.stash) {
             _ if self.hidden => None,
             (Container::Inventory, _) => self.open.then_some(Place::Inventory),
             (Container::Stash, Stash::Page(page)) => Some(Place::Page(page)),
             (Container::Stash, _) => None,
-        };
+        }
+    }
+
+    /// Everything to draw now in one of the grids.
+    pub fn stamps(&self, state: &State, container: Container, grid: &Grid) -> Vec<Stamp> {
+        let place = self.visible(container);
         let stamp = |mark: &Mark| {
             let entry = state.find(mark.item.id)?;
             let taken = container == Container::Inventory && self.taken.is_some_and(|(cell, _)| cell == mark.cell);

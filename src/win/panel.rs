@@ -1,11 +1,12 @@
 //! The window of the program: where it stands, how it looks and when it is visible.
 
-use super::{client_rect, cursor, find_game, game_is_active};
-use crate::settings::{Settings, Side};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::SeqCst};
+use super::{area, client_rect, cursor, find_game, game_is_active};
+use crate::settings::Settings;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Panel width in logical pixels, the same as in Exiled Exchange 2.
@@ -22,25 +23,30 @@ static NEXT_PROC: AtomicIsize = AtomicIsize::new(0);
 static EDITING: AtomicBool = AtomicBool::new(false);
 /// The program that was active before the settings were opened.
 static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
-/// Where the cursor was when the panel was last shown: this decides on which side it stands.
-/// Later the cursor is on the panel itself and says nothing about the side.
-static ANCHOR_X: AtomicI32 = AtomicI32::new(i32::MAX);
 /// The active window the panel was put behind; one more pass follows, see `update_z_order`.
 static BEHIND: AtomicIsize = AtomicIsize::new(0);
-static LOOK: Mutex<Look> = Mutex::new(Look { scale: 100, opacity: 100, side: Side::Auto, height: 100, free_position: None });
+static LOOK: Mutex<Look> = Mutex::new(Look { scale: 100, opacity: 100, free_position: None });
+/// Where the panel belonged when it was put there for the last time, the scale of the monitor there, and
+/// where the panel has got to.
+static PLACED: Mutex<Option<(Place, u32, Place)>> = Mutex::new(None);
+
+/// The left and the upper edge, the width and the height.
+type Place = (i32, i32, i32, i32);
 
 /// The part of the settings the window itself depends on.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     scale: i32,
     opacity: i32,
-    side: Side,
-    height: i32,
     free_position: Option<[i32; 2]>,
 }
 
 fn look() -> MutexGuard<'static, Look> {
     LOOK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn placed() -> MutexGuard<'static, Option<(Place, u32, Place)>> {
+    PLACED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(super) fn panel() -> HWND {
@@ -117,13 +123,7 @@ pub fn set_editing(editing: bool) {
 
 /// Takes over the size, place and opacity from the settings.
 pub fn apply_settings(settings: &Settings) {
-    let new = Look {
-        scale: settings.scale,
-        opacity: settings.opacity,
-        side: settings.side,
-        height: settings.height,
-        free_position: settings.free_position,
-    };
+    let new = Look { scale: settings.scale, opacity: settings.opacity, free_position: settings.free_position };
     let old = std::mem::replace(&mut *look(), new);
     let hwnd = panel();
     if hwnd.is_null() {
@@ -145,16 +145,14 @@ fn resize(look: Look) {
     if let Some(game) = find_game().and_then(client_rect) {
         return place(&game, look, SWP_NOACTIVATE | SWP_NOZORDER);
     }
-    let hwnd = panel();
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    unsafe {
-        GetWindowRect(hwnd, &mut rect);
-        let height = rect.bottom - rect.top;
-        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, panel_width(look), height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    let rect = window_rect();
+    let (width, height) = (panel_width(look), rect.bottom - rect.top);
+    unsafe { SetWindowPos(panel(), std::ptr::null_mut(), 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
 }
 
 pub fn minimize_panel() {
+    // One that is hidden while it is being moved comes back to where it was before.
+    *dragging() = None;
     let hwnd = panel();
     unsafe {
         // With the focus on the panel, Windows has to pass it on, or the hotkeys would stay off.
@@ -167,13 +165,8 @@ pub(super) fn is_visible() -> bool {
     unsafe { IsWindowVisible(panel()) != 0 && IsIconic(panel()) == 0 }
 }
 
-pub(super) fn is_minimized() -> bool {
-    unsafe { IsIconic(panel()) != 0 }
-}
-
 pub(super) fn is_under_cursor() -> bool {
-    let (point, mut rect) = (cursor(), RECT { left: 0, top: 0, right: 0, bottom: 0 });
-    unsafe { GetWindowRect(panel(), &mut rect) };
+    let (point, rect) = (cursor(), window_rect());
     (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y)
 }
 
@@ -183,15 +176,40 @@ pub(super) fn show() {
     if hwnd.is_null() {
         return;
     }
-    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
-    if is_editing() {
-        return; // the panel must not jump away from under the mouse
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // It comes back below the windows that have been shown since then, for example the prices.
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, IN_PLACE);
     }
-    ANCHOR_X.store(cursor().x, SeqCst);
     if let Some(game) = find_game().and_then(client_rect) {
-        let look = *look();
-        place(&game, look, SWP_NOACTIVATE);
+        stand(&game);
     }
+}
+
+/// Puts the panel in its place over the game, unless it is there already. It must not jump away from under
+/// the mouse, so this waits while the settings are open or the player is moving it. A hidden one has no place.
+pub(super) fn stand(game: &RECT) {
+    if is_editing() || !is_visible() || dragging().is_some() {
+        return;
+    }
+    let look = *look();
+    let (wanted, now) = (wanted(game, look), window_place());
+    // If it could not get there the last time, another try would only make it jump, unless the scale is
+    // another one there now.
+    if now != wanted && *placed() != Some((wanted, dpi_at(wanted), now)) {
+        place(game, look, SWP_NOACTIVATE);
+    }
+}
+
+fn window_rect() -> RECT {
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetWindowRect(panel(), &mut rect) };
+    rect
+}
+
+fn window_place() -> Place {
+    let rect = window_rect();
+    (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
 }
 
 fn panel_width(look: Look) -> i32 {
@@ -199,30 +217,60 @@ fn panel_width(look: Look) -> i32 {
     (PANEL_WIDTH * look.scale as f32 / 100.0 * dpi as f32 / 96.0).round() as i32
 }
 
-fn place(game: &RECT, look: Look, flags: u32) {
-    // On a monitor with another scale the first call changes the DPI of the panel, and the second
-    // one sets the size that is right for it.
-    for _ in 0..2 {
-        let (x, y, w, h) = panel_rect(game, ANCHOR_X.load(SeqCst), panel_width(look), look);
-        unsafe { SetWindowPos(panel(), HWND_TOPMOST, x, y, w, h, flags) };
-    }
+/// The scale of the monitor that would have the larger part of the panel in this place.
+fn dpi_at((x, y, width, height): Place) -> u32 {
+    let rect = RECT { left: x, top: y, right: x + width, bottom: y + height };
+    let (mut dpi, mut same) = (0, 0);
+    unsafe { GetDpiForMonitor(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+    dpi
 }
 
-/// The side panels of the game are 370 pixels wide at a height of 600 and grow with the height.
-/// The panel never gets so low that the listings no longer fit.
-fn panel_rect(game: &RECT, cursor_x: i32, width: i32, look: Look) -> (i32, i32, i32, i32) {
-    let full = game.bottom - game.top;
-    let sidebar = (full as f32 * 370.0 / 600.0).round() as i32;
-    let height = (full * look.height / 100).max(width * 7 / 5).min(full);
-    let (x, y) = match (look.side, look.free_position) {
-        (Side::Free, Some([x, y])) => (x, y),
-        (Side::Left, _) => (game.left + sidebar, game.top),
-        (Side::Right, _) => (game.right - sidebar - width, game.top),
-        _ if cursor_x >= (game.left + game.right) / 2 => (game.right - sidebar - width, game.top),
-        _ => (game.left + sidebar, game.top),
-    };
+/// Where the panel belongs. This depends on the scale of the monitor it is on now.
+fn wanted(game: &RECT, look: Look) -> Place {
+    panel_rect(game, panel_width(look), look.free_position)
+}
+
+fn place(game: &RECT, look: Look, flags: u32) {
+    let put = |(x, y, width, height): Place| unsafe { SetWindowPos(panel(), HWND_TOPMOST, x, y, width, height, flags) };
+    // On a monitor with another scale the first call changes the DPI of the panel, and the second
+    // one sets the size that is right for it.
+    put(wanted(game, look));
+    put(wanted(game, look));
+    // Over a game that lies on both monitors, a panel of that size may belong to the first one again. The
+    // window library has moved it there then, and only the height is wrong.
+    let ((x, y, width, height), (_, top, _, full)) = (window_place(), wanted(game, look));
+    if (y, height) != (top, full) {
+        put((x, top, width, full));
+    }
+    let wanted = wanted(game, look);
+    *placed() = Some((wanted, dpi_at(wanted), window_place()));
+}
+
+/// The usual place is beside the inventory, which is 370 pixels wide at a height of 600 and grows with
+/// the height of the game.
+fn usual_x(game: &RECT, width: i32) -> i32 {
+    let inventory = (game.bottom - game.top) as f32 * 370.0 / 600.0;
+    game.right - (area(game).black_bar() + inventory).round() as i32 - width
+}
+
+/// The panel always reaches down to the lower edge of the game, so it gets lower when it is dragged down,
+/// but never so low that the listings no longer fit.
+fn panel_rect(game: &RECT, width: i32, free_position: Option<[i32; 2]>) -> Place {
+    let [x, y] = free_position.unwrap_or([usual_x(game, width), game.top]);
     let inside = |value: i32, from: i32, to: i32| value.clamp(from, to.max(from));
-    (inside(x, game.left, game.right - width), inside(y, game.top, game.bottom - height), width, height)
+    let y = inside(y, game.top, game.bottom - width * 7 / 5);
+    (inside(x, game.left, game.right - width), y, width, game.bottom - y)
+}
+
+/// The place to remember for a panel that was dropped here. Next to the upper edge it goes up to it, and
+/// next to its usual place back there.
+fn settle(game: &RECT, width: i32, [x, y]: [i32; 2]) -> Option<[i32; 2]> {
+    let snap = width / 20;
+    let (x, y, _, _) = panel_rect(game, width, Some([x, if y < game.top + snap { game.top } else { y }]));
+    let is_top = y == game.top;
+    let is_usual = is_top && (x - usual_x(game, width).max(game.left)).abs() < snap;
+    // It stays at the top when the game is at another height the next time.
+    (!is_usual).then_some([x, if is_top { i32::MIN } else { y }])
 }
 
 /// The panel lies over the game but not over other programs. Called twice for every active window:
@@ -265,28 +313,46 @@ struct Drag {
 
 static DRAG: Mutex<Option<Drag>> = Mutex::new(None);
 
-pub fn begin_drag() {
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    unsafe { GetWindowRect(panel(), &mut rect) };
-    *DRAG.lock().unwrap_or_else(|e| e.into_inner()) = Some(Drag { window: [rect.left, rect.top], cursor: cursor(), moved: false });
+fn dragging() -> MutexGuard<'static, Option<Drag>> {
+    DRAG.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Moves the panel with the cursor.
-pub fn drag() {
+pub fn begin_drag() {
+    let rect = window_rect();
+    *dragging() = Some(Drag { window: [rect.left, rect.top], cursor: cursor(), moved: false });
+}
+
+/// Moves the panel with the cursor. Returns `false` when it is not being moved any more, because it has
+/// been hidden.
+pub fn drag() -> bool {
     if let Some([x, y]) = dragged_to() {
         unsafe { SetWindowPos(panel(), std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
     }
+    dragging().is_some()
 }
 
-/// Returns the new position, if the panel was really moved.
-pub fn end_drag() -> Option<[i32; 2]> {
-    let position = dragged_to();
-    *DRAG.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    position
+/// Puts the panel in its new place, if it was really moved, and returns what to remember in the settings.
+/// Without the game it just stays there, and later the game finds it at that place.
+pub fn end_drag() -> Option<Option<[i32; 2]>> {
+    let game = find_game().and_then(client_rect);
+    let look = dragged_to().map(|dropped| {
+        let mut look = look();
+        look.free_position = match &game {
+            Some(game) => settle(game, panel_width(*look), dropped),
+            None => Some(dropped),
+        };
+        *look
+    });
+    *dragging() = None; // from now on it is held in the place that has just been written down
+    let look = look?;
+    if let Some(game) = game {
+        place(&game, look, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+    Some(look.free_position)
 }
 
 fn dragged_to() -> Option<[i32; 2]> {
-    let mut guard = DRAG.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = dragging();
     let start = guard.as_mut()?;
     let now = cursor();
     let (dx, dy) = (now.x - start.cursor.x, now.y - start.cursor.y);
@@ -298,31 +364,50 @@ fn dragged_to() -> Option<[i32; 2]> {
 mod tests {
     use super::*;
 
-    const LOOK: Look = Look { scale: 100, opacity: 100, side: Side::Auto, height: 100, free_position: None };
+    const GAME: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+    /// A narrow window on a second monitor.
+    const SMALL: RECT = RECT { left: -800, top: 100, right: 0, bottom: 700 };
 
     #[test]
-    fn panel_stands_next_to_the_inventory_or_stash() {
-        let game = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-        assert_eq!(panel_rect(&game, 1500, 460, LOOK), (794, 0, 460, 1080));
-        assert_eq!(panel_rect(&game, 300, 460, LOOK), (666, 0, 460, 1080));
-        assert_eq!(panel_rect(&game, 300, 460, Look { side: Side::Right, ..LOOK }), (794, 0, 460, 1080));
-        assert_eq!(panel_rect(&game, 1500, 460, Look { side: Side::Left, height: 70, ..LOOK }), (666, 0, 460, 756));
-        // Never too low for the listings.
-        assert_eq!(panel_rect(&game, 1500, 460, Look { height: 50, ..LOOK }), (794, 0, 460, 644));
-        // A second monitor and a narrow window: the panel stays within the game.
-        let small = RECT { left: -800, top: 100, right: 0, bottom: 700 };
-        assert_eq!(panel_rect(&small, -100, 460, LOOK), (-800, 100, 460, 600));
+    fn the_panel_stands_beside_the_inventory() {
+        assert_eq!(panel_rect(&GAME, 460, None), (794, 0, 460, 1080));
+        assert_eq!(panel_rect(&RECT { left: 0, top: 0, right: 2560, bottom: 1440 }, 552, None), (1120, 0, 552, 1440));
+        // The game ends 832 pixels before the edge of this screen.
+        assert_eq!(panel_rect(&RECT { left: 0, top: 0, right: 5120, bottom: 1440 }, 552, None), (2848, 0, 552, 1440));
+        // There is no room beside it here, but the panel stays within the game.
+        assert_eq!(panel_rect(&SMALL, 460, None), (-800, 100, 460, 600));
     }
 
     #[test]
     fn a_panel_moved_by_hand_stays_there_but_within_the_game() {
-        let game = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let at = |x, y, height| panel_rect(&game, 0, 460, Look { side: Side::Free, free_position: Some([x, y]), height, ..LOOK });
-        assert_eq!(at(100, 50, 60), (100, 50, 460, 648));
-        assert_eq!(at(5000, 900, 60), (1460, 432, 460, 648));
-        assert_eq!(at(100, 50, 100), (100, 0, 460, 1080));
-        // Not moved yet: the usual place.
-        assert_eq!(panel_rect(&game, 1500, 460, Look { side: Side::Free, ..LOOK }).0, 794);
+        let at = |x, y| panel_rect(&GAME, 460, Some([x, y]));
+        assert_eq!(at(100, 50), (100, 50, 460, 1030));
+        // Never too low for the listings.
+        assert_eq!(at(5000, 900), (1460, 436, 460, 644));
+        assert_eq!(at(100, i32::MIN), (100, 0, 460, 1080), "at the top");
+        assert_eq!(panel_rect(&SMALL, 460, Some([-500, 400])), (-500, 100, 460, 600));
+    }
+
+    #[test]
+    fn a_panel_dropped_near_its_usual_place_goes_back_there() {
+        let drop = |x, y| settle(&GAME, 460, [x, y]);
+        for (x, y) in [(794, 0), (780, 20), (816, -300), (772, 22)] {
+            assert_eq!(drop(x, y), None, "{x} {y}");
+        }
+        assert_eq!(drop(794, 60), Some([794, 60]));
+        assert_eq!(drop(-50, 5000), Some([0, 436]));
+        // At the top it stays at the top, also of a game on the monitor above.
+        assert_eq!(drop(130, 22), Some([130, i32::MIN]));
+        let above = RECT { left: 0, top: -1080, right: 1920, bottom: 0 };
+        assert_eq!(panel_rect(&above, 460, drop(130, 22)), (130, -1080, 460, 1080));
+        // What is remembered is where the panel really stands.
+        for place in [drop(130, 22), drop(-50, 5000), drop(700, 300)] {
+            let (x, y, _, _) = panel_rect(&GAME, 460, place);
+            assert_eq!(settle(&GAME, 460, [x, y]), place);
+        }
+        // Without room for the usual place it is at the left edge.
+        assert_eq!(settle(&SMALL, 460, [-790, 110]), None);
+        assert_eq!(settle(&SMALL, 460, [-500, 110]), Some([-500, i32::MIN]));
     }
 
     #[test]

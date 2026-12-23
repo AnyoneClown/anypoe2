@@ -12,6 +12,7 @@ use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Margin, Rec
 use std::time::Instant;
 
 pub(super) const EXAMPLE: &str = "host:port\nhost:port:user:password\nhttps://… (a link to a list)";
+const ROW_HEIGHT: f32 = 42.0;
 
 /// What is typed into the tab.
 #[derive(Default)]
@@ -58,12 +59,15 @@ impl Proxies {
             ui.horizontal(|ui| {
                 let limited = if limited > 0 { format!(", {limited} at the limit") } else { String::new() };
                 note(ui, format!("{} work{limited}", working.len()), t.dim);
-                if link(ui, "Check again").on_hover_text("Also reads the lists again").clicked() {
-                    actions.push(Action::CheckProxies);
-                }
-                if proxies.len() > 1 && link(ui, "Remove all").clicked() {
-                    actions.extend(proxies.iter().cloned().map(Action::RemoveProxy));
-                }
+                // At the edge, or the text would move one of them to the place of the other.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if proxies.len() > 1 && link(ui, "Remove all").clicked() {
+                        actions.push(Action::RemoveProxies(proxies.clone()));
+                    }
+                    if link(ui, "Check again").on_hover_text("Also reads the lists again").clicked() {
+                        actions.push(Action::CheckProxies);
+                    }
+                });
             });
         }
         for text in proxies {
@@ -74,20 +78,24 @@ impl Proxies {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.allocate_ui_with_layout(vec2(width - 30.0, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.set_min_width(width - 30.0); // the button stays at the edge whatever is written here
                     match Source::parse(text) {
                         Ok(source @ Source::List(_)) => {
                             list_title(ui, state, text, &source.name(), routes.len());
                             routes.iter().for_each(|route| row(ui, route, 12.0));
                         }
-                        Ok(source) => match routes.first() {
-                            Some(route) => row(ui, route, 0.0),
-                            None => drop(note(ui, format!("{}: {}", source.name(), unused(state, text)), t.faint)),
-                        },
+                        Ok(source) => {
+                            ui.set_min_height(ROW_HEIGHT); // also before it is known whether it works
+                            match routes.first() {
+                                Some(route) => row(ui, route, 0.0),
+                                None => drop(note(ui, format!("{}: {}", source.name(), unused(state, text)), t.faint)),
+                            }
+                        }
                         Err(_) => {}
                     }
                 });
                 if icon_button(ui, Icon::Trash, vec2(26.0, 26.0), "Remove").clicked() {
-                    actions.push(Action::RemoveProxy(text.clone()));
+                    actions.push(Action::RemoveProxies(vec![text.clone()]));
                 }
             });
         }
@@ -181,7 +189,7 @@ fn row(ui: &mut Ui, route: &RouteStatus, indent: f32) {
     let usage = tightest(&route.usage);
     let below = more.or_else(|| usage.map(used)).unwrap_or_else(|| "No searches lately".into());
 
-    let (area, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+    let (area, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
     let rect = area.with_min_x(area.left() + indent);
     let p = ui.painter();
     p.rect(rect, ROUND, t.surface, stroke(1.0, t.line), StrokeKind::Inside);

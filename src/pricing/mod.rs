@@ -6,7 +6,7 @@ mod engine;
 mod estimate;
 mod query;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub use engine::{Engine, Interrupted, PriceResult, CACHE_TIME};
 pub use estimate::{estimate, Comparable, Confidence, Estimate, Price};

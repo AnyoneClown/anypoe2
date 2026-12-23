@@ -10,23 +10,24 @@ Tells you what to ask for your Path of Exile 2 waystones and tablets. The panel 
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. Start `waystone-pricer.exe` (see [Building](#building)). The current league is selected automatically; another one, including a private league, can be set in the settings.
-3. Open your inventory or stash, point at a waystone or a tablet and press **Ctrl+Q**. It appears in the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+3. Open your inventory or stash, point at a waystone or a tablet and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others. There is no need to wait: they form a queue, and the newest one is priced first.
+5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
-**Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. Hotkeys only work while the game is the active window, and all of them can be changed.
+**Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. A hidden panel stays hidden: the next **Ctrl+Q** brings back only the prices, and a second one on the same item brings back the panel too. Hotkeys only work while the game is the active window, and all of them can be changed.
 
 If the game runs as administrator, start this program as administrator too.
 
 ### In the panel
 
-- Click an item to see its details. Middle-click removes it; **Undo** at the bottom of the panel brings it back.
-- With items of several types in the list, the pictures above it show one type at a time. **Clear** and **Reprice** still concern the whole list.
-- The buttons at the top choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for those that were not found.
-- In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search with these limits** applies them to this item only, and every limit that is on must then be met.
+- Click an item to see its details. They stay open for the items that follow, until you close them. Middle-click removes an item; **Undo** at the bottom of the panel brings it back.
+- New items go on top, and nothing else in the list moves by itself. **Sort** puts waystones of the same tier and tablets of the same type together, the dearest first.
+- The buttons at the top choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for items whose search has failed.
+- In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search again** applies them to this item only, and every limit that is on must then be met.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
 - On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
 - On the **Modifiers** tab of a tablet, click a modifier nobody pays for. From then on it is left out of the search for every tablet. The **Search** tab of the settings lists these modifiers and takes them back.
-- Drag the panel by its title to move it. To place it lower, first reduce its height in the settings, on the **Panel** tab.
+- Drag the panel by its title to move it. It always reaches down to the lower edge of the game, so it gets shorter when you drag it down. Drop it near its usual place beside the inventory, and it goes back there.
 
 ### Prices over the items
 
@@ -40,6 +41,8 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 | grey, `…` | still being searched for |
 | red, `?` | no price was found |
 | green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
+
+Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied.
 
 The tabs of the stash have different cells, so choose on the **Panel** tab of the settings in which one you keep the waystones and in which one the tablets: **Waystone** (only for waystones), **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their items, correct this and they move to the right places; an item that got no frame has to be priced once more.
 
@@ -102,7 +105,7 @@ In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Mo
 | --- | --- |
 | Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker items are accepted and how weak, comparing 8-modifier waystones and corrupted items only with their own kind, comparing the uses of tablets, the values too small to matter, the modifiers you have marked |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
-| Panel | three themes, size, opacity, compact list, position, height, prices over the items and the kinds of your stash tabs, when to show and hide |
+| Panel | three themes, size, opacity, compact list, prices over the items and the kinds of your stash tabs |
 | Hotkeys | add an item, show or hide, open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
@@ -112,7 +115,7 @@ They are stored in `settings.json` next to the program.
 
 - These are the prices people **ask**, not the prices items were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
-- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. Point at the status above the sorting buttons to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
+- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
 - There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.
@@ -134,7 +137,7 @@ Tests: `cargo test`. With the `windows-gnu` toolchain, run `build.ps1` once firs
 | `src/trade/` | requests to the trade site, currency rates, pictures; the rest of the program knows only the `Market` trait |
 | `src/pricing/` | the search conditions (`query.rs`), the price (`estimate.rs`), and as few searches as possible (`engine.rs`) |
 | `src/app/` | the list of items (`state.rs`), how the threads share it and notice its changes (`shared.rs`, `watched.rs`), and the thread that prices the items (`worker.rs`) |
-| `src/marks/` | which cell of the inventory or the stash holds which item (`board.rs`), what is open, concluded from keys and clicks (`tracker.rs`), and the shop told from the stash (`window.rs`) |
+| `src/marks/` | which cell of the inventory or the stash holds which item (`board.rs`), what is open, concluded from keys and clicks (`tracker.rs`), the shop told from the stash (`window.rs`), and what a press of the hotkey is answered with (`reply.rs`) |
 | `src/settings/` | everything the player can choose, and `settings.json` |
 | `src/win/` | hotkeys, clipboard, the windows over the game |
 | `src/ui/` | the interface |

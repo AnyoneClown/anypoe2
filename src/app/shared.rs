@@ -67,6 +67,26 @@ impl Shared {
         write(&settings)
     }
 
+    /// Opens or closes the details, also for the next start of the program. Not to be called while the
+    /// state is locked.
+    pub fn show_details(self: &Arc<Self>, open: bool) {
+        self.show_details_with(open, Settings::save);
+    }
+
+    fn show_details_with(self: &Arc<Self>, open: bool, write: impl FnOnce(&Settings) -> io::Result<()> + Send + 'static) {
+        {
+            let mut state = self.lock();
+            if std::mem::replace(&mut state.settings.details_open, open) == open {
+                return;
+            }
+            // They take their place from the list, and the item they are about must stay in sight.
+            state.picks += open as u64;
+        }
+        // The panel does not wait for the disk. Whoever saves something important tells when that fails.
+        let shared = self.clone();
+        std::thread::spawn(move || shared.save_with(write));
+    }
+
     pub fn attach(&self, context: &egui::Context) {
         let _ = self.context.set(context.clone());
     }
@@ -129,5 +149,20 @@ mod tests {
         let saved = file.lock().unwrap().clone();
         assert_eq!((saved.undercut, saved.opacity), (7, 70));
         assert_eq!(saved, shared.lock().settings);
+    }
+
+    #[test]
+    fn the_details_are_saved_when_they_open_or_close() {
+        let (shared, (saved, file)) = (Arc::new(Shared::default()), channel());
+        for (open, is_new) in [(true, true), (true, false), (false, true), (false, false)] {
+            let saved = saved.clone();
+            shared.show_details_with(open, move |settings| {
+                let _ = saved.send(settings.details_open);
+                Ok(())
+            });
+            assert_eq!(shared.lock().settings.details_open, open);
+            let wait = Duration::from_millis(if is_new { 5000 } else { 20 });
+            assert_eq!(file.recv_timeout(wait).ok(), is_new.then_some(open));
+        }
     }
 }

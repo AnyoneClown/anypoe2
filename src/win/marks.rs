@@ -1,17 +1,17 @@
 //! The windows with the prices over the inventory and the stash. They are transparent, take no focus
 //! and let every click through to the game. They belong to the input thread.
 
-use super::{client_rect, cursor, find_game, panel, wide};
+use super::layered::Layered;
+use super::{cursor, game_area, panel};
 use crate::app::{Shared, Watched};
-use crate::marks::{Area, Container, Item, Layout, Marks, Pressed, Stamp, Tab, Tabs, Target};
+use crate::marks::{Area, Container, Item, Layout, Marks, Placed, Pressed, Stamp, Tab, Tabs, Target};
 use crate::pictures::pictures_version;
 use crate::settings::ThemeName;
 use crate::ui::StampPainter;
 use std::mem::{size_of, zeroed};
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use std::time::Instant;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Input::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -102,15 +102,10 @@ impl Prices {
         }
     }
 
-    /// What was copied at which place of the screen. Returns `false` when the settings of the tabs
-    /// must be wrong.
-    pub fn put(&mut self, places: &[(POINT, Item)]) -> bool {
-        let Some(game) = game_area() else { return true };
-        let mut fits = true;
-        for (point, item) in places {
-            fits &= self.marks.put_at(game, &self.tabs, (point.x, point.y), *item);
-        }
-        fits
+    /// What was copied at this place of the screen. Returns whether its price was over it already, and
+    /// where it is now.
+    pub fn put(&mut self, point: (i32, i32), item: Item) -> (bool, Placed) {
+        game_area().map_or((false, Placed::Nowhere), |game| self.marks.answer_at(game, &self.tabs, point, item))
     }
 
     /// What was pressed before now is of no interest.
@@ -216,15 +211,9 @@ impl Prices {
 
     pub fn hide(&mut self) {
         self.shown = None;
-        self.inventory.hide();
-        self.stash.hide();
+        self.inventory.window.hide();
+        self.stash.window.hide();
     }
-}
-
-/// Where the running game is on the screen.
-fn game_area() -> Option<Area> {
-    let r = find_game().and_then(client_rect)?;
-    Some(Area { left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
 }
 
 /// Whether this news about the mouse is a turn of its wheel.
@@ -242,163 +231,33 @@ pub(super) fn is_wheel(data: LPARAM) -> bool {
 
 /// A window with prices.
 struct Sheet {
-    name: &'static str,
-    /// Created with the first price.
-    window: HWND,
-    visible: bool,
+    window: Layered,
     painter: StampPainter,
-    bitmap: Option<Bitmap>,
     /// What the window shows, so that it is drawn only when something changes.
     drawn: (Area, Vec<Stamp>, Option<ThemeName>, usize),
 }
 
 impl Sheet {
     fn new(name: &'static str) -> Self {
-        Self {
-            name,
-            window: null_mut(),
-            visible: false,
-            painter: StampPainter::default(),
-            bitmap: None,
-            drawn: (Area::default(), Vec::new(), None, 0),
-        }
+        Self { window: Layered::new(name), painter: StampPainter::default(), drawn: (Area::default(), Vec::new(), None, 0) }
     }
 
     /// Returns whether Windows has done everything it was asked for.
     fn show(&mut self, content: Option<(Area, Vec<Stamp>)>, theme: ThemeName) -> bool {
         let Some((area, stamps)) = content.filter(|(_, stamps)| !stamps.is_empty()) else {
-            self.hide();
+            self.window.hide();
             return true;
         };
         let wanted = (area, stamps, Some(theme), pictures_version());
         if self.drawn != wanted {
-            if self.window.is_null() {
-                self.window = unsafe { create_window(self.name) };
-            }
-            if !self.paint(area, &wanted.1, theme) {
-                self.hide();
+            let painter = &mut self.painter;
+            if !self.window.paint(area, |pixels| painter.draw(pixels, area.width, &wanted.1, theme)) {
+                self.window.hide();
                 return false;
             }
             self.drawn = wanted;
         }
-        if !self.visible {
-            // Under the panel, which may stand over the inventory or the stash.
-            let after = if panel::is_visible() { panel::panel() } else { HWND_TOPMOST };
-            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-            self.visible = unsafe { SetWindowPos(self.window, after, 0, 0, 0, 0, flags) } != 0;
-        }
-        self.visible
-    }
-
-    /// Gives the window its picture, place and size in one step.
-    fn paint(&mut self, area: Area, stamps: &[Stamp], theme: ThemeName) -> bool {
-        let size = (area.width, area.height);
-        if self.bitmap.as_ref().is_none_or(|bitmap| bitmap.size != size) {
-            self.bitmap = Bitmap::new(size);
-        }
-        let Some(bitmap) = &mut self.bitmap else { return false };
-        self.painter.draw(bitmap.pixels(), area.width, stamps, theme);
-        bitmap.show_in(self.window, area)
-    }
-
-    fn hide(&mut self) {
-        if std::mem::take(&mut self.visible) {
-            unsafe { ShowWindow(self.window, SW_HIDE) };
-        }
-    }
-}
-
-unsafe fn create_window(name: &str) -> HWND {
-    let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    let (class, name) = (wide("STATIC"), wide(name));
-    CreateWindowExW(style, class.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null())
-}
-
-/// Memory that Windows can show in a window. It is kept for as long as the size stays the same.
-struct Bitmap {
-    dc: HDC,
-    handle: HBITMAP,
-    /// What was selected in `dc` before it.
-    previous: HGDIOBJ,
-    pixels: *mut u32,
-    size: (i32, i32),
-}
-
-impl Bitmap {
-    fn new(size: (i32, i32)) -> Option<Self> {
-        let (width, height) = size;
-        if width <= 0 || height <= 0 {
-            return None;
-        }
-        unsafe {
-            let mut info: BITMAPINFO = zeroed();
-            info.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height, // the first line is the top one
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..zeroed()
-            };
-            let mut bits = null_mut();
-            let dc = CreateCompatibleDC(null_mut());
-            let handle = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if handle.is_null() || bits.is_null() {
-                DeleteDC(dc);
-                return None;
-            }
-            Some(Self { dc, handle, previous: SelectObject(dc, handle), pixels: bits.cast(), size })
-        }
-    }
-
-    fn pixels(&mut self) -> &mut [u32] {
-        let (width, height) = self.size;
-        // Windows gave this much memory in `new`, and it belongs to the bitmap until `drop`.
-        unsafe {
-            GdiFlush(); // it may still be copying the previous picture
-            std::slice::from_raw_parts_mut(self.pixels, width as usize * height as usize)
-        }
-    }
-
-    fn show_in(&self, window: HWND, area: Area) -> bool {
-        let place = POINT { x: area.left, y: area.top };
-        let size = SIZE { cx: self.size.0, cy: self.size.1 };
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        unsafe { UpdateLayeredWindow(window, null_mut(), &place, &size, self.dc, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA) != 0 }
-    }
-}
-
-impl Drop for Bitmap {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.previous);
-            DeleteObject(self.handle);
-            DeleteDC(self.dc);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_window_gets_its_picture() {
-        // It is never shown: this only checks that Windows accepts the picture.
-        let window = unsafe { create_window("Waystone Pricer test") };
-        let area = Area { left: 10, top: 20, width: 30, height: 40 };
-        let mut bitmap = Bitmap::new((30, 40)).unwrap();
-        for color in [0xff102030, 0] {
-            assert_eq!(bitmap.pixels().len(), 30 * 40);
-            bitmap.pixels().fill(color);
-            assert!(bitmap.pixels().iter().all(|pixel| *pixel == color));
-            assert!(bitmap.show_in(window, area));
-        }
-        let mut place = unsafe { zeroed() };
-        unsafe { GetWindowRect(window, &mut place) };
-        assert_eq!((place.left, place.top, place.right, place.bottom), (10, 20, 40, 60));
-        unsafe { DestroyWindow(window) };
-        assert!(Bitmap::new((0, 40)).is_none());
+        // Under the panel, which may stand over the inventory or the stash.
+        self.window.show(if panel::is_visible() { panel::panel() } else { HWND_TOPMOST })
     }
 }

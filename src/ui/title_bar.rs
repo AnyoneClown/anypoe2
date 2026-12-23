@@ -39,7 +39,11 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, actions: &mut Ve
     let y = bar.center().y;
     let painter = ui.painter();
     if let Some(divine) = state.rates.as_ref().and_then(|r| r.get("divine")) {
-        let end = price(painter, pos2(right - 10.0, y), Align2::RIGHT_CENTER, 13.0, &format!("{divine:.0}"), "exalted", t.dim);
+        let rate = format!("{divine:.0}");
+        // The number of the next hour may be narrower or wider, and it must not move what is before it.
+        let width = |text: &str| painter.layout_no_wrap(text.into(), semibold(13.0), t.dim).size().x;
+        let spare = (width("000") - width(&rate)).max(0.0);
+        let end = price(painter, pos2(right - 10.0 - spare, y), Align2::RIGHT_CENTER, 13.0, &rate, "exalted", t.dim);
         let equals = painter.text(pos2(end.left() - 6.0, y), Align2::RIGHT_CENTER, "=", regular(13.0), t.faint);
         let start = price(painter, pos2(equals.left() - 6.0, y), Align2::RIGHT_CENTER, 13.0, "1", "divine", t.dim);
         right = start.left();

@@ -3,8 +3,9 @@
 //! looks at the panel and at the prices over the inventory and the stash:
 //! `cargo run --example hotkey_test -- item.txt picture.png`
 //!
-//! The program must be started with `WAYSTONE_GAME_TITLE="Waystone Pricer Test"`. If its hotkeys are
-//! not the usual ones, name them: `add=Alt+Shift+W toggle=Ctrl+D`.
+//! The program must be started with `WAYSTONE_GAME_TITLE="Waystone Pricer Test"`, and anew for every run:
+//! a press on an item it knows already opens the details. If its hotkeys are not the usual ones, name
+//! them: `add=Alt+Shift+W toggle=Ctrl+D`.
 //!
 //! `--no-keys` only checks that the program has noticed the window, without touching the keyboard
 //! or the clipboard. Keys are sent only while the test window itself is active.
@@ -262,6 +263,12 @@ fn main() {
                 game.press(add);
                 game.run(250);
                 checks.check(&format!("press {press} is exactly one Ctrl+C"), game.copies == press);
+                if press == 1 {
+                    let answer = FindWindowW(null(), wide("Waystone Pricer answer").as_ptr());
+                    GetWindowRect(answer, &mut rect);
+                    let beside = rect.right <= x + w && rect.right > x + w - 40 && rect.top > y + 20 && rect.top < y + 60;
+                    checks.check("the answer is beside the cursor", !answer.is_null() && IsWindowVisible(answer) != 0 && beside);
+                }
             }
             checks.check("the other modifiers were released first", game.dirty_copies == 0);
             checks.check("the game kept the focus", game.is_active());
@@ -324,9 +331,12 @@ fn main() {
             game.press(toggle);
             game.run(300);
             checks.check("the second hotkey hides the panel and the price", IsIconic(panel) != 0 && !shown());
+            game.press(add);
+            game.run(300);
+            checks.check("the next press shows only the price", IsIconic(panel) != 0 && shown());
             game.press(toggle);
             game.run(300);
-            checks.check("and shows both again", IsIconic(panel) == 0 && shown() && game.is_active());
+            checks.check("the second hotkey shows the panel again", IsIconic(panel) == 0 && shown() && game.is_active());
             checks.check("a click reaches the game", game.click(middle));
             game.run(150);
             checks.check("the price of a clicked item stays for a while", shown() && game.is_active());
@@ -334,7 +344,7 @@ fn main() {
             game.tap(b'I' as u16);
             game.run(150);
             checks.check("and is gone when the inventory is opened again", !shown());
-            checks.check("without copying anything", game.copies == 5);
+            checks.check("without copying anything", game.copies == 6);
 
             // Now it lies in the usual tab of the stash.
             let (whole, middle) = find(Container::Stash, (3, 2));
@@ -366,7 +376,7 @@ fn main() {
             checks.check("a step hides it", before && !is_shown(true));
             add_it(&mut game);
             checks.check("a clicked item leaves no price", is_shown(true) && game.click(middle) && !is_shown(true));
-            checks.check("all this without copying anything", game.copies == 10);
+            checks.check("all this without copying anything", game.copies == 11);
         }
 
         DestroyWindow(hwnd);

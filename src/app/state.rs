@@ -1,12 +1,11 @@
 //! The list of items and everything that can be done with it.
 
 use super::entry::{count, Entry, Status};
-use crate::item::{self, Group, Limits};
+use crate::item::{self, Limits};
 use crate::net::Network;
-use crate::settings::{Settings, Sort};
+use crate::settings::Settings;
 use crate::trade::Rates;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 use std::time::Instant;
 
 /// A message in the footer that disappears by itself.
@@ -14,17 +13,43 @@ use std::time::Instant;
 pub struct Notice {
     pub text: String,
     pub at: Instant,
-    /// The notice is about removed items that can still be brought back.
-    pub undo: bool,
+}
+
+impl Notice {
+    fn new(text: String) -> Option<Self> {
+        Some(Self { text, at: Instant::now() })
+    }
+}
+
+/// What has become of a text copied in the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Added {
+    pub id: u64,
+    pub before: Before,
+}
+
+/// What was known about the item until then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Before {
+    /// It was not in the list.
+    New,
+    /// It was being priced for the first time, or its answer had only just come.
+    Waiting,
+    /// It had a price, or a reason why there is none.
+    Answered,
 }
 
 #[derive(Default)]
 pub struct State {
-    /// Newest first.
+    /// Newest first. The list shows them in another order; see `shown`.
     pub entries: Vec<Entry>,
-    /// Only these are in the list; see `group`.
-    filter: Option<Group>,
+    /// The rows from top to bottom. Only the player moves them: an answer of trade never does. Removed
+    /// items keep their places for as long as they can be brought back.
+    order: Vec<u64>,
+    /// The item the details are about: the one picked or added last. It may have been removed since.
     pub selected: Option<u64>,
+    /// Grows whenever the player picks or adds an item: only then the list may scroll to it.
+    pub picks: u64,
     pub settings: Settings,
     pub leagues: Vec<String>,
     pub rates: Option<Rates>,
@@ -38,22 +63,31 @@ pub struct State {
     /// Until when the queue waits for the trade limit.
     pub waiting_until: Option<Instant>,
     pub notice: Option<Notice>,
+    /// The same about what the last Clear or Remove took away. While it is there, that can be undone.
+    pub removal: Option<Notice>,
     /// What does not work right now; shown until it is fixed.
+    pub game_problem: Option<String>,
     pub hotkey_problem: Option<String>,
     pub trade_problem: Option<String>,
     pub game_found: bool,
-    /// What the last Clear or Remove took away.
     removed: Vec<Entry>,
     next_id: u64,
 }
 
 impl State {
     pub fn notify(&mut self, text: impl Into<String>) {
-        self.notice = Some(Notice { text: text.into(), at: Instant::now(), undo: false });
+        self.notice = Notice::new(text.into());
     }
 
+    /// There always is one, unless the list is empty.
     pub fn selected(&self) -> Option<&Entry> {
         self.find(self.selected?)
+    }
+
+    /// Selects an item and brings it into sight.
+    pub fn pick(&mut self, id: u64) {
+        self.selected = Some(id);
+        self.picks += 1;
     }
 
     pub fn find(&self, id: u64) -> Option<&Entry> {
@@ -69,83 +103,57 @@ impl State {
         self.find_mut(id).filter(|e| e.version == version)
     }
 
-    /// The groups there are and how many items are in each: the waystones, then the tablets by name.
-    pub fn groups(&self) -> BTreeMap<Group, usize> {
-        let mut groups = BTreeMap::new();
-        for entry in &self.entries {
-            *groups.entry(entry.item.group()).or_insert(0) += 1;
-        }
-        groups
-    }
-
-    /// The only group in the list right now, if the player has chosen one. One that has become empty
-    /// does not count.
-    pub fn group(&self) -> Option<Group> {
-        self.filter.filter(|group| self.entries.iter().any(|e| e.item.group() == *group))
-    }
-
-    /// Shows only one group, or everything. The selected item, if any, is always among those shown.
-    pub fn show_group(&mut self, group: Option<Group>) {
-        self.filter = group;
-        let shown = self.shown();
-        if self.selected.is_some_and(|id| !shown.iter().any(|e| e.id == id)) {
-            self.selected = shown.first().map(|e| e.id);
-        }
-    }
-
-    /// The same items as in `shown`, newest first.
-    fn in_group(&self) -> impl Iterator<Item = &Entry> {
-        let group = self.group();
-        self.entries.iter().filter(move |e| group.is_none_or(|g| e.item.group() == g))
-    }
-
-    /// The items in the order the list shows them.
+    /// The items in the order the list shows them: what is added comes on top, and nothing else moves.
     pub fn shown(&self) -> Vec<&Entry> {
-        let mut entries: Vec<&Entry> = self.in_group().collect();
-        let place = |e: &Entry| {
-            if e.price_ex().is_some() {
-                1
-            } else if e.is_queued() {
-                0
-            } else {
-                2
-            }
+        self.order.iter().filter_map(|id| self.find(*id)).collect()
+    }
+
+    /// Puts every kind together, the dearest first: the waystones by tier, then the tablets by name.
+    /// What is added afterwards comes on top again.
+    pub fn arrange(&mut self) {
+        let rank = |e: &Entry| {
+            // A tier is a number to go down from, and a type is just a name.
+            let kind = (Reverse(e.item.waystone().map_or(0, |w| w.tier)), e.item.group());
+            // Those that are still being priced come first, and those that cannot be priced last.
+            let answer = match e.price_ex() {
+                None if e.is_queued() => 0,
+                Some(_) => 1,
+                None => 2,
+            };
+            (kind, answer)
         };
-        // The items just added stay on top, and those that cannot be priced go to the bottom.
-        let by_price =
-            |a: &&Entry, b: &&Entry| place(a).cmp(&place(b)).then(b.price_ex().unwrap_or(0.0).total_cmp(&a.price_ex().unwrap_or(0.0)));
-        match self.settings.sort {
-            Sort::Newest => {}
-            Sort::Price => entries.sort_by(by_price),
-            Sort::Kind => {
-                // A tier is a number to go down from, and a type is just a name.
-                let kind = |e: &Entry| (Reverse(e.item.waystone().map_or(0, |w| w.tier)), e.item.group());
-                entries.sort_by(|a, b| kind(a).cmp(&kind(b)).then_with(|| by_price(a, b)));
-            }
-        }
-        entries
+        let price = |e: &Entry| e.price_ex().unwrap_or(0.0);
+        let mut all: Vec<&Entry> = self.entries.iter().chain(&self.removed).collect();
+        all.sort_by(|a, b| rank(a).cmp(&rank(b)).then(price(b).total_cmp(&price(a))).then(b.id.cmp(&a.id)));
+        self.order = all.into_iter().map(|e| e.id).collect();
     }
 
     /// Adds an item and selects it. The same item is not added twice, but its price is refreshed
-    /// if it is no longer current. Returns `false` when the text is neither a waystone nor a tablet.
-    pub fn add(&mut self, text: &str) -> bool {
-        let Some(item) = item::parse(text) else { return false };
-        if self.group() != Some(item.group()) {
-            self.filter = None; // or it would not be seen
-        }
-        if let Some(known) = self.entries.iter_mut().find(|e| e.item.identity == item.identity) {
+    /// if it is no longer current. `None`: the text is neither a waystone nor a tablet.
+    pub fn take(&mut self, text: &str) -> Option<Added> {
+        let item = item::parse(text)?;
+        let known = self.entries.iter_mut().find(|e| e.item.identity == item.identity);
+        let added = if let Some(known) = known {
+            let added = Added { id: known.id, before: if known.is_answer_seen() { Before::Answered } else { Before::Waiting } };
             known.item = item; // the price note may have changed
             known.check_conditions(&self.settings);
             if known.needs_search() {
                 known.queue();
             }
-            self.selected = Some(known.id);
-            return true;
-        }
-        self.next_id += 1;
-        self.selected = Some(self.next_id);
-        self.entries.insert(0, Entry::new(self.next_id, item));
-        true
+            added
+        } else {
+            self.next_id += 1;
+            self.entries.insert(0, Entry::new(self.next_id, item));
+            self.order.insert(0, self.next_id);
+            Added { id: self.next_id, before: Before::New }
+        };
+        self.pick(added.id);
+        Some(added)
+    }
+
+    /// The same for those who only need to know whether it was a waystone or a tablet.
+    pub fn add(&mut self, text: &str) -> bool {
+        self.take(text).is_some()
     }
 
     /// Prices one item again, with search limits chosen by hand if there are any.
@@ -217,8 +225,7 @@ impl State {
 
     pub fn remove(&mut self, id: u64) {
         let Some(index) = place(&self.entries, id) else { return };
-        let was_selected = self.selected == Some(id);
-        if was_selected {
+        if self.selected == Some(id) {
             // The next item in the list, or the previous one at its end.
             let shown = self.shown();
             let place = shown.iter().position(|e| e.id == id).unwrap_or(0);
@@ -226,12 +233,9 @@ impl State {
             self.selected = neighbour.map(|e| e.id);
         }
         let entry = self.entries.remove(index);
-        if was_selected && self.selected.is_none() {
-            self.selected = self.shown().first().map(|e| e.id); // the last one of its group is gone
-        }
-        let text = format!("Removed {}", entry.item.title());
+        self.removal = Notice::new(format!("Removed {}", entry.item.title()));
         self.removed = vec![entry];
-        self.notice = Some(Notice { text, at: Instant::now(), undo: true });
+        self.free_places();
     }
 
     pub fn clear(&mut self) {
@@ -239,14 +243,13 @@ impl State {
             return;
         }
         self.removed = std::mem::take(&mut self.entries);
-        self.selected = None;
-        let text = format!("Cleared {}", count(&self.removed));
-        self.notice = Some(Notice { text, at: Instant::now(), undo: true });
+        self.removal = Notice::new(format!("Cleared {}", count(&self.removed)));
+        self.free_places();
     }
 
-    /// Brings back what the last `remove` or `clear` took away.
+    /// Brings back what the last `remove` or `clear` took away, everything to its own place.
     pub fn undo(&mut self) {
-        self.notice = None;
+        self.removal = None;
         for mut entry in std::mem::take(&mut self.removed) {
             if self.entries.iter().any(|e| e.item.identity == entry.item.identity) {
                 continue; // added again in the meantime
@@ -254,11 +257,31 @@ impl State {
             if entry.is_queued() {
                 entry.queue();
             }
-            self.selected.get_or_insert(entry.id);
             self.entries.push(entry);
         }
         self.entries.sort_by_key(|e| Reverse(e.id)); // newest first
-        self.show_group(self.filter);
+        self.free_places();
+        if self.selected().is_none() {
+            self.selected = self.shown().first().map(|e| e.id);
+        }
+    }
+
+    /// Too late to undo.
+    pub fn forget_removed(&mut self) {
+        self.removal = None;
+        self.removed.clear();
+        self.free_places();
+    }
+
+    /// An item that cannot come back needs no place in the list.
+    fn free_places(&mut self) {
+        let order = std::mem::take(&mut self.order);
+        self.order = order.into_iter().filter(|id| self.remembers(*id)).collect();
+    }
+
+    /// No price can be found right now, and it is not because of the limits of trade.
+    pub fn is_stuck(&self) -> bool {
+        self.trade_problem.is_some() || self.network.problem().is_some()
     }
 
     /// The item is in the list or can still be brought back.
@@ -266,15 +289,9 @@ impl State {
         [&self.entries, &self.removed].into_iter().any(|entries| place(entries, id).is_some())
     }
 
-    /// Too late to undo once the notice about it is gone.
-    pub fn dismiss_notice(&mut self) {
-        self.notice = None;
-        self.removed.clear();
-    }
-
-    /// How many of the shown items are priced and what they are worth together, in Exalted Orbs.
+    /// How many of the items are priced and what they are worth together, in Exalted Orbs.
     pub fn total(&self) -> (usize, f64) {
-        self.in_group().filter_map(Entry::price_ex).fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
+        self.entries.iter().filter_map(Entry::price_ex).fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
     }
 }
 
@@ -286,6 +303,8 @@ fn place(entries: &[Entry], id: u64) -> Option<usize> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::pricing::testing::priced;
+    use std::time::Duration;
 
     pub fn text(name: &str) -> String {
         format!("Item Class: Waystones\nRarity: Rare\n{name}\nWaystone (Tier 15)\n--------\nPack Size: +20%\n")
@@ -307,36 +326,88 @@ pub(super) mod tests {
         assert!(!s.add("not a waystone"));
     }
 
+    fn rows(s: &State) -> Vec<&str> {
+        s.shown().iter().map(|e| e.item.name.as_str()).collect()
+    }
+
+    /// Trade has answered.
+    fn price(s: &mut State, id: u64, ex: impl Into<Option<f64>>) {
+        let settings = s.settings.clone();
+        let entry = s.find_mut(id).unwrap();
+        let (result, conditions) = priced(&entry.item, ex.into(), &settings);
+        entry.set_result(result, conditions, &settings);
+        entry.status = Status::Done;
+    }
+
+    #[test]
+    fn a_second_press_is_told_from_the_first() {
+        let mut s = State::default();
+        assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::New }));
+        assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::Waiting }), "it is still being priced");
+        s.entries[0].status = Status::Failed("trade answered 400".into());
+        assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::Answered }));
+        assert!(s.entries[0].is_queued(), "and it is tried again");
+        for answer in [None, Some(3.0)] {
+            s.entries[0].queue();
+            price(&mut s, 1, answer);
+            assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::Waiting }), "nobody has seen the answer yet");
+            s.entries[0].answered_at = Instant::now().checked_sub(Duration::from_secs(1));
+            assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::Answered }));
+        }
+        s.reprice();
+        s.entries[0].queue();
+        assert_eq!(s.take(&text("A")), Some(Added { id: 1, before: Before::Answered }), "the old price is still there");
+        assert_eq!(s.take("not a waystone"), None);
+        assert_eq!((s.picks, s.selected), (8, Some(1)));
+    }
+
     #[test]
     fn removed_stones_can_be_brought_back() {
         let mut s = State::default();
         for name in ["A", "B", "C"] {
             s.add(&text(name));
         }
-        s.selected = Some(2);
+        s.pick(2);
         s.remove(2);
-        assert_eq!((names(&s), s.selected), (vec!["C", "A"], Some(1)));
+        assert_eq!((rows(&s), s.selected), (vec!["C", "A"], Some(1)));
         s.undo();
-        assert_eq!(names(&s), ["C", "B", "A"]);
+        assert_eq!((rows(&s), s.selected), (vec!["C", "B", "A"], Some(1)));
         s.remove(1);
-        assert_eq!((names(&s), s.selected), (vec!["C", "B"], Some(2))); // there is no next one
+        assert_eq!((rows(&s), s.selected), (vec!["C", "B"], Some(2))); // there is no next one
         s.undo();
 
         s.clear();
-        assert!(s.entries.is_empty() && s.selected.is_none());
+        assert!(s.entries.is_empty() && s.selected().is_none());
+        s.undo();
+        assert_eq!((rows(&s), s.selected), (vec!["C", "B", "A"], Some(2)), "as if nothing had happened");
+
+        s.clear();
         s.add(&text("B"));
         s.undo();
-        assert_eq!(names(&s), ["B", "C", "A"]); // the B added again is the newest
+        assert_eq!((rows(&s), s.selected), (vec!["B", "C", "A"], Some(4))); // the B added again is the newest
 
         s.clear();
         s.add(&text("D"));
         s.undo();
-        assert_eq!(names(&s), ["D", "B", "C", "A"]);
+        assert_eq!(rows(&s), ["D", "B", "C", "A"]);
+
+        // Undo is there until its time is over, whatever else has been said in the meantime.
+        s.remove(5);
+        s.notify("Copied ~price 3 exalted");
+        s.undo();
+        assert_eq!((rows(&s), s.removal.is_none()), (vec!["D", "B", "C", "A"], true));
 
         s.clear();
-        s.dismiss_notice();
+        s.forget_removed();
         s.undo();
-        assert!(s.entries.is_empty());
+        assert!(s.entries.is_empty() && s.order.is_empty() && s.removal.is_none());
+
+        // Something is selected again even if it was the only one.
+        s.add(&text("A"));
+        s.remove(6);
+        assert_eq!(s.selected, None);
+        s.undo();
+        assert_eq!(s.selected, Some(6));
     }
 
     fn tablet(base: &str, uses: u32) -> String {
@@ -344,63 +415,38 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_list_can_show_one_group() {
+    fn rows_move_only_when_the_player_sorts_them() {
+        let ids = |s: &State| s.shown().iter().map(|e| e.id).collect::<Vec<_>>();
         let mut s = State::default();
-        for text in [text("A"), tablet("Ritual Tablet", 10), tablet("Breach Tablet", 10), tablet("Breach Tablet", 9)] {
-            assert!(s.add(&text));
+        let added = [text("A"), tablet("Ritual Tablet", 10), tablet("Breach Tablet", 10), text("B").replace("15", "16"), text("C")];
+        for text in &added {
+            assert!(s.add(text));
         }
-        let (stones, breach, ritual) = (Group::Waystones, Group::Tablets("Breach Tablet"), Group::Tablets("Ritual Tablet"));
-        assert_eq!(s.groups().into_iter().collect::<Vec<_>>(), [(stones, 1), (breach, 2), (ritual, 1)]);
-        assert_eq!((count(&s.entries), count(s.shown())), ("4 items".into(), "4 items".into()));
-        s.show_group(Some(ritual));
-        assert_eq!((count(s.shown()), s.selected, s.group()), ("1 tablet".into(), Some(2), Some(ritual)));
-        // What is added is always seen, and what is shown is never nothing.
-        s.add(&tablet("Ritual Tablet", 5));
-        assert_eq!(s.shown().len(), 2);
-        s.add(&tablet("Abyss Tablet", 5));
-        assert_eq!((s.group(), s.shown().len()), (None, 6));
-        s.show_group(Some(stones));
-        assert_eq!((count(s.shown()), s.selected), ("1 waystone".into(), Some(1)));
+        assert_eq!(ids(&s), [5, 4, 3, 2, 1]);
+        for (id, ex) in [(1, 90.0), (3, 500.0), (2, 1.0), (5, 7.0)] {
+            price(&mut s, id, ex);
+            assert_eq!(ids(&s), [5, 4, 3, 2, 1], "a price has moved a row");
+        }
+        s.add(&added[0]);
+        s.set_rates(Rates::fixed(&[("divine", 200.0), ("chaos", 9.0)]));
+        s.apply_settings(Settings { undercut: 10, ..s.settings.clone() });
+        assert_eq!(ids(&s), [5, 4, 3, 2, 1], "something else has moved a row");
+
+        s.arrange();
+        assert_eq!(ids(&s), [4, 1, 5, 3, 2], "by tier and price, then the tablets by name");
+        price(&mut s, 4, 3.0);
+        price(&mut s, 5, 900.0);
+        s.add(&text("D"));
+        assert_eq!(ids(&s), [6, 4, 1, 5, 3, 2], "what is new comes on top, and the rest stays");
+
+        // What was removed before the sorting comes back to its place in the new order.
         s.remove(1);
-        assert_eq!((s.group(), s.shown().len(), s.selected), (None, 5, Some(6)));
+        s.arrange();
+        assert_eq!(ids(&s), [4, 6, 5, 3, 2]);
         s.undo();
-        assert_eq!((s.group(), s.shown().len(), s.selected), (Some(stones), 1, Some(1)));
+        assert_eq!(ids(&s), [4, 6, 5, 1, 3, 2]);
         s.clear();
-        s.undo();
-        assert_eq!((s.shown().len(), s.selected), (1, Some(1)));
-
-        s.show_group(None);
-        s.settings.sort = Sort::Kind;
-        let order: Vec<u64> = s.shown().iter().map(|e| e.id).collect();
-        assert_eq!(order, [1, 6, 4, 3, 5, 2]);
-        s.clear();
-        assert_eq!(s.notice.unwrap().text, "Cleared 6 items");
-    }
-
-    #[test]
-    fn a_group_that_has_become_empty_is_not_chosen_any_more() {
-        let mut s = State::default();
-        for text in [text("A"), tablet("Ritual Tablet", 10), tablet("Breach Tablet", 10)] {
-            assert!(s.add(&text));
-        }
-        s.show_group(Some(Group::Waystones));
-        s.remove(1);
-        s.add(&text("B"));
-        assert_eq!((s.group(), s.shown().len()), (None, 3));
-    }
-
-    #[test]
-    fn closed_details_stay_closed() {
-        let mut s = State::default();
-        for text in [text("A"), text("B"), tablet("Ritual Tablet", 10)] {
-            assert!(s.add(&text));
-        }
-        s.selected = None;
-        s.show_group(Some(Group::Waystones));
-        s.remove(2);
-        s.show_group(None);
-        s.remove(1);
-        assert_eq!((s.selected, s.entries.len()), (None, 1));
+        assert_eq!(s.removal.unwrap().text, "Cleared 6 items");
     }
 
     #[test]

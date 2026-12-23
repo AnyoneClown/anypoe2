@@ -1,8 +1,11 @@
-//! Items and listings for the tests of this module.
+//! Items, listings and prices for the tests.
 
 use crate::item::{table, Item, Kind, Limits, Measure, ModLine, Rarity, Tablet, Values, Waystone};
-use crate::pricing::QuerySpec;
+use crate::pricing::{estimate, Conditions, PriceResult, QuerySpec};
+use crate::settings::Settings;
 use crate::trade::{Listing, Rates};
+use std::sync::Arc;
+use std::time::Instant;
 
 pub const MODS: [&str; 4] = [
     "7% increased Pack Size in Map",
@@ -17,6 +20,22 @@ pub fn rates() -> Rates {
 
 pub fn listing(seller: &str, amount: f64, currency: &str) -> Listing {
     Listing { seller: seller.into(), amount, currency: currency.into(), indexed: None, instant: true, corrupted: false, values: Vec::new() }
+}
+
+/// The answer to a search for this item a moment ago: one listing at this price, or none at all.
+pub fn priced(item: &Item, ex: Option<f64>, settings: &Settings) -> (PriceResult, Conditions) {
+    let listings: Vec<_> = ex.map(|ex| Arc::new(listing("Seller", ex, "exalted"))).into_iter().collect();
+    let result = PriceResult {
+        spec: QuerySpec::new(item, 100, 0, settings),
+        own: Limits::new(),
+        url: String::new(),
+        total: Some(listings.len() as u64),
+        estimate: estimate(&listings, &[], &Rates::default(), settings, 0),
+        stage: 0,
+        listings,
+        found_at: Instant::now(),
+    };
+    (result, Conditions::new(item, None, settings))
 }
 
 pub fn properties(values: Values) -> Limits {
