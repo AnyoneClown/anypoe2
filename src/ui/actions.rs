@@ -25,8 +25,10 @@ pub(super) enum Action {
     Paste,
     ToggleProperty(&'static str),
     ToggleWarning(String),
-    /// Compare tablets by this modifier, or stop doing it.
-    ToggleModifier(Measure),
+    /// Compare tablets by this modifier of the item, or stop doing it.
+    ToggleModifier(u64, Measure),
+    /// Compare tablets by this modifier only where it matters, as usual.
+    ForgetModifier(Measure),
     Arrange,
     AddProxies(Vec<String>),
     RemoveProxies(Vec<String>),
@@ -56,7 +58,8 @@ impl App {
             | Action::Remove(_)
             | Action::RemoveProxies(_)
             | Action::ToggleWarning(_)
-            | Action::ToggleModifier(_) => self.guard_second_click(context, SAME_PLACE),
+            | Action::ToggleModifier(..)
+            | Action::ForgetModifier(_) => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
             Action::CloseSettings { save: true } => self.guard_second_click(context, f32::INFINITY),
             Action::CloseSettings { save: false } => self.guard_second_click(context, SAME_PLACE),
@@ -127,7 +130,13 @@ impl App {
                     s.warn_mods.insert(template);
                 }
             }),
-            Action::ToggleModifier(measure) => self.change_settings(|s| s.toggle_modifier(measure)),
+            Action::ToggleModifier(id, measure) => {
+                let item = self.shared.lock().entries.iter().find(|entry| entry.id == id).map(|entry| entry.item.clone());
+                if let Some(item) = item {
+                    self.change_settings(|s| s.toggle_modifier(&item, measure));
+                }
+            }
+            Action::ForgetModifier(measure) => self.change_settings(|s| s.forget_modifier(measure)),
             Action::Arrange => self.shared.lock().arrange(),
             Action::AddProxies(new) => self.change_settings(|s| {
                 let known = std::mem::take(&mut s.proxies);

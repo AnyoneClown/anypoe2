@@ -33,8 +33,7 @@ pub struct PriceResult {
     /// How many such listings there are; `None` when the answer came from a wider search.
     pub total: Option<u64>,
     pub estimate: Estimate,
-    /// How weak the listings may be: the step of `QuerySpec::steps` that gave this result, and at
-    /// least 2 when they may lack a modifier.
+    /// How weak the listings may be: the step of `QuerySpec::steps` that gave this result.
     pub stage: usize,
     /// Every suitable listing downloaded, also those the estimate leaves out: other settings or newer
     /// rates may need them.
@@ -44,6 +43,11 @@ pub struct PriceResult {
 }
 
 impl PriceResult {
+    /// How many modifiers of the priced tablet matter, and how many of these the listings have to have.
+    pub fn mods(&self) -> (usize, usize) {
+        (self.own.iter().filter(|(measure, _)| measure.is_modifier()).count(), self.spec.needed_mods())
+    }
+
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
         self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage);
@@ -190,9 +194,7 @@ impl<M: Market> Engine<M> {
         let equal = best.listings.clone();
         let job = Job { equal: &equal, ..job };
         for (stage, spec) in steps.iter().enumerate().skip(1) {
-            // Steps that repeat the one before them are left out, so a listing that lacks a modifier
-            // may come early, but it is no closer to the item for that.
-            match self.run(spec, stage.max(spec.missing + 1), &job) {
+            match self.run(spec, stage, &job) {
                 Ok(result) if result.estimate.usable() > best.estimate.usable() => best = result,
                 Ok(_) => {}
                 Err(error) => return Err(Interrupted { error, so_far: Some(Box::new(best)) }),
@@ -293,7 +295,7 @@ impl<M: Market> Engine<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{listing, mins, properties, rates, stone, tablet, MODS};
+    use super::super::testing::{listing, mins, properties, rates, stone, tablet, IDLE_MODS, MODS};
     use super::*;
     use crate::item::{table, Values, PROPS, PROP_COUNT};
     use crate::pricing::Confidence;
@@ -424,30 +426,42 @@ mod tests {
         let settings = Settings::default();
         let own = tablet(10, &MODS);
         let same = tablets_for_sale("same", 3, 90.0, &own);
-        let three = tablets_for_sale("three", 8, 30.0, &tablet(9, &[MODS[0], MODS[1], MODS[3]]));
-        let two = tablets_for_sale("two", 8, 5.0, &tablet(10, &MODS[..2]));
+        let three = tablets_for_sale("three", 8, 30.0, &tablet(9, &MODS[..3]));
+        let keys = tablets_for_sale("keys", 8, 20.0, &tablet(10, &MODS[..2]));
+        // Everything but one half of the key: this is what the cheapest tablets are like.
+        let junk = tablets_for_sale("junk", 8, 1.0, &tablet(10, &MODS[1..]));
         let used = tablets_for_sale("used", 8, 1.0, &tablet(2, &MODS));
 
-        let mut e = engine([same, three.clone(), two.clone(), used.clone()].concat());
+        let mut e = engine([same, three.clone(), keys.clone(), junk.clone(), used.clone()].concat());
         let r = e.price(&own, None, &settings).unwrap();
         assert_eq!((r.stage, r.estimate.price.unwrap().amount, e.market.searches), (0, 90, 1));
-        // Nobody sells the same, so those with three of the four modifiers are the closest.
-        let r = engine([three.clone(), two.clone(), used].concat()).price(&own, None, &settings).unwrap();
-        assert_eq!((r.stage, r.estimate.price.unwrap().amount, r.spec.missing, r.estimate.from_weaker), (2, 30, 1, true));
+        // Nobody sells the same, so those without one of the extras are the closest.
+        let r = engine([three.clone(), keys.clone(), junk.clone(), used].concat()).price(&own, None, &settings).unwrap();
+        assert_eq!((r.stage, r.mods(), r.estimate.price.unwrap().amount, r.estimate.from_weaker), (1, (4, 3), 30, true));
+        let r = engine([keys.clone(), junk.clone()].concat()).price(&own, None, &settings).unwrap();
+        assert_eq!((r.stage, r.mods(), r.estimate.price.unwrap().amount), (2, (4, 2), 20));
+        // Without the key it is another thing, however little it costs.
+        assert!(engine(junk).price(&own, None, &settings).unwrap().estimate.price.is_none());
         // One that is not worse is shown beside them.
         let one = tablets_for_sale("one", 1, 200.0, &own);
         let r = engine([one, three.clone()].concat()).price(&own, None, &settings).unwrap();
         assert_eq!((r.estimate.price.unwrap().amount, r.estimate.cheapest_equal), (30, Some(200.0)));
-        // The confidence is low without a modifier, even if the search with 90% was the same as the first.
-        let small = |mods: &[&str]| tablet(5, mods);
-        let shrines = [MODS[1], MODS[3], "Map contains 2 additional Strongboxes", "Map contains 2 additional Essences"];
-        let r = engine(tablets_for_sale("three", 8, 30.0, &small(&shrines[..3]))).price(&small(&shrines), None, &settings).unwrap();
-        assert_eq!((r.spec.missing, r.stage, r.estimate.confidence), (1, 2, Confidence::Low));
-        assert_eq!(QuerySpec::steps(&small(&shrines), &settings).len(), 3);
         // A limit chosen by hand is not loosened.
-        let shrines = own.measures()[2];
-        let r = engine([three, two].concat()).price(&own, Some(&[shrines]), &settings).unwrap();
-        assert_eq!((r.stage, r.estimate.price.unwrap().amount, r.spec.limits.len()), (0, 5, 1));
+        let wombgifts = own.measures()[2];
+        let r = engine([three, keys].concat()).price(&own, Some(&[wombgifts]), &settings).unwrap();
+        assert_eq!((r.stage, r.estimate.price.unwrap().amount, r.spec.limits.len()), (0, 20, 1));
+    }
+
+    #[test]
+    fn what_nobody_pays_for_does_not_change_the_price() {
+        let settings = Settings::default();
+        let [hiveblood, wombgifts, ..] = MODS;
+        let mut e = engine(tablets_for_sale("plain", 8, 30.0, &tablet(10, &[hiveblood, wombgifts])));
+        for idle in IDLE_MODS {
+            let r = e.price(&tablet(10, &[hiveblood, wombgifts, idle]), None, &settings).unwrap();
+            assert_eq!((r.stage, r.mods(), r.estimate.price.unwrap().amount, r.estimate.from_weaker), (0, (2, 2), 30, false));
+        }
+        assert_eq!(e.market.searches, 1, "they share one search");
     }
 
     #[test]

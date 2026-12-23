@@ -26,7 +26,7 @@ If the game runs as administrator, start this program as administrator too.
 - In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search again** applies them to this item only, and every limit that is on must then be met.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
 - On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
-- On the **Modifiers** tab of a tablet, click a modifier nobody pays for. From then on it is left out of the search for every tablet. The **Search** tab of the settings lists these modifiers and takes them back.
+- On the **Modifiers** tab of a tablet, those [nobody pays for](#what-matters-on-a-tablet) are marked **left out**. Click one to add it to the search for every tablet, or click another one to leave it out as well. The **Search** tab of the settings lists what you have changed and takes it back.
 - Drag the panel by its title to move it. It always reaches down to the lower edge of the game, so it gets shorter when you drag it down. Drop it near its usual place beside the inventory, and it goes back there.
 
 ### Prices over the items
@@ -83,9 +83,9 @@ Logins and links are kept as plain text in `settings.json`. Do not share this fi
 The program looks on the trade site for items that are not worse than yours in anything that counts. This matters: with a few percent less there are often thousands of far cheaper ones.
 
 - **Waystones** are compared with those of the same tier by their notable properties. Waystone Drop Chance is not compared until you turn it on with its button at the top.
-- **Tablets** are compared with those of the same type that have all the modifiers of yours, with values that are not worse, and as many uses left. Less is better for some values, such as a cost. A unique tablet is compared only with the same one, and one that is not identified with others of its type and rarity.
+- **Tablets** are compared with those of the same type that have the [modifiers players pay for](#what-matters-on-a-tablet), with values that are not worse, and as many uses left. The other modifiers do not change the price, and a search for all of them finds hardly anything. Less is better for some values, such as a cost. A unique tablet is compared only with the same one, and one that is not identified with others of its type and rarity.
 
-If fewer than three sellers have such items, weaker ones are accepted: first with at least 90% of every value, then 75%, then 60%. A rare tablet may also lack one of its three or four modifiers from the second of these steps on, and two of four at the last one. The details say this as **With 3 of 4 modifiers**.
+If fewer than three sellers have such items, weaker ones are accepted: first with at least 90% of every value, then 75%, then 60%. With a tablet, what only adds to its price goes first: one of these modifiers may be missing, then all of them, and only then the values are lowered to 75%. The details say this as **With 2 of 3 modifiers**. The key modifiers are never missing, because the cheapest tablets are the ones without them.
 
 The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
@@ -96,6 +96,25 @@ The suggested price is the middle of the five cheapest listings, one for each se
 | three, green | enough sellers of items that are not worse, with close prices |
 | two, yellow | the prices differ, or the items compared are a little weaker |
 | one, red | few listings, very different prices or much weaker items: check it yourself with **Trade** |
+
+### What matters on a tablet
+
+| Type | Key modifiers | Add to the price |
+| --- | --- | --- |
+| Abyss | Abyssal Depths, or Rare Monsters with Monster Rarity | Abyss Rare Monsters, Abyssal Modifiers, Four Abysses Chance, Pit Rewards, Pit Effectiveness, Effectiveness, Item Rarity |
+| Breach | Hiveblood with Wombgifts | Breach Rare Monsters, Breach Effectiveness, Effectiveness, Item Rarity |
+| Delirium | Simulacrum Splinters | Fracturing Mirrors, Mirror Shards, Unique Boss Chance, Effectiveness, Rare Monsters, Monster Rarity |
+| Expedition | Extra Remnants | Runic Modifiers, Bosses in Ice, Unique Monster Mods, Effectiveness, Rare Monsters, Monster Rarity, Item Rarity |
+| Irradiated | Random Modifiers, or Effectiveness with Rare Monsters | Waystones, Monster Rarity, Item Rarity |
+| Overseer | Azmeri Spirits, two or more | Boss Item Quantity, Boss Item Rarity, Effectiveness, Monster Rarity |
+| Ritual | Rerolls, Omens | Tribute, Defer Cost, Reroll Cost, Monster Rarity |
+| Temple | Crystals | Beacon Unique Chance, Unique Monster Mods, Effectiveness, Rare Monsters |
+
+A half of a pair only adds to the price. A tablet without a key modifier is compared by the others in its row, one of which has to stay, and a tablet with none of these by its type and its uses.
+
+This is what players wanted in December 2026: the prices on trade were compared with the [guide of Maxroll](https://maxroll.gg/poe2/currency/tablet-farming-strategy), and Delirium and Overseer are the least certain. The table is in `src/item/worth.rs`. To add a modifier or to leave one out, click it on the **Modifiers** tab.
+
+### The columns
 
 In the table, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Monster Effectiveness and DC is Waystone Drop Chance. The columns of a tablet are its uses and its modifiers: point at a column to see its name, and at a line to see everything that tablet has.
 

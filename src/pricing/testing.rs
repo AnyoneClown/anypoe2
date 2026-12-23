@@ -7,12 +7,27 @@ use crate::trade::{Listing, Rates};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// What matters on a Breach Tablet: two that are the key together, and two extras.
 pub const MODS: [&str; 4] = [
+    "50% increased Quantity of Hiveblood found in Map",
+    "40% increased Quantity of Wombgifts found in Map",
+    "20% increased Effectiveness of Rare Breach Monsters in Map",
+    "10% increased Rarity of Items found in Map",
+];
+
+/// Nobody pays for these on a Breach Tablet. They are written in every way a modifier can be.
+pub const IDLE_MODS: [&str; 4] = [
     "7% increased Pack Size in Map",
     "Map contains 2 additional Shrines",
     "Rerolling Favours at Ritual Altars in Map costs 25% reduced Tribute",
     "Runic Monsters in your Maps are Duplicated",
 ];
+
+/// The player wants all tablets compared by these modifiers.
+pub fn wanting(mods: &[&str]) -> Settings {
+    let ids = mods.iter().map(|text| table::stats()[table::read(text).unwrap().0].ids[0]);
+    Settings { wanted_mods: ids.collect(), ..Settings::default() }
+}
 
 pub fn rates() -> Rates {
     Rates::fixed(&[("divine", 300.0), ("chaos", 11.0)])

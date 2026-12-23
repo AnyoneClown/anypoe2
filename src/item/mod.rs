@@ -14,11 +14,13 @@ pub mod table;
 mod tablet;
 mod text;
 mod waystone;
+mod worth;
 
 pub use measure::{Limits, Measure};
 pub use parser::parse;
 pub use tablet::Tablet;
 pub use waystone::{PropDef, Values, Waystone, PROPS, PROP_COUNT};
+pub use worth::Role;
 
 use serde_json::Value;
 use text::{mod_template, Inside, Line};
@@ -91,6 +93,10 @@ trait Rules {
     fn set_unique_name(&mut self, _: &str) {}
     /// Everything the item can be compared by, always in the same order.
     fn measures(&self, mod_lines: &[ModLine]) -> Limits;
+    /// What one of those values means for the price.
+    fn role(&self, _: Measure, _: &Item) -> Role {
+        Role::Key
+    }
     /// Reads a line of the copied text. `next` is the line after it, if they are in one section.
     fn read(&mut self, line: &str, next: Option<&str>, inside: Inside) -> Line;
     /// Where trade keeps such items.
@@ -201,6 +207,11 @@ impl Item {
     /// Everything the item can be compared by, always in the same order.
     pub fn measures(&self) -> Limits {
         self.kind.rules().measures(&self.mod_lines)
+    }
+
+    /// What one of `measures` means for the price.
+    pub fn role(&self, measure: Measure) -> Role {
+        self.kind.rules().role(measure, self)
     }
 
     pub fn target(&self) -> Target {

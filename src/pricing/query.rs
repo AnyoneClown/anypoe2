@@ -1,14 +1,16 @@
 //! What to search for.
 
-use crate::item::{Item, Limits, Measure, Rarity, Target, PROPS};
+use crate::item::{Item, Limits, Measure, Rarity, Role, Target, PROPS};
 use crate::settings::{ListedWithin, ListingStatus, Settings};
 use crate::trade::Listing;
 use serde_json::{json, Map, Value};
 
-/// A listing must still have this many modifiers of a tablet when some of them may be missing.
-const LEAST_MODS: usize = 2;
-/// How much weaker items may be with every further step, in percent. A step costs one search.
-const WIDEN_STEPS: [i32; 3] = [0, 15, 30];
+/// How much weaker items may be with every further step: how many percent less they may have, and how
+/// many of the extras of a tablet they may lack. A step costs one search.
+const WIDEN_STEPS: [(i32, usize); 3] = [(0, 0), (15, 0), (30, 0)];
+/// The same for a tablet with extras. They change the price less than the value of a key modifier, so
+/// they go first.
+const WIDEN_EXTRAS: [(i32, usize); 3] = [(0, 1), (0, usize::MAX), (15, usize::MAX)];
 
 /// Search conditions: "the same kind of item, and what matters is not worse".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +21,10 @@ pub struct QuerySpec {
     pub corrupted: Option<bool>,
     /// Always in the same order.
     pub limits: Limits,
-    /// How many of the modifiers of a tablet a listing may lack.
+    /// The modifiers of a tablet that a listing may lack, and how many of them. The price comes from
+    /// the others, so those are always needed: trade shows the cheapest first, and the cheapest
+    /// tablets are the ones without what everybody wants.
+    pub extras: Vec<Measure>,
     pub missing: usize,
 }
 
@@ -32,9 +37,9 @@ impl QuerySpec {
         let strict = Self::with_limits(item, own.clone(), settings);
         let mut steps = Vec::new();
         if settings.widen_search {
-            // A rare tablet may lack one modifier more with every step.
-            let weaker = WIDEN_STEPS.iter().enumerate();
-            steps.extend(weaker.map(|(missing, step)| strict.loosened(item, &own, settings.similarity - step, missing)));
+            let has_extras = own.iter().any(|(measure, _)| is_extra(item, *measure));
+            let weaker = if has_extras { WIDEN_EXTRAS } else { WIDEN_STEPS };
+            steps.extend(weaker.map(|(less, missing)| strict.loosened(item, &own, settings.similarity - less, missing)));
         }
         steps.insert(0, strict);
         steps.dedup();
@@ -42,7 +47,7 @@ impl QuerySpec {
     }
 
     /// Everything that matters must have at least `percent` of the item's own value, except for
-    /// `missing` of the modifiers of a tablet.
+    /// `missing` of the extras of a tablet.
     pub fn new(item: &Item, percent: i32, missing: usize, settings: &Settings) -> Self {
         let own = compared(item, settings);
         Self::with_limits(item, Limits::new(), settings).loosened(item, &own, percent, missing)
@@ -58,36 +63,57 @@ impl QuerySpec {
             identified: (item.rarity != Rarity::Normal).then_some(!item.unidentified),
             corrupted: settings.match_corrupted.then_some(item.corrupted),
             limits: in_order(limits),
+            extras: Vec::new(),
             missing: 0,
         }
     }
 
     fn loosened(&self, item: &Item, own: &[(Measure, i32)], percent: i32, missing: usize) -> Self {
-        let mods = own.iter().filter(|(measure, _)| measure.is_modifier()).count();
+        let (extras, mut limits): (Limits, Limits) = own.iter().partition(|(measure, _)| is_extra(item, *measure));
+        // Without a key modifier the extras are all there is, so one of them has to stay.
+        let has_key = limits.iter().any(|(measure, _)| measure.is_modifier());
+        let missing = missing.min(if has_key { extras.len() } else { extras.len().saturating_sub(1) });
+        // When none of them is needed, they are no condition at all.
+        let is_needed = missing < extras.len();
+        if is_needed {
+            limits.extend(&extras);
+        }
+        let may_lack = is_needed && missing > 0;
         Self {
             target: self.target.clone(),
             identified: self.identified,
             corrupted: self.corrupted,
-            limits: in_order(own.iter().map(|(measure, value)| (*measure, loosen(*measure, *value, percent))).collect()),
-            missing: if item.rarity == Rarity::Unique { 0 } else { missing.min(mods.saturating_sub(LEAST_MODS)) },
+            limits: in_order(limits.into_iter().map(|(measure, value)| (measure, loosen(measure, value, percent))).collect()),
+            extras: if may_lack { extras.iter().map(|(measure, _)| *measure).collect() } else { Vec::new() },
+            missing: if may_lack { missing } else { 0 },
         }
     }
 
     /// Whether every listing that fits `other` also fits this wider search.
     pub(super) fn covers(&self, other: &Self) -> bool {
-        let Self { target, identified, corrupted, limits, missing } = self;
-        let looser = |(measure, limit): &(Measure, i32)| {
-            other.limits.iter().any(|(same, stricter)| same == measure && measure.is_within(*stricter, *limit))
-        };
-        let same = (target, identified, corrupted) == (&other.target, &other.identified, &other.corrupted);
-        same && *missing >= other.missing && limits.iter().all(looser)
+        let Self { target, identified, corrupted, limits, extras, missing } = self;
+        if (target, identified, corrupted) != (&other.target, &other.identified, &other.corrupted) {
+            return false;
+        }
+        // What the listings may lack here: for sure, and only if they lack it there too.
+        let (mut lacking, mut unsure) = (0, 0);
+        for (measure, limit) in limits {
+            let is_asked = other.limits.iter().any(|(same, stricter)| same == measure && measure.is_within(*stricter, *limit));
+            match (is_asked, other.extras.contains(measure)) {
+                (true, false) => {}
+                _ if !extras.contains(measure) => return false,
+                (true, true) => unsure += 1,
+                (false, _) => lacking += 1,
+            }
+        }
+        lacking + unsure.min(other.missing) <= *missing
     }
 
     pub(super) fn matches(&self, listing: &Listing) -> bool {
         let mut lacking = 0;
         for (measure, limit) in &self.limits {
             if !listing.value(*measure).is_some_and(|value| measure.is_within(value, *limit)) {
-                if !measure.is_modifier() {
+                if !self.extras.contains(measure) {
                     return false;
                 }
                 lacking += 1;
@@ -104,9 +130,9 @@ impl QuerySpec {
         self.limits.iter().find(|(m, _)| *m == measure).map(|(_, limit)| *limit)
     }
 
-    /// How many modifiers of a tablet are compared.
-    pub fn mods(&self) -> usize {
-        self.limits.iter().filter(|(measure, _)| measure.is_modifier()).count()
+    /// How many modifiers of a tablet a listing has to have.
+    pub fn needed_mods(&self) -> usize {
+        self.limits.iter().filter(|(measure, _)| measure.is_modifier()).count() - self.missing
     }
 
     /// The groups of modifiers a listing must have.
@@ -136,7 +162,7 @@ impl QuerySpec {
                 filter
             };
             let filters: Vec<Value> = stat.ids.iter().map(filter).collect();
-            if self.missing > 0 {
+            if self.extras.contains(measure) {
                 some.extend(filters);
             } else if filters.len() > 1 {
                 groups.push(at_least(1, filters));
@@ -145,7 +171,7 @@ impl QuerySpec {
             }
         }
         if !some.is_empty() {
-            groups.push(at_least(self.mods() - self.missing, some));
+            groups.push(at_least(self.extras.len() - self.missing, some));
         }
         groups.insert(0, json!({"type": "and", "filters": all}));
         Value::Array(groups)
@@ -205,10 +231,15 @@ impl QuerySpec {
 fn compared(item: &Item, settings: &Settings) -> Limits {
     let mut own = item.measures();
     own.retain(|(measure, value)| match measure {
-        Measure::Property(i) => settings.compares(*measure) && *value >= settings.notable(&PROPS[*i]),
-        _ => settings.compares(*measure),
+        Measure::Property(i) => settings.compares(item, *measure) && *value >= settings.notable(&PROPS[*i]),
+        _ => settings.compares(item, *measure),
     });
     own
+}
+
+/// A tablet without this modifier is only somewhat cheaper.
+fn is_extra(item: &Item, measure: Measure) -> bool {
+    measure.is_modifier() && item.role(measure) != Role::Key
 }
 
 fn in_order(mut limits: Limits) -> Limits {
@@ -258,7 +289,7 @@ impl Conditions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{mins, stone, tablet, MODS};
+    use super::super::testing::{listing, mins, stone, tablet, wanting, IDLE_MODS, MODS};
     use super::*;
     use crate::item::{table, Kind, PROP_COUNT};
 
@@ -313,8 +344,8 @@ mod tests {
 
     #[test]
     fn a_tablet_is_searched_by_its_modifiers() {
-        let settings = Settings::default();
-        let item = tablet(10, &MODS);
+        let settings = wanting(&IDLE_MODS);
+        let item = tablet(10, &IDLE_MODS);
         let q = QuerySpec::new(&item, 90, 0, &settings).to_json(&settings, false);
         let query = &q["query"];
         assert_eq!((&query["type"], query.get("name")), (&json!("Breach Tablet"), None));
@@ -343,34 +374,57 @@ mod tests {
     }
 
     #[test]
-    fn weaker_tablets_may_lack_some_modifiers() {
+    fn only_the_extras_of_a_tablet_may_be_missing() {
         let settings = Settings::default();
-        let missing = |mods: usize| -> Vec<usize> {
-            QuerySpec::steps(&tablet(10, &MODS[..mods]), &settings).iter().map(|step| step.missing).collect()
+        // How many modifiers there are in every step, how many of them may be missing, and the first value.
+        let steps = |mods: &[&str]| -> Vec<(usize, usize, i32)> {
+            let steps = QuerySpec::steps(&tablet(10, mods), &settings);
+            let first = |s: &QuerySpec| s.limits.iter().find(|(m, _)| m.is_modifier()).map_or(0, |(_, limit)| *limit);
+            steps.iter().map(|s| (s.needed_mods() + s.missing, s.missing, first(s))).collect()
         };
-        assert_eq!([4, 3, 2, 1, 0].map(missing), [vec![0, 0, 1, 2], vec![0, 0, 1, 1], vec![0; 4], vec![0; 4], vec![0; 4]]);
+        let [hiveblood, wombgifts, effect, rarity] = MODS;
+        let keys = steps(&[hiveblood, wombgifts]);
+        assert_eq!(keys.iter().map(|step| (step.0, step.1)).collect::<Vec<_>>(), [(2, 0); 4]);
+        let all = steps(&MODS);
+        assert_eq!(all.iter().map(|step| (step.0, step.1)).collect::<Vec<_>>(), [(4, 0), (4, 1), (2, 0), (2, 0)]);
+        // With one extra the second and the third step are the same.
+        assert_eq!(steps(&[hiveblood, wombgifts, effect]).len(), 3);
+        // Without a key one of the extras has to stay, or the price would be that of any tablet.
+        assert_eq!(steps(&[effect, rarity]), [(2, 0, 20), (2, 1, 18), (2, 1, 15)]);
+        assert_eq!(steps(&[effect]), [(1, 0, 20), (1, 0, 18), (1, 0, 15)]);
+        // What nobody pays for is not searched for at all.
+        assert!(steps(&IDLE_MODS).iter().all(|step| *step == (0, 0, 0)));
+        assert_eq!(steps(&[hiveblood, wombgifts, IDLE_MODS[0]]), keys);
+    }
+
+    #[test]
+    fn the_key_modifiers_are_always_asked_for() {
+        let settings = Settings::default();
         let spec = QuerySpec::new(&tablet(10, &MODS), 90, 1, &settings);
         let stats = spec.stats();
-        assert_eq!((&stats[1]["type"], &stats[1]["value"]), (&json!("count"), &json!({"min": 3})));
-        assert_eq!((stats[0]["filters"].as_array().unwrap().len(), stats[1]["filters"].as_array().unwrap().len()), (1, 5));
+        assert_eq!((&stats[1]["type"], &stats[1]["value"]), (&json!("count"), &json!({"min": 1})));
+        // The uses and both keys; one of the extras has two numbers on trade.
+        assert_eq!((stats[0]["filters"].as_array().unwrap().len(), stats[1]["filters"].as_array().unwrap().len()), (3, 3));
+        let listed = |mods: &[&str]| Listing { values: tablet(10, mods).measures(), ..listing("a", 1.0, "exalted") };
+        let [hiveblood, wombgifts, effect, rarity] = MODS;
+        assert!(spec.matches(&listed(&MODS)) && spec.matches(&listed(&[hiveblood, wombgifts, rarity])));
+        assert!(!spec.matches(&listed(&[hiveblood, wombgifts])) && !spec.matches(&listed(&[hiveblood, effect, rarity])));
 
-        // The modifiers the player does not care about are not compared, and neither are the uses.
+        // What the player does not care about is not compared, and neither are the uses.
         let mut picky = Settings { tablet_uses: false, ..Settings::default() };
-        picky.toggle_modifier(Measure::Modifier(table::read(MODS[1]).unwrap().0));
-        let spec = QuerySpec::new(&tablet(10, &MODS), 90, 1, &picky);
-        assert_eq!((spec.mods(), spec.missing, spec.limit(Measure::Uses)), (3, 1, None));
+        picky.toggle_modifier(&tablet(10, &MODS), Measure::Modifier(table::read(effect).unwrap().0));
+        let spec = QuerySpec::new(&tablet(10, &MODS), 90, 0, &picky);
+        assert_eq!((spec.needed_mods(), spec.limit(Measure::Uses)), (3, None));
 
         // The modifiers of a unique tablet are always the same.
-        let unique = Item { rarity: Rarity::Unique, ..tablet(10, &MODS) };
-        assert_eq!(QuerySpec::new(&unique, 60, 2, &settings).missing, 0);
-        // Steps that would search for the same are not repeated.
-        assert_eq!(QuerySpec::steps(&tablet(1, &MODS[3..]), &settings).len(), 1);
+        let unique = Item { rarity: Rarity::Unique, ..tablet(10, &IDLE_MODS) };
+        assert_eq!((QuerySpec::new(&unique, 60, 2, &settings).needed_mods(), QuerySpec::steps(&unique, &settings).len()), (4, 4));
     }
 
     #[test]
     fn a_limit_is_a_bit_worse_than_the_value() {
         let measure = |text: &str| Measure::Modifier(table::read(text).unwrap().0);
-        let (shrines, reroll) = (measure(MODS[1]), measure(MODS[2]));
+        let (shrines, reroll) = (measure(IDLE_MODS[1]), measure(IDLE_MODS[2]));
         for (m, value, percent, limit) in [
             (Measure::Property(1), 29, 100, 29),
             (Measure::Property(1), 29, 90, 26),
@@ -384,7 +438,7 @@ mod tests {
             // Bad for the player, so a listing may be a bit worse here too.
             (reroll, 10, 60, 14),
             (measure("Breaches in Map have 10% reduced Pack Size"), -10, 60, -14),
-            (measure(MODS[3]), 1, 60, 1),
+            (measure(IDLE_MODS[3]), 1, 60, 1),
         ] {
             assert_eq!(loosen(m, value, percent), limit, "{m:?} {value} {percent}");
         }
@@ -416,11 +470,13 @@ mod tests {
     fn a_wider_search_for_tablets_covers_a_narrower_one() {
         let settings = Settings::default();
         let spec = |uses: i32, mods: &[&str], missing: usize| QuerySpec::new(&tablet(uses, mods), 90, missing, &settings);
-        let all = spec(10, &MODS, 0);
-        assert!(spec(10, &MODS, 1).covers(&all) && !all.covers(&spec(10, &MODS, 1)));
+        let (all, some, keys) = (spec(10, &MODS, 0), spec(10, &MODS, 1), spec(10, &MODS, 2));
+        assert!(some.covers(&all) && !all.covers(&some));
+        assert!(keys.covers(&some) && keys.covers(&all) && !some.covers(&keys) && !all.covers(&keys));
         // The same modifiers in another order, or fewer of them.
-        assert!(spec(10, &[MODS[2], MODS[0]], 0).covers(&all));
-        assert!(!spec(10, &[MODS[2], "Map contains 5 additional Shrines"], 0).covers(&all));
+        assert!(spec(10, &[MODS[2], MODS[3]], 0).covers(&all) && !spec(10, &[MODS[2], MODS[3]], 0).covers(&some));
+        assert!(spec(10, &[MODS[3], MODS[2]], 1).covers(&some));
+        assert!(!spec(10, &[MODS[2], "15% increased Rarity of Items found in Map"], 0).covers(&all));
         assert!(!spec(10, &MODS, 0).covers(&spec(5, &MODS, 0)) && spec(5, &MODS, 0).covers(&all));
     }
 }

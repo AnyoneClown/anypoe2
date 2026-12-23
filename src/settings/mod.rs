@@ -5,7 +5,7 @@ mod storage;
 
 pub use choices::*;
 
-use crate::item::{Measure, PropDef, PROPS};
+use crate::item::{Item, Measure, PropDef, Role, PROPS};
 use crate::net::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +42,8 @@ pub struct Settings {
     pub tablet_uses: bool,
     /// Modifiers of tablets that do not take part in the search: their numbers on trade.
     pub ignored_mods: BTreeSet<u32>,
+    /// Those that do, although few players pay for them.
+    pub wanted_mods: BTreeSet<u32>,
 
     // ---- proxies ----
     /// Proxies and links to lists of them, one address each. They may contain passwords.
@@ -111,6 +113,7 @@ impl Default for Settings {
             match_corrupted: false,
             tablet_uses: true,
             ignored_mods: BTreeSet::new(),
+            wanted_mods: BTreeSet::new(),
             proxies: Vec::new(),
             own_connection: true,
             sample: 5,
@@ -154,12 +157,14 @@ impl Settings {
         }
     }
 
-    /// Whether listings are compared by this at all.
-    pub fn compares(&self, measure: Measure) -> bool {
+    /// Whether listings are compared with this item by this at all.
+    pub fn compares(&self, item: &Item, measure: Measure) -> bool {
         match measure {
             Measure::Property(i) => self.is_on(PROPS[i].key),
             Measure::Uses => self.tablet_uses,
-            Measure::Modifier(_) => measure.stat().is_some_and(|s| !s.ids.iter().any(|id| self.ignored_mods.contains(id))),
+            Measure::Modifier(_) => {
+                !has(&self.ignored_mods, measure) && (has(&self.wanted_mods, measure) || item.role(measure) != Role::Idle)
+            }
         }
     }
 
@@ -181,13 +186,23 @@ impl Settings {
         same == *other
     }
 
-    /// Leaves a modifier of tablets out of the search, or takes it back.
-    pub fn toggle_modifier(&mut self, measure: Measure) {
+    /// Leaves a modifier of this tablet out of the search for every one, or takes it back.
+    pub fn toggle_modifier(&mut self, item: &Item, measure: Measure) {
         let Some(stat) = measure.stat() else { return };
-        if self.compares(measure) {
-            self.ignored_mods.extend(stat.ids.first());
-        } else {
-            self.ignored_mods.retain(|id| !stat.ids.contains(id));
+        let was_compared = self.compares(item, measure);
+        self.forget_modifier(measure);
+        // Often this is enough: the usual choice is the other one.
+        if self.compares(item, measure) == was_compared {
+            let marked = if was_compared { &mut self.ignored_mods } else { &mut self.wanted_mods };
+            marked.extend(stat.ids.first());
+        }
+    }
+
+    /// From now on it depends only on the type of a tablet whether this modifier takes part in the search.
+    pub fn forget_modifier(&mut self, measure: Measure) {
+        let Some(stat) = measure.stat() else { return };
+        for marked in [&mut self.ignored_mods, &mut self.wanted_mods] {
+            marked.retain(|id| !stat.ids.contains(id));
         }
     }
 
@@ -200,4 +215,9 @@ impl Settings {
     pub fn connection(&self) -> Connection {
         Connection { own: self.own_connection, proxies: self.proxies.clone() }
     }
+}
+
+/// Whether the player has marked this modifier.
+fn has(marked: &BTreeSet<u32>, measure: Measure) -> bool {
+    measure.stat().is_some_and(|stat| stat.ids.iter().any(|id| marked.contains(id)))
 }

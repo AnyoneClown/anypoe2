@@ -123,13 +123,15 @@ impl Entry {
     /// A modifier that has just been left out is not needed by the limits chosen by hand either,
     /// until it is taken back. It can also be turned on again for one tablet only.
     pub(super) fn follow_settings(&mut self, old: &Settings, new: &Settings) {
-        let (back, left_out): (Limits, Limits) = std::mem::take(&mut self.left_out).into_iter().partition(|(m, _)| new.compares(*m));
+        let (back, left_out): (Limits, Limits) =
+            std::mem::take(&mut self.left_out).into_iter().partition(|(m, _)| new.compares(&self.item, *m));
         self.left_out = left_out;
         if !back.is_empty() {
             self.custom.get_or_insert_default().extend(back);
         }
         let Some(custom) = &mut self.custom else { return };
-        let is_left_out = |m: Measure| m.stat().is_some() && old.compares(m) && !new.compares(m);
+        let item = &self.item;
+        let is_left_out = |m: Measure| m.stat().is_some() && old.compares(item, m) && !new.compares(item, m);
         let (out, mut kept): (Limits, Limits) = std::mem::take(custom).into_iter().partition(|(m, _)| is_left_out(*m));
         kept.sort_unstable();
         // With nothing left of them, the automatic limits are better than none at all.

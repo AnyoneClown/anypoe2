@@ -4,7 +4,7 @@ use super::*;
 use crate::app::Status;
 use crate::item::Measure;
 use crate::net::{Health, Network, RouteStatus, Usage};
-use crate::pricing::testing::priced;
+use crate::pricing::testing::{priced, wanting, IDLE_MODS};
 use crate::pricing::{estimate, Conditions, PriceResult, QuerySpec};
 use crate::settings::{Choice, ListingStatus, Settings};
 use crate::trade::{unix_now, Listing, Rates};
@@ -96,7 +96,7 @@ impl Screen {
         let conditions = Conditions::new(&entry.item, None, &settings);
         let result = PriceResult {
             spec: QuerySpec::new(&entry.item, 90, 1, &settings),
-            own: Vec::new(),
+            own: QuerySpec::new(&entry.item, 100, 0, &settings).limits,
             url: String::new(),
             total: Some(12),
             stage: 1,
@@ -698,7 +698,7 @@ fn a_modifier_is_marked_as_dangerous() {
 
 #[test]
 fn a_tablet_shows_its_type_and_uses() {
-    let screen = Screen::with_tablet(Settings::default());
+    let screen = Screen::with_tablet(wanting(&IDLE_MODS));
     for text in ["Breach Tablet", "Planar Challenge", "Uses left", "≥ 6", "≥ 18%", "≤ −18%", "required", "With 2 of 3 modifiers", "4 items"]
     {
         assert!(screen.sees(text), "{text}");
@@ -723,7 +723,7 @@ fn the_list_begins_at_the_same_place_whatever_is_in_it() {
 
 #[test]
 fn limits_of_a_tablet_are_changed_by_hand() {
-    let mut screen = Screen::with_tablet(Settings::default());
+    let mut screen = Screen::with_tablet(wanting(&IDLE_MODS));
     let measures = screen.state().entries[0].item.measures();
     let [uses, pack, reroll] = [0, 1, 3].map(|i| measures[i].0);
     screen.click_at(screen.find("≥ 6") + vec2(28.0, 0.0));
@@ -746,7 +746,7 @@ fn limits_of_a_tablet_are_changed_by_hand() {
 
 #[test]
 fn a_tablet_found_without_one_of_its_modifiers_says_so() {
-    let mut screen = Screen::with_tablet(Settings::default());
+    let mut screen = Screen::with_tablet(wanting(&IDLE_MODS));
     assert!(screen.sees("With 2 of 3 modifiers"));
     // The game says "reduced", and trade calls the same a negative increase.
     screen.hover(screen.find("Reroll Cost"));
@@ -777,14 +777,16 @@ fn a_unique_tablet_that_is_not_known_says_so() {
 }
 
 #[test]
-fn a_modifier_of_a_tablet_is_left_out_of_the_search() {
+fn a_modifier_nobody_pays_for_is_off_until_it_is_wanted() {
     let mut screen = Screen::with_tablet(Settings::default());
+    assert!(screen.sees("any") && !screen.sees("required") && !screen.sees("With 2 of 3 modifiers"));
+    screen.hover(screen.find("Reroll Cost"));
+    assert!(screen.sees("Hardly anybody pays for it on tablets of this type."));
     screen.click("Modifiers 4");
+    assert!(screen.sees("left out"));
     let line = "Rerolling Favours at Ritual Altars in Map costs 20% reduced Tribute";
     screen.click(line);
-    assert!(screen.sees("left out"));
-    let settings = screen.state().settings.clone();
-    assert_eq!(settings.ignored_mods.len(), 1);
+    assert_eq!(screen.state().settings.wanted_mods.len(), 1);
     assert!(screen.state().entries[0].is_outdated());
     // Trade does not know this one, and it is not a warning of the waystones either.
     assert!(screen.sees("not on trade"));
@@ -794,13 +796,33 @@ fn a_modifier_of_a_tablet_is_left_out_of_the_search() {
     screen.open_settings("Search");
     screen.size.y = 1400.0;
     screen.wait();
+    assert!(screen.sees("Modifiers of tablets added to the search"));
+    screen.click("Remove");
+    assert!(screen.state().settings.wanted_mods.is_empty());
+    screen.click("Save");
+    assert!(screen.state().settings.wanted_mods.is_empty(), "the page does not bring it back");
+    screen.click(line);
+    screen.click(line);
+    assert_eq!(screen.state().settings.wanted_mods, Default::default());
+}
+
+#[test]
+fn a_modifier_of_a_tablet_is_left_out_of_the_search() {
+    let mut screen = Screen::with_tablet(Settings::default());
+    let rarity = "12% increased Rarity of Items found in Map";
+    let text = TABLET.replace("20(15-25)% increased Pack Size in Map", rarity);
+    assert!(screen.state().add(&text));
+    let id = screen.state().entries[0].id;
+    screen.price(id, Some(20.0));
+    screen.click("Modifiers 4");
+    screen.click(rarity);
+    assert_eq!(screen.state().settings.ignored_mods.len(), 1);
+    assert!(screen.state().entries[0].is_outdated());
+    screen.open_settings("Search");
+    screen.size.y = 1400.0;
+    screen.wait();
     assert!(screen.sees("Modifiers of tablets left out of the search"));
     screen.click("Remove");
-    assert!(screen.state().settings.ignored_mods.is_empty());
-    screen.click("Save");
-    assert!(screen.state().settings.ignored_mods.is_empty(), "the page does not bring it back");
-    screen.click(line);
-    screen.click(line);
     assert!(screen.state().settings.ignored_mods.is_empty());
 }
 

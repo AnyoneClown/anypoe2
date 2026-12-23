@@ -2,6 +2,7 @@
 
 use super::table::{self, Named};
 use super::text::{without_links, without_ranges, Inside, Line};
+use super::worth::{self, Role};
 use super::{Class, Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
 use serde_json::Value;
 
@@ -70,6 +71,14 @@ impl Rules for Tablet {
             Measure::Modifier(stat).add_to(&mut measures, value);
         }
         measures
+    }
+
+    /// A unique tablet always has the same modifiers, and all of them make it what it is.
+    fn role(&self, measure: Measure, item: &Item) -> Role {
+        match measure.stat() {
+            Some(stat) if item.rarity != Rarity::Unique => worth::role(self.base.name(), &item.measures(), stat),
+            _ => Role::Key,
+        }
     }
 
     fn read(&mut self, line: &str, next: Option<&str>, inside: Inside) -> Line {

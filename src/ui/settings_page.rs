@@ -12,6 +12,7 @@ use crate::item::table;
 use crate::item::{Measure, PROPS};
 use crate::settings::*;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Event, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -154,6 +155,7 @@ impl SettingsPage {
             compare_by: current.compare_by.clone(),
             warn_mods: current.warn_mods.clone(),
             ignored_mods: current.ignored_mods.clone(),
+            wanted_mods: current.wanted_mods.clone(),
             proxies: current.proxies.clone(),
             own_connection: current.own_connection,
             free_position: current.free_position,
@@ -254,7 +256,7 @@ impl SettingsPage {
             &mut d.widen_search,
         );
         if d.widen_search {
-            let hint = "How much of every value they must have. If this is not enough, 15% and then 30% less, and a rare tablet may lack one and then two modifiers.";
+            let hint = "How much of every value they must have. If this is not enough, 15% and then 30% less. A tablet may first lack the modifiers that only add to its price.";
             field(ui, "How weak they may be", hint);
             slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
         }
@@ -297,11 +299,19 @@ impl SettingsPage {
             "Marked on the Modifiers tab of a waystone. Removing one takes effect at once.",
             warnings.collect(),
         );
-        let ignored = (0..table::stats().len()).map(Measure::Modifier).filter(|measure| !state.settings.compares(*measure));
+        let of_tablets = |marked: &BTreeSet<u32>| -> Vec<(&str, Action)> {
+            let ids = marked.iter().filter_map(|id| table::stats().iter().position(|stat| stat.ids.contains(id)));
+            ids.map(Measure::Modifier).map(|measure| (measure.label(), Action::ForgetModifier(measure))).collect()
+        };
         marked(
             "Modifiers of tablets left out of the search",
             "Marked on the Modifiers tab of a tablet. Removing one from here takes effect at once.",
-            ignored.map(|measure| (measure.label(), Action::ToggleModifier(measure))).collect(),
+            of_tablets(&state.settings.ignored_mods),
+        );
+        marked(
+            "Modifiers of tablets added to the search",
+            "Marked there too, although hardly anybody pays for them. Removing one takes effect at once.",
+            of_tablets(&state.settings.wanted_mods),
         );
     }
 

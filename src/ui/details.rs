@@ -7,7 +7,7 @@ use super::widgets::{
 };
 use super::{format, place, Action};
 use crate::app::{plural, Entry, State, Status};
-use crate::item::{Item, Kind, Limits, Measure, Rarity, PROPS};
+use crate::item::{Item, Kind, Limits, Measure, Rarity, Role, PROPS};
 use crate::pricing::{Comparable, Confidence, Estimate, PriceResult, QuerySpec};
 use crate::settings::Settings;
 use crate::trade::unix_now;
@@ -110,7 +110,7 @@ impl Details {
             for ((measure, own), rect) in measures.iter().zip(places(area, &measures)) {
                 let now = limits.iter().position(|(m, _)| m == measure);
                 let was = current.iter().find(|(m, _)| m == measure).map(|(_, limit)| *limit);
-                let missing = result.spec.missing;
+                let missing = if result.spec.extras.contains(measure) { result.spec.missing } else { 0 };
                 let tile = Tile { item, measure: *measure, own: *own, limit: now.map(|i| limits[i].1), was, missing };
                 match (tile.show(ui, rect), now) {
                     (Some(limit), Some(i)) => limits[i].1 = limit,
@@ -134,17 +134,18 @@ impl Details {
 fn about_search(ui: &mut Ui, entry: &Entry, result: &PriceResult) {
     let t = theme();
     let (spec, skipped) = (&result.spec, result.estimate.unknown_currency);
-    if spec.missing > 0 {
-        let mods = spec.mods();
-        let weaker = "Too few tablets have all of them, so this one may be worth more.";
-        note(ui, format!("With {} of {mods} modifiers", mods - spec.missing), t.warn).on_hover_text(weaker);
+    let (mods, needed) = result.mods();
+    if needed < mods {
+        let weaker = "Too few tablets have all the modifiers that matter, so this one may be worth more. \
+                      Those the price comes from are never missing.";
+        note(ui, format!("With {needed} of {mods} modifiers"), t.warn).on_hover_text(weaker);
     }
     if skipped > 0 {
         let hint = format!("There is no exchange rate for the currency of {} yet", plural(skipped, "listing"));
         note(ui, format!("{skipped} skipped"), t.warn).on_hover_text(hint);
     }
     let only = conditions(spec);
-    if spec.missing == 0 && skipped == 0 && !only.is_empty() {
+    if needed >= mods && skipped == 0 && !only.is_empty() {
         let mut hint = format!("Other {}s are not compared.", entry.item.noun());
         if let Some(switches) = switches(spec) {
             hint += &format!("\n{switches}");
@@ -189,7 +190,7 @@ struct Tile<'a> {
     limit: Option<i32>,
     /// The limit of the search that has found this price.
     was: Option<i32>,
-    /// How many modifiers the listings may lack.
+    /// How many modifiers the listings may lack, if this may be one of them.
     missing: usize,
 }
 
@@ -280,6 +281,10 @@ impl Tile<'_> {
                 None => format!("Compared with {noun}s that have any value of it or none."),
             };
             note(ui, compared, t.dim);
+            let role = self.item.role(measure);
+            if limit.is_none() && role == Role::Idle {
+                note(ui, format!("Hardly anybody pays for it on {}s of this type.", self.item.noun()), t.dim);
+            }
             if self.missing > 0 && limit.is_some() && measure.stat().is_some() {
                 note(ui, format!("They may lack {} of the modifiers.", self.missing), t.dim);
             }
@@ -687,7 +692,7 @@ fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions: &mut Vec<
         return;
     }
     let hint = if compared {
-        format!("Click a modifier to leave it out of the search for every {noun}.")
+        format!("Click a modifier to leave it out of the search for every {noun}, or to add it.")
     } else {
         format!("Click a modifier to be warned about it on every {noun}.")
     };
@@ -698,7 +703,7 @@ fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions: &mut Vec<
             let measure = line.stat.map(|(stat, _)| Measure::Modifier(stat));
             // What trade does not know can only be read.
             let unknown = compared && measure.is_none();
-            let left_out = measure.is_some_and(|measure| !settings.compares(measure));
+            let left_out = measure.is_some_and(|measure| !settings.compares(&entry.item, measure));
             let marked = !compared && settings.warn_mods.contains(&line.template);
             let ink = if marked {
                 t.bad
@@ -734,7 +739,7 @@ fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions: &mut Vec<
             put(p, pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, status);
             if response.clicked() {
                 actions.push(match measure {
-                    Some(measure) => Action::ToggleModifier(measure),
+                    Some(measure) => Action::ToggleModifier(entry.id, measure),
                     None => Action::ToggleWarning(line.template.clone()),
                 });
             }

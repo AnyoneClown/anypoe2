@@ -453,15 +453,16 @@ pub(super) mod tests {
     fn a_modifier_left_out_is_not_needed_by_hand_picked_limits_either() {
         let mut s = State::default();
         let mods =
-            "--------\n{ Prefix Modifier }\n20% increased Pack Size in Map\n{ Suffix Modifier }\nMap contains 2 additional Shrines\n";
+            "--------\n{ Suffix Modifier }\nBreaches in Map have 5% increased Pack Size\n{ Prefix Modifier }\n10% increased Rarity of Items found in Map\n";
         assert!(s.add(&(tablet("Breach Tablet", 10) + mods)));
         let limits = s.entries[0].item.measures();
-        let [uses, pack, shrines] = limits[..] else { panic!("{limits:?}") };
+        let [uses, pack, rarity] = limits[..] else { panic!("{limits:?}") };
+        let item = s.entries[0].item.clone();
         s.search_again(1, Some(limits.clone()));
         let mut settings = s.settings.clone();
-        settings.toggle_modifier(pack.0);
+        settings.toggle_modifier(&item, rarity.0);
         s.apply_settings(settings.clone());
-        assert_eq!(s.entries[0].custom, Some(vec![uses, shrines]));
+        assert_eq!(s.entries[0].custom, Some(vec![uses, pack]));
         // It is turned on again for this tablet, and another setting does not change that.
         s.search_again(1, Some(limits.clone()));
         s.apply_settings(Settings { undercut: 10, ..settings.clone() });
@@ -470,14 +471,14 @@ pub(super) mod tests {
         // Taken back, it has the same limit again.
         let toggle = |s: &mut State| {
             let mut settings = s.settings.clone();
-            settings.toggle_modifier(pack.0);
+            settings.toggle_modifier(&item, rarity.0);
             s.apply_settings(settings);
         };
-        for custom in [limits, vec![pack]] {
+        for custom in [limits, vec![rarity]] {
             s.apply_settings(Settings::default());
             s.search_again(1, Some(custom.clone()));
             toggle(&mut s);
-            assert_eq!(s.entries[0].custom, (custom.len() > 1).then(|| vec![uses, shrines]));
+            assert_eq!(s.entries[0].custom, (custom.len() > 1).then(|| vec![uses, pack]));
             s.search_again(1, s.entries[0].custom.clone());
             toggle(&mut s);
             assert_eq!(s.entries[0].custom, Some(custom));

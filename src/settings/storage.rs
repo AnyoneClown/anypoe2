@@ -122,6 +122,8 @@ fn keep_place(file: &mut Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::{self, Item};
+    use crate::pricing::testing::tablet;
 
     #[test]
     fn the_panel_stays_where_an_older_version_had_it() {
@@ -187,16 +189,33 @@ mod tests {
     #[test]
     fn modifiers_of_tablets_are_left_out_and_taken_back() {
         let stat = |text: &str| Measure::Modifier(crate::item::table::read(text).unwrap().0);
-        // Trade has two numbers for the second one.
-        for measure in [stat("7% increased Pack Size in Map"), stat("Map contains an additional Shrine")] {
+        let reload = |s: &Settings| Settings::from_json(&serde_json::to_string(s).unwrap()).unwrap();
+        // One that matters on this tablet, and one that does not. Trade has two numbers for both.
+        for (text, matters) in [("10% increased Rarity of Items found in Map", true), ("Map contains an additional Shrine", false)] {
+            let (item, measure) = (tablet(10, &[text]), stat(text));
             let mut s = Settings::default();
-            assert!(s.compares(measure) && s.compares(Measure::Uses));
-            s.toggle_modifier(measure);
-            let mut s = Settings::from_json(&serde_json::to_string(&s).unwrap()).unwrap();
-            assert!(!s.compares(measure) && s.ignored_mods.len() == 1);
-            s.toggle_modifier(measure);
+            assert!(s.compares(&item, measure) == matters && s.compares(&item, Measure::Uses));
+            s.toggle_modifier(&item, measure);
+            let mut s = reload(&s);
+            assert_eq!(s.compares(&item, measure), !matters);
+            assert_eq!((s.ignored_mods.len(), s.wanted_mods.len()), if matters { (1, 0) } else { (0, 1) });
+            let marked = s.clone();
+            s.toggle_modifier(&item, measure);
+            assert_eq!(s, Settings::default());
+            let mut s = marked;
+            s.forget_modifier(measure);
             assert_eq!(s, Settings::default());
         }
+        // Left out everywhere, and then added on a tablet where nobody pays for it.
+        let (text, shrine) = ("10% increased Rarity of Items found in Map", "Map contains an additional Shrine");
+        let unusual = Item {
+            kind: item::parse(&format!("Item Class: Tablet\nRarity: Rare\nX\nRitual Tablet\n--------\n{shrine}\n")).unwrap().kind,
+            ..tablet(10, &[text])
+        };
+        let mut s = Settings::default();
+        s.toggle_modifier(&tablet(10, &[text]), stat(text));
+        s.toggle_modifier(&unusual, stat(text));
+        assert!(s.compares(&unusual, stat(text)) && s.compares(&tablet(10, &[text]), stat(text)));
     }
 
     #[test]

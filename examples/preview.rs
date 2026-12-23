@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use waystone_pricer::{
     app::{run_worker, Shared, Status},
-    item::{Limits, Measure, Values},
+    item::{Measure, Role, Values},
     marks::{Area, Container, Label, Layout, Stamp, Tab, Tone},
     net::{Health, Network, RouteStatus, Usage},
     pictures::{set_pictures, stop_waiting},
@@ -280,10 +280,10 @@ const TABLETS: [ExampleTablet; 9] = [
         "Breach Tablet",
         7,
         &[
-            "7(5-7)% increased Pack Size in Map",
+            "Monsters have 13(10-15)% increased Effectiveness",
             "Map has 36(30-40)% increased Magic Monsters",
-            "Breach Hives in Map have 3 additional waves of Hiveborn Monsters",
-            "45% increased Quantity of Hiveblood found in Map",
+            "45(30-60)% increased Quantity of Hiveblood found in Map",
+            "52(30-60)% increased Quantity of Wombgifts found in Map",
         ],
         "--------\nNote: ~b/o 1 divine\n",
         &[
@@ -339,17 +339,17 @@ fn add(shared: &Shared, rates: &Rates, text: &str, prices: Prices, weaker: bool)
         indexed: Some(unix_now() - 700 * (i as i64 * i as i64 * 6 + 1)),
         instant: i % 3 != 2,
         corrupted: i % 2 == 0,
-        // Some of them lack a modifier.
+        // Some of them lack what only adds to the price.
         values: measures
             .iter()
-            .filter(|(m, _)| missing == 0 || i % 3 != 1 || m.stat().is_none_or(|s| s.code != "MM"))
+            .filter(|(measure, _)| missing == 0 || i % 3 != 1 || entry.item.role(*measure) == Role::Key)
             .map(|own| value(i, own))
             .collect(),
     };
     let listings: Vec<Arc<Listing>> = prices.iter().enumerate().map(listing).map(Arc::new).collect();
     let spec = QuerySpec::new(&entry.item, if weaker { 90 } else { 100 }, missing, &settings);
-    let own: Limits = measures.iter().copied().filter(|(measure, _)| spec.limit(*measure).is_some()).collect();
-    let stage = weaker as usize * (1 + missing);
+    let own = QuerySpec::new(&entry.item, 100, 0, &settings).limits;
+    let stage = weaker as usize;
     let conditions = Conditions::new(&entry.item, None, &settings);
     let result = PriceResult {
         spec,
