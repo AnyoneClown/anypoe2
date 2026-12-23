@@ -18,7 +18,7 @@ use waystone_pricer::{
     item::{Limits, Measure, Values},
     marks::{Area, Container, Label, Layout, Stamp, Tab, Tone},
     net::{Health, Network, RouteStatus, Usage},
-    pictures::set_pictures,
+    pictures::{set_pictures, stop_waiting},
     pricing::{estimate, Conditions, PriceResult, QuerySpec},
     settings::{Choice, Settings, StashTab, ThemeName},
     trade::{unix_now, Icon, Listing, Market, Rates, TradeClient},
@@ -405,6 +405,7 @@ fn network(proxies: &[String]) -> Network {
 }
 
 fn main() -> eframe::Result {
+    stop_waiting(); // for those that are not given here
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map_or("list", |s| s.as_str());
     let (tablets, mode) = mode.strip_prefix("tablets-").map_or((false, mode), |mode| (true, mode));
@@ -435,7 +436,7 @@ fn main() -> eframe::Result {
     }
     if options.iter().any(|o| o == "orbs") {
         let load = TradeClient::default().icons().expect("the own connection is always there");
-        let (pictures, complete) = load();
+        let (pictures, complete) = load(&|_| false);
         assert!(complete, "the pictures could not be loaded");
         set_pictures(pictures);
     }

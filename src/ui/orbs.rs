@@ -1,8 +1,8 @@
-//! Draws the pictures of the currencies and tablets. Until they are loaded, or without a connection,
-//! simple coins and slabs are drawn instead.
+//! Draws the pictures of the currencies and tablets. When they cannot be loaded, simple coins and slabs
+//! are drawn instead.
 
 use super::widgets::{coin, slab};
-use crate::pictures::{base, picture};
+use crate::pictures::{are_awaited, base, picture};
 use eframe::egui::{Color32, Context, Id, Painter, Pos2, Rect, TextureFilter, TextureHandle, TextureOptions, Vec2};
 
 fn texture(context: &Context, name: &str) -> Option<TextureHandle> {
@@ -33,9 +33,9 @@ pub fn tablet(painter: &Painter, center: Pos2, side: f32, name: &str, base: &str
     }
 }
 
-/// Returns `false` when the picture is not loaded.
+/// Returns `false` when there is no picture, and none is going to come.
 fn draw(painter: &Painter, center: Pos2, side: f32, name: &str, opacity: f32) -> bool {
-    let Some(texture) = texture(painter.ctx(), name) else { return false };
+    let Some(texture) = texture(painter.ctx(), name) else { return are_awaited() };
     let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     painter.image(texture.id(), Rect::from_center_size(center, Vec2::splat(side)), whole, Color32::WHITE.gamma_multiply(opacity));
     true

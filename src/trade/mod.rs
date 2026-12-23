@@ -51,9 +51,9 @@ pub struct Icon {
     pub png: Vec<u8>,
 }
 
-/// Loads the pictures and tells whether these are all of them. Takes a while, so it is run in a
-/// thread of its own.
-pub type LoadIcons = Box<dyn FnOnce() -> (Vec<Icon>, bool) + Send>;
+/// Loads the pictures that are not known yet, and tells whether these are all of them. Takes a while, so
+/// it is run in a thread of its own.
+pub type LoadIcons = Box<dyn FnOnce(&dyn Fn(&str) -> bool) -> (Vec<Icon>, bool) + Send>;
 
 /// Where listings and rates come from: the real site, or a made-up one in tests.
 pub trait Market {

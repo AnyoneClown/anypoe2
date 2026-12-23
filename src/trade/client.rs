@@ -45,7 +45,7 @@ impl Market for TradeClient {
 
     fn icons(&self) -> Option<LoadIcons> {
         let agent = self.routes.any_agent()?;
-        Some(Box::new(move || load_icons(&agent)))
+        Some(Box::new(move |is_known| load_icons(&agent, is_known)))
     }
 
     fn network(&mut self) -> Network {

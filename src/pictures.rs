@@ -1,15 +1,59 @@
 //! Pictures of the currencies and tablets. The real ones belong to Grinding Gear Games, so they are
-//! not a part of this program: it takes them from the server of the game, like the trade site does.
+//! not a part of this program: it takes them from the server of the game, like the trade site does, and
+//! keeps them in a folder next to itself, like a browser does.
 
 use crate::trade::Icon;
 use eframe::egui::ColorImage;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, RwLock};
+use std::{fs, io};
 
 static PICTURES: RwLock<BTreeMap<String, Arc<ColorImage>>> = RwLock::new(BTreeMap::new());
 /// How many times pictures were added.
 static VERSION: AtomicUsize = AtomicUsize::new(0);
+/// The missing ones may still come.
+static AWAITED: AtomicBool = AtomicBool::new(true);
+
+fn folder() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name("pictures"))
+}
+
+/// Takes the pictures that were loaded before the program was started.
+pub fn read_saved() {
+    set_pictures(folder().map(|folder| read(&folder)).unwrap_or_default());
+}
+
+/// Takes the pictures that have just been loaded, and keeps them for the next start. If they cannot be
+/// written, they are only loaded again.
+pub fn keep(icons: Vec<Icon>) {
+    let _ = folder().map(|folder| save(&folder, &icons));
+    set_pictures(icons);
+}
+
+/// Until it is known that a picture is not going to come, nothing is drawn in its place: something else
+/// would only be there for a moment.
+pub fn are_awaited() -> bool {
+    AWAITED.load(SeqCst)
+}
+
+pub fn stop_waiting() {
+    AWAITED.store(false, SeqCst);
+}
+
+fn save(folder: &Path, icons: &[Icon]) -> io::Result<()> {
+    if !icons.is_empty() {
+        fs::create_dir_all(folder)?;
+    }
+    icons.iter().try_for_each(|icon| fs::write(folder.join(format!("{}.png", icon.name)), &icon.png))
+}
+
+fn read(folder: &Path) -> Vec<Icon> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
+    let icon = |file: PathBuf| Some(Icon { name: file.file_stem()?.to_str()?.to_string(), png: fs::read(&file).ok()? });
+    files.filter(|file| file.extension().is_some_and(|e| e == "png")).filter_map(icon).collect()
+}
 
 /// Pictures that cannot be read are left out.
 pub fn set_pictures(icons: Vec<Icon>) {
@@ -64,6 +108,21 @@ mod tests {
         let image = decode(&file).unwrap();
         assert_eq!((image.size, &image.pixels[..]), ([2, 1], &[Color32::from_gray(200), Color32::TRANSPARENT][..]));
         assert!(decode(b"<!DOCTYPE html>").is_none() && decode(&file[..40]).is_none());
+    }
+
+    #[test]
+    fn saved_pictures_are_there_the_next_time() {
+        let folder = std::env::temp_dir().join(format!("waystone-pricer-test-{}", std::process::id()));
+        let icon = |name: &str, png: &[u8]| Icon { name: name.into(), png: png.into() };
+        save(&folder, &[]).unwrap();
+        assert!(!folder.exists() && read(&folder).is_empty());
+        save(&folder, &[icon("Breach Tablet", b"old"), icon("chaos", b"two")]).unwrap();
+        save(&folder, &[icon("Breach Tablet", b"new")]).unwrap();
+        fs::write(folder.join("notes.txt"), "not a picture").unwrap();
+        let mut saved: Vec<_> = read(&folder).into_iter().map(|icon| (icon.name, icon.png)).collect();
+        fs::remove_dir_all(&folder).unwrap();
+        saved.sort();
+        assert_eq!(saved, [("Breach Tablet".into(), b"new".to_vec()), ("chaos".into(), b"two".to_vec())]);
     }
 
     #[test]

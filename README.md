@@ -145,4 +145,4 @@ Tests: `cargo test`. With the `windows-gnu` toolchain, run `build.ps1` once firs
 
 To add another kind of items, write its rules in `src/item/` and add it to `Kind`. The compiler points at most of what has to be drawn for it, and the comment at the top of `src/item/mod.rs` lists what else knows only waystones and tablets.
 
-The Exo 2 font is distributed under the OFL (`assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game.
+The Exo 2 font is distributed under the OFL (`assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game once and keeps them in the folder `pictures` next to it.

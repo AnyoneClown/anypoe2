@@ -1,6 +1,7 @@
 /target
 /tools/dlltool/target
 /waystone-pricer.exe
+/pictures
 settings.json
 settings.json.tmp
 settings.damaged.json

@@ -5,7 +5,7 @@ use super::leagues::choose_league;
 use super::{Shared, State};
 use crate::item::{Item, Limits};
 use crate::net::{Connection, Health};
-use crate::pictures::set_pictures;
+use crate::pictures;
 use crate::pricing::{Conditions, Engine, PriceResult};
 use crate::retry::{pause, Retry};
 use crate::settings::Settings;
@@ -132,8 +132,14 @@ impl<M: Market> Worker<M> {
         if next_check.is_some_and(|at| at <= now) {
             return Ok(Task::CheckProxies);
         }
+        // They come first and in a thread of their own, so they do not wait for the queue, nor the queue for
+        // them. Without a connection they have to wait for one, and it will be announced.
+        if let Some(load) = self.icons.is_due(now).then(|| self.engine.market.icons()).flatten() {
+            return Ok(Task::Icons(load));
+        }
         let leagues_due = self.leagues.is_due(now);
-        let mut wait_until = self.leagues.at.into_iter().chain(next_check).min();
+        let next_icons = self.icons.at.filter(|at| *at > now);
+        let mut wait_until = self.leagues.at.into_iter().chain(next_check).chain(next_icons).min();
         let mut limited_until: Option<Instant> = None;
         // The saved league may be over, so the list comes first, unless it does not load.
         if leagues_due && !self.leagues.has_failed() {
@@ -167,15 +173,6 @@ impl<M: Market> Worker<M> {
         }
         if leagues_due {
             return Ok(Task::Leagues);
-        }
-        match self.icons.at {
-            // Without a connection they have to wait for one, and it will be announced.
-            Some(at) if at <= now => {
-                if let Some(load) = self.engine.market.icons() {
-                    return Ok(Task::Icons(load));
-                }
-            }
-            at => wait_until = wait_until.into_iter().chain(at).min(),
         }
         if state.waiting_until != limited_until {
             state.waiting_until = limited_until;
@@ -238,8 +235,9 @@ impl<M: Market> Worker<M> {
                 self.icons.at = None;
                 let shared = self.shared.clone();
                 std::thread::spawn(move || {
-                    let (icons, complete) = load();
-                    set_pictures(icons);
+                    let (icons, complete) = load(&|name| pictures::picture(name).is_some());
+                    pictures::keep(icons);
+                    pictures::stop_waiting();
                     shared.lock().icons_answer = Some(complete);
                     shared.changed();
                 });
@@ -452,7 +450,7 @@ mod tests {
             Network { routes: self.works.iter().enumerate().map(route).collect(), ..Default::default() }
         }
         fn icons(&self) -> Option<LoadIcons> {
-            self.icons.then(|| Box::new(|| (Vec::new(), false)) as LoadIcons)
+            self.icons.then(|| Box::new(|_: &dyn Fn(&str) -> bool| (Vec::new(), false)) as LoadIcons)
         }
     }
 
@@ -584,6 +582,10 @@ mod tests {
         }
         w.shared.lock().icons_answer = Some(true);
         assert_eq!(w.drain(), None);
+
+        let mut w = worker(vec![], &["A"]);
+        w.engine.market.icons = true;
+        assert!(matches!(w.next(), Ok(Task::Icons(_))), "they do not wait until everything is priced");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
-use waystone_pricer::{app, item, settings::Settings, ui::App, win};
+use waystone_pricer::{app, item, pictures, settings::Settings, ui::App, win};
 
 const TITLE: &str = "Waystone Pricer";
 
@@ -15,6 +15,7 @@ fn main() -> ExitCode {
     }
     // The first item or the first frame would wait for it otherwise.
     thread::spawn(item::table::preload);
+    let saved_pictures = thread::spawn(pictures::read_saved);
     let settings = Settings::load();
     let scale = settings.scale as f32 / 100.0;
     let options = eframe::NativeOptions {
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
             }
             let shared = app::Shared::new(settings);
             let app = App::new(shared.clone(), &cc.egui_ctx);
+            let _ = saved_pictures.join(); // the first frame is drawn with them
             let input = shared.clone();
             thread::spawn(move || win::run_input(input));
             thread::spawn(move || app::run_worker(shared));

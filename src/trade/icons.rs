@@ -11,14 +11,17 @@ const IMAGES: &str = "https://web.poecdn.com";
 /// The currencies prices are usually asked in.
 const WITH_ICONS: [&str; 11] = ["exalted", "divine", "chaos", "regal", "alch", "vaal", "annul", "chance", "aug", "transmute", "mirror"];
 
-pub(super) fn load_icons(agent: &ureq::Agent) -> (Vec<Icon>, bool) {
+pub(super) fn load_icons(agent: &ureq::Agent, is_known: &dyn Fn(&str) -> bool) -> (Vec<Icon>, bool) {
     let get = |url: &str| agent.get(url).call().ok().filter(|r| r.status().is_success());
-    let list = get(STATIC).and_then(|r| serde_json::from_str::<Value>(&receive(r).ok()?).ok());
-    let currencies = list.map(|json| icon_paths(&json)).unwrap_or_default();
-    let mut complete = !currencies.is_empty();
+    let (mut currencies, mut complete) = (Vec::new(), true);
+    if !WITH_ICONS.into_iter().all(is_known) {
+        let list = get(STATIC).and_then(|r| serde_json::from_str::<Value>(&receive(r).ok()?).ok());
+        currencies = list.map(|json| icon_paths(&json)).unwrap_or_default();
+        complete = !currencies.is_empty();
+    }
     let tablets = table::pictures().map(|(name, path)| (name.to_string(), path.to_string()));
     let mut icons = Vec::new();
-    for (name, path) in currencies.into_iter().chain(tablets) {
+    for (name, path) in currencies.into_iter().chain(tablets).filter(|(name, _)| !is_known(name)) {
         match load_picture(agent, &format!("{IMAGES}{path}")) {
             Ok(Some(png)) => icons.push(Icon { name, png }),
             Ok(None) => {}
