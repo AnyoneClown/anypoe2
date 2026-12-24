@@ -1,14 +1,18 @@
 //! Concludes from keys and clicks what is open, and so where the prices have to be shown.
 //!
 //! What is known, and what can be seen because of it, is here. Three things change it, and each has a
-//! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`).
+//! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`). The tab of the
+//! currency has no cells that are known, so it is in a file of its own (`loose`).
 
 mod copied;
 mod keys;
+mod loose;
 mod tabs;
 #[cfg(test)]
 mod tests;
 
+use self::loose::Loose;
+pub(super) use self::loose::SAME_CELL;
 use super::board::{Board, Mark, Place};
 use super::label::{Label, Stamp};
 use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Target};
@@ -52,6 +56,8 @@ enum Stash {
     Closed,
     /// It is open, but shows a tab that has not been recognised yet.
     Unknown,
+    /// It shows the currency, whose cells are not known.
+    Goods,
     Page(u32),
 }
 
@@ -67,6 +73,8 @@ impl Stash {
 #[derive(Default)]
 pub struct Marks {
     board: Board,
+    /// The prices in the tab of the currency.
+    loose: Vec<Loose>,
     /// The last clicked cell of the inventory. Its item has probably left it.
     taken: Option<(Cell, Instant)>,
     /// The inventory is open, as far as is known.
@@ -98,7 +106,7 @@ impl Marks {
 
     /// A known tab of the stash is open, so it matters when it changes.
     pub fn is_stash_shown(&self) -> bool {
-        self.stash.page().is_some()
+        matches!(self.stash, Stash::Page(_) | Stash::Goods)
     }
 
     /// The tab whose cells are looked at now.
@@ -107,7 +115,10 @@ impl Marks {
     }
 
     /// The price of this item is over this point of the screen now.
-    fn shows(&self, game: Area, point: (i32, i32), id: u64) -> bool {
+    pub fn shows(&self, game: Area, point: (i32, i32), id: u64) -> bool {
+        if self.shows_loose(game, point, id) {
+            return true;
+        }
         let Target::Cell(container, cell) = Layout::of(game, self.tab).target(point.0, point.1) else { return false };
         let place = self.visible(container);
         self.board.marks.iter().any(|m| Some(m.place) == place && (m.cell, m.item.id) == (cell, id))
@@ -139,6 +150,7 @@ impl Marks {
         }
         self.dialog = self.dialog.filter(|at| now.duration_since(*at) < TAKEN_TIME);
         self.board.tidy(state);
+        self.tidy_loose(state);
     }
 
     /// What can be seen in this grid now, as far as is known.
@@ -157,7 +169,7 @@ impl Marks {
         let stamp = |mark: &Mark| {
             let entry = state.find(mark.item.id)?;
             let taken = container == Container::Inventory && self.taken.is_some_and(|(cell, _)| cell == mark.cell);
-            Some(Stamp { area: grid.place(mark.cell), label: Label::of(entry), taken })
+            Some(Stamp { area: grid.place(mark.cell), label: Label::of(entry, state), taken })
         };
         self.board.marks.iter().filter(|m| Some(m.place) == place).filter_map(stamp).collect()
     }

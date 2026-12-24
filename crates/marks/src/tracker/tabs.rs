@@ -12,6 +12,7 @@ impl Marks {
     pub fn change_tabs(&mut self, old: Tabs, new: Tabs, layout: impl Fn(Tab) -> Option<Layout>) {
         self.doubtful.clear();
         self.trail.clear();
+        self.loose.clear();
         // The shop stays where it is. What was put in the stash goes there only when the player says
         // that the shop is where listed items lie.
         let home = |mark: &Mark, was: Tab| {
@@ -33,7 +34,7 @@ impl Marks {
         let likely = match first {
             Some(tab) if is_known => tab,
             _ if self.tab.in_shop && new.shop => Tab::SHOP,
-            _ => new.holding(Class::ALL.into_iter().find(|class| old.holding(*class) == self.tab).unwrap_or(Class::Tablet)),
+            _ => new.holding(Class::WITH_TAB.into_iter().find(|class| old.holding(*class) == self.tab).unwrap_or(Class::Tablet)),
         };
         let pages = self.board.rearrange(home, layout);
         let mut followed = [likely].into_iter().chain(new.own()).filter(|tab| tab.kind != StashTab::Off);

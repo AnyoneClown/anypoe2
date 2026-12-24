@@ -1,0 +1,237 @@
+//! The card beside the cursor: what a stack of currency is worth.
+//!
+//! All sizes are those for a game that is 1440 pixels high, and grow with it.
+
+use crate::stamps::{named, scaled, write, Picture, Weight};
+use crate::Theme;
+use epaint::Color32;
+use marks::{Card, Detail, Headline, Note, Worth};
+use settings::ThemeName;
+use trade::currency_names;
+
+const WIDTH: f32 = 320.0;
+const HEIGHT: f32 = 122.0;
+const ROUND: f32 = 8.0;
+/// How far the shadow reaches.
+const SHADOW: f32 = 16.0;
+/// The last line, with how sure the price is.
+const STRIP: f32 = 28.0;
+const TILE: f32 = 64.0;
+const SIDE: f32 = 12.0;
+/// In a small window the letters would be too small to read, so there the card does not shrink any more.
+const SMALLEST: f32 = 0.9;
+
+fn size_of(game_height: i32) -> f32 {
+    (game_height as f32 / 1440.0).max(SMALLEST)
+}
+
+/// How far a point is outside a rectangle with round corners, or inside it when it is less than zero.
+fn distance([left, top, right, bottom]: [f32; 4], round: f32, x: f32, y: f32) -> f32 {
+    let from = |value: f32, low: f32, high: f32| (low + round - value).max(value - high + round);
+    let (dx, dy) = (from(x, left, right), from(y, top, bottom));
+    dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - round
+}
+
+/// Fills a rectangle with round corners, but only the part of it below this line.
+pub(crate) fn rounded(picture: &mut Picture, rect: [f32; 4], round: f32, below: f32, color: Color32) {
+    for y in below.max(rect[1]).floor() as i32..rect[3].ceil() as i32 {
+        for x in rect[0].floor() as i32..rect[2].ceil() as i32 {
+            let far = distance(rect, round, x as f32 + 0.5, y as f32 + 0.5);
+            picture.blend(x, y, color, (0.5 - far).clamp(0.0, 1.0));
+        }
+    }
+}
+
+/// A dark plate with a thin quiet edge and a soft shadow, which sets it off from whatever the game shows there.
+/// The picture is larger than the plate by its margin on every side.
+pub(crate) fn plate(width: i32, height: i32, s: f32, t: &Theme) -> (Picture, [f32; 4]) {
+    let margin = (SHADOW * s).round() as i32;
+    let mut picture = Picture::with_margin(width, height, margin);
+    let near = margin as f32;
+    let whole = [near, near, near + width as f32, near + height as f32];
+    let drop = 4.0 * s;
+    let shade = [whole[0], whole[1] + drop, whole[2], whole[3] + drop];
+    for y in 0..picture.height {
+        for x in 0..picture.width {
+            let far = distance(shade, ROUND * s, x as f32 + 0.5, y as f32 + 0.5);
+            let near = (1.0 - far.max(0.0) / (near - drop)).max(0.0);
+            picture.blend(x, y, Color32::BLACK, 0.5 * near * near);
+        }
+    }
+    let edge = s.round().max(1.0);
+    let inside = [whole[0] + edge, whole[1] + edge, whole[2] - edge, whole[3] - edge];
+    rounded(&mut picture, whole, ROUND * s, 0.0, t.line);
+    rounded(&mut picture, inside, ROUND * s - edge, 0.0, t.background);
+    (picture, inside)
+}
+
+/// Writes in the middle of this height and returns where the text ends.
+fn line(picture: &mut Picture, weight: Weight, size: f32, (x, middle): (f32, f32), text: &str, ink: Color32) -> f32 {
+    write(picture, weight, text, size, (x, (middle + size * 0.355).round()), ink)
+}
+
+fn width(weight: Weight, size: f32, text: &str) -> f32 {
+    crate::stamps::width(weight, text, size)
+}
+
+/// As much of the text as there is room for.
+fn elided(weight: Weight, size: f32, text: &str, room: f32) -> String {
+    if width(weight, size, text) <= room {
+        return text.into();
+    }
+    let mut kept = text.to_string();
+    while kept.pop().is_some() {
+        let short = format!("{}…", kept.trim_end());
+        if width(weight, size, &short) <= room {
+            return short;
+        }
+    }
+    kept
+}
+
+fn unit(currency: &str) -> &str {
+    currency_names(currency).0
+}
+
+/// The card for a game that is this high.
+pub fn draw_card(card: &Card, game_height: i32, theme: ThemeName) -> Picture {
+    let (t, s) = (named(theme), size_of(game_height));
+    let (mut picture, inside) = plate((WIDTH * s).round() as i32, (HEIGHT * s).round() as i32, s, t);
+    let [left, top, right, bottom] = inside;
+    let strip = (bottom - (STRIP - 1.0) * s).round();
+    rounded(&mut picture, inside, ROUND * s - 1.0, strip, t.chrome);
+    let border = s.round().max(1.0) as i32;
+    picture.fill([left as i32, strip as i32 - border, right as i32, strip as i32], t.line.gamma_multiply(0.7));
+
+    // The picture of the item, in the middle of the part above the last line.
+    let middle = (top + strip) / 2.0;
+    let tile = [left + SIDE * s, middle - TILE * s / 2.0, left + (SIDE + TILE) * s, middle + TILE * s / 2.0].map(f32::round);
+    rounded(&mut picture, tile, 6.0 * s, 0.0, t.inset);
+    if let Some(image) = pictures::picture(card.trade) {
+        let side = (54.0 * s).round();
+        let at = |low: f32, high: f32| ((low + high - side) / 2.0).round() as i32;
+        picture.put(&scaled(&image, side as i32), at(tile[0], tile[2]), at(tile[1], tile[3]));
+    } else {
+        // A faint sign until the picture is loaded, like in the panel.
+        let center = ((tile[0] + tile[2]) / 2.0, middle);
+        picture.shape(center, 14.0 * s, 1.1, t.line, |x, y| (0.88..1.0).contains(&(x.abs() + y.abs())));
+    }
+
+    let x = tile[2] + 14.0 * s;
+    let end = right - SIDE * s;
+    let name = elided(Weight::Regular, 14.0 * s, card.name, end - x);
+    line(&mut picture, Weight::Regular, 14.0 * s, (x, middle - 26.0 * s), &name, t.dim);
+    headline(&mut picture, &card.headline, (x, middle), s, t);
+    let detail = match &card.detail {
+        Detail::Each(count, Worth { amount, currency }) => format!("{count} × {amount} {}", unit(currency)),
+        Detail::Same(Worth { amount, currency }) => format!("≈ {amount} {}", unit(currency)),
+        Detail::ForOne(count) => format!("{count} for 1 ex"),
+        Detail::Count(count) => format!("{count} in the stack"),
+    };
+    line(&mut picture, Weight::Regular, 14.0 * s, (x, middle + 26.0 * s), &detail, t.dim);
+
+    state(&mut picture, card, (tile[0], end, (strip + bottom) / 2.0), s, t);
+    picture
+}
+
+fn headline(picture: &mut Picture, headline: &Headline, (x, middle): (f32, f32), s: f32, t: &Theme) {
+    let Worth { amount, currency } = match headline {
+        Headline::Worth(worth) => worth,
+        Headline::Waiting => {
+            line(picture, Weight::Semibold, 26.0 * s, (x, middle), "…", t.dim);
+            return;
+        }
+        Headline::Words(words) => {
+            line(picture, Weight::Semibold, 18.0 * s, (x, middle), words, t.text);
+            return;
+        }
+    };
+    // Mixing the two up would be expensive, so Divine Orbs stand out.
+    let ink = if currency == "divine" { t.accent } else { t.text };
+    let after = line(picture, Weight::Semibold, 28.0 * s, (x, middle), amount, ink);
+    // It stands on the same line as the number.
+    let baseline = (middle + 28.0 * s * 0.355).round();
+    let after = write(picture, Weight::Regular, unit(currency), 18.0 * s, (after + 6.0 * s, baseline), ink);
+    if let Some(orb) = pictures::picture(currency) {
+        let side = (32.0 * s).round();
+        picture.put(&scaled(&orb, side as i32), (after + 6.0 * s).round() as i32, (middle - side / 2.0).round() as i32);
+    }
+}
+
+/// How sure the price is, and what else is worth knowing.
+fn state(picture: &mut Picture, card: &Card, (left, right, middle): (f32, f32, f32), s: f32, t: &Theme) {
+    let size = 13.0 * s;
+    let ink = match card.bars {
+        3 => t.good,
+        2 => t.warn,
+        1 => t.bad,
+        _ if card.is_failed => t.bad,
+        _ => t.dim,
+    };
+    let mut x = left;
+    if card.bars > 0 {
+        // Three bars like a signal meter: the state is visible even without telling the colours apart.
+        let bottom = (middle + 5.0 * s).round();
+        for i in 0..3u8 {
+            let (from, high) = ((x + i as f32 * 4.5 * s).round(), 10.0 * s * [0.45, 0.72, 1.0][i as usize]);
+            let bar = [from, (bottom - high).round(), from + (3.0 * s).round(), bottom];
+            rounded(picture, bar, s, 0.0, if i < card.bars { ink } else { t.line });
+        }
+        x += 20.0 * s;
+    }
+    line(picture, Weight::Regular, size, (x, middle), &card.state, ink);
+    let (note, ink) = match &card.note {
+        Note::Nothing => return,
+        Note::Best(currency) => (format!("Best for {}", unit(currency)), t.good),
+        Note::Few(words) => (words.clone(), t.faint),
+    };
+    let from = right - width(Weight::Regular, size, &note);
+    line(picture, Weight::Regular, size, (from, middle), &note, ink);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(headline: Headline, detail: Detail, bars: u8, state: &str, note: Note) -> Card {
+        Card { name: "Omen of Sinistral Annulment", trade: "unknown", headline, detail, bars, state: state.into(), is_failed: false, note }
+    }
+
+    fn worth(amount: &str, currency: &str) -> Worth {
+        Worth { amount: amount.into(), currency: currency.into() }
+    }
+
+    #[test]
+    fn a_card_is_as_large_in_every_state() {
+        let few = Note::Few("4 traded in 12 hours".into());
+        let long = Headline::Worth(worth("~99999", "greater-chaos-orb"));
+        let cards = [
+            card(Headline::Waiting, Detail::Count(4), 0, "Looking at the exchange", Note::Nothing),
+            card(Headline::Worth(worth("2", "divine")), Detail::Each(5, worth("120", "exalted")), 3, "Reliable", Note::Best("divine")),
+            card(long, Detail::Each(5000, worth("9999", "greater-chaos-orb")), 1, "Rough guess", few),
+            card(Headline::Words("Could not be priced"), Detail::Count(40), 0, "The exchange did not answer", Note::Nothing),
+        ];
+        for (height, wide, high) in [(1440, 320, 122), (2160, 480, 183), (1080, 288, 110), (600, 288, 110)] {
+            for card in &cards {
+                let picture = draw_card(card, height, ThemeName::Ember);
+                let edge = picture.margin;
+                assert_eq!((picture.width - 2 * edge, picture.height - 2 * edge), (wide, high), "{:?} at {height}", card.headline);
+                // Windows adds the colours to the background, so none may be larger than the alpha.
+                assert!(picture.pixels.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
+                // The shadow ends before the picture does, and nothing is written up to the right edge.
+                let at = |x: i32, y: i32| picture.pixels[(y * picture.width + x) as usize];
+                assert!((0..picture.height).all(|y| at(0, y) >> 24 < 8 && at(picture.width - 1, y) >> 24 < 8));
+                let right = edge + wide - 6;
+                assert!((edge + 12..edge + high / 2).all(|y| at(right, y) == at(right, edge + 12)), "{:?} at {height}", card.headline);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_name_ends_with_dots() {
+        let short = |room: f32| elided(Weight::Regular, 14.0, "Uncut Skill Gem (Level 20)", room);
+        assert_eq!(short(400.0), "Uncut Skill Gem (Level 20)");
+        let cut = short(100.0);
+        assert!(cut.ends_with('…') && cut.starts_with("Uncut") && width(Weight::Regular, 14.0, &cut) <= 100.0, "{cut}");
+    }
+}

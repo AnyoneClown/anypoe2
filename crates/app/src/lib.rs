@@ -7,15 +7,20 @@
 mod desktop;
 mod entry;
 mod leagues;
+mod saved;
 mod shared;
+mod shop;
 mod state;
+mod updates;
 mod watched;
 mod worker;
 
 pub use desktop::Desktop;
 pub use entry::{count, plural, Entry, Status};
 pub use leagues::is_private_league;
-pub use shared::{LockedState, Shared};
+pub use shared::{run_keeper, LockedState, Shared};
+pub use shop::{Check, Sale, Shop, Verdict, Ware};
 pub use state::{Added, Before, Notice, State};
+pub use updates::{run_updates, Update};
 pub use watched::{must_be_unlocked, Watched};
 pub use worker::run_worker;

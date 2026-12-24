@@ -7,12 +7,13 @@
 use super::estimate::{estimate, Estimate, ENOUGH};
 use super::query::{steps, QuerySpec};
 use super::question::{Answer, Question};
+use super::stack::Stack;
 use item::{Item, Limits, Measure};
 use settings::{ListedWithin, ListingStatus, Settings};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trade::{search_page_url, Listing, Rates, SearchResult, TradeError};
+use trade::{search_page_url, unix_now, Listing, Rates, SearchResult, TradeError};
 
 /// This many sellers of items that are not worse tell more than any number of weaker ones. Items with
 /// modifiers of their own differ so much that a few of the closest weaker ones are enough too.
@@ -40,8 +41,11 @@ pub struct PriceResult {
     /// Every suitable listing downloaded, also those the estimate leaves out: other settings or newer
     /// rates may need them.
     pub listings: Vec<Arc<Listing>>,
-    /// When the listings were found; an answer from the cache is older than the question.
-    pub found_at: Instant,
+    /// Only for what is exchanged in the game: its name on trade, and what is known about the stack.
+    pub stack: Option<(&'static str, Stack)>,
+    /// When the listings were found, in Unix time: this lives longer than the program. An answer from the cache is
+    /// older than the question.
+    pub found_at: i64,
 }
 
 impl PriceResult {
@@ -50,10 +54,46 @@ impl PriceResult {
         (self.own.iter().filter(|(measure, _)| measure.is_modifier()).count(), self.spec.needed_mods())
     }
 
+    /// The price from listings that were found before the program was started. Its search is worked out again, because
+    /// the same item and the same settings lead to the same one.
+    pub fn restored(item: &Item, custom: Option<&[(Measure, i32)]>, found: Found, rates: &Rates, settings: &Settings) -> Self {
+        let Found { listings, stage, total, found_at } = found;
+        let mut steps = steps(item, custom, settings);
+        let own = compared(item, &steps[0]);
+        let spec = steps.swap_remove(stage.min(steps.len() - 1));
+        Self {
+            url: search_page_url(&settings.league, &spec.to_json(settings, false)),
+            estimate: estimate(&listings, &own, rates, settings, stage),
+            spec,
+            own,
+            total,
+            stage,
+            listings,
+            stack: None,
+            found_at,
+        }
+    }
+
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
-        self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage);
+        if !self.estimate_stack(rates, settings) {
+            self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage);
+        }
     }
+}
+
+/// The part of a `PriceResult` that nobody can work out again.
+pub struct Found {
+    pub listings: Vec<Arc<Listing>>,
+    pub stage: usize,
+    pub total: Option<u64>,
+    pub found_at: i64,
+}
+
+/// What an item needs in order not to be weaker than this one. Limits chosen by hand tell what counts, but not how
+/// good the item itself is.
+fn compared(item: &Item, strict: &QuerySpec) -> Limits {
+    item.measures().into_iter().filter(|(measure, _)| strict.limit(*measure).is_some()).collect()
 }
 
 /// The price depends on something that is not known yet.
@@ -80,6 +120,7 @@ struct Cached {
     listings: Vec<Arc<Listing>>,
     fetched: usize,
     at: Instant,
+    found_at: i64,
     /// Asked for once more, because trade had forgotten the first one.
     repeated: bool,
 }
@@ -169,8 +210,7 @@ impl Engine {
         self.cache.retain(|c| c.at.elapsed() < CACHE_TIME);
 
         let steps = steps(item, custom, settings);
-        // Limits chosen by hand tell what counts, but not how good the item itself is.
-        let own: Limits = item.measures().into_iter().filter(|(measure, _)| steps[0].limit(*measure).is_some()).collect();
+        let own = compared(item, &steps[0]);
         let job = Job { settings, rates, own: &own, equal: &[] };
         let mut best = self.run(&steps[0], 0, job).map_err(|question| Unfinished { question, so_far: None })?;
         let sample = settings.sample as usize;
@@ -223,7 +263,7 @@ impl Engine {
                 _ => None,
             });
         };
-        let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: Instant| {
+        let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: i64| {
             let new = job.equal.iter().filter(|l| !suitable.contains(l)).cloned().collect::<Vec<_>>();
             let listings = [suitable, new].concat();
             PriceResult {
@@ -234,6 +274,7 @@ impl Engine {
                 estimate: estimate(&listings, job.own, rates, settings, stage),
                 stage,
                 listings,
+                stack: None,
                 found_at,
             }
         };
@@ -249,7 +290,7 @@ impl Engine {
             for c in wider {
                 let suitable = c.suitable(spec);
                 if judge(&suitable).is_settled(sample) || c.is_complete() {
-                    return Ok((finish(suitable, None, c.at), false));
+                    return Ok((finish(suitable, None, c.found_at), false));
                 }
             }
             return Err(Some(search()));
@@ -262,7 +303,7 @@ impl Engine {
             return Err(Some(cached.next_page()));
         }
         let short = found.usable() < sample;
-        Ok((finish(suitable, Some(cached.search.total), cached.at), flooded && short))
+        Ok((finish(suitable, Some(cached.search.total), cached.found_at), flooded && short))
     }
 
     /// Remembers what the market has answered.
@@ -281,6 +322,7 @@ impl Engine {
                     listings: Vec::new(),
                     fetched: 0,
                     at: Instant::now(),
+                    found_at: unix_now(),
                     repeated,
                 });
             }

@@ -1,6 +1,7 @@
 //! What the panel asks the system for.
 
 use settings::Settings;
+use std::path::Path;
 use std::time::Duration;
 
 /// `win` does all of this. Without it, as in the tests and in the pictures of the panel, nothing happens.
@@ -24,6 +25,10 @@ pub trait Desktop {
     }
     /// Returns whether the text is on the clipboard now.
     fn copy(&self, _: &str) -> bool {
+        false
+    }
+    /// Starts the setup of a newer version, which waits until this program is closed. Returns whether it has started.
+    fn start_setup(&self, _: &Path) -> bool {
         false
     }
     /// The text on the clipboard. `None` when another program has been holding it for all this time.

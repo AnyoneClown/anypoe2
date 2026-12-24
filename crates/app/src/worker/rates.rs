@@ -37,7 +37,7 @@ impl KnownRates {
             *self = Self { league: league.clone(), refresh_at: Some(now), ..Self::default() };
         }
         // Rates that are only old are needed again when there is something to price.
-        let are_needed = self.rates.is_none() || self.failures > 0 || state.entries.iter().any(|e| e.is_queued());
+        let are_needed = self.rates.is_none() || self.failures > 0 || state.everything().any(|e| e.is_queued());
         let are_due = are_needed && self.refresh_at.is_some_and(|at| at <= now);
         if are_due {
             self.refresh_at = None;
@@ -80,6 +80,6 @@ impl KnownRates {
         if state.settings.league == league {
             state.set_rates(rates);
         }
-        state.entries.iter_mut().filter(|e| e.waits == Waits::Rates).for_each(|e| e.waits = Waits::Nothing);
+        state.everything_mut().0.filter(|e| e.waits == Waits::Rates).for_each(|e| e.waits = Waits::Nothing);
     }
 }

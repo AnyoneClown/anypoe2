@@ -1,8 +1,10 @@
-//! Currency rates in Exalted Orbs, calculated from what players really exchanged.
+//! Currency rates in Exalted Orbs, calculated from what players really exchanged, and what else was exchanged.
 //!
 //! The source is the public hourly history of the in-game currency exchange. One hour is about
 //! 3 MB of JSON, so it is read straight into the few fields that matter instead of a `Value` tree.
 
+use super::goods::Goods;
+use item::good;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::borrow::Cow;
@@ -34,7 +36,7 @@ const CURRENCIES: [(&str, &str); 21] = [
     ("perfect-orb-of-transmutation", "UpgradeToMagic3"),
     ("mirror", "Duplicate"),
 ];
-const ANCHORS: usize = 3;
+pub(super) const ANCHORS: [&str; 3] = ["exalted", "divine", "chaos"];
 
 /// The place of a currency in `CURRENCIES`. Most listings are priced in the very first ones.
 fn index(currency: &str) -> Option<usize> {
@@ -64,6 +66,22 @@ impl Rates {
         rates
     }
 
+    /// Everything that is known, by the names trade uses.
+    pub fn known(&self) -> impl Iterator<Item = (&'static str, f64)> + '_ {
+        CURRENCIES.iter().zip(self.0).filter_map(|((name, _), rate)| Some((*name, rate?)))
+    }
+
+    /// The other way round. What there is no such currency for is left out.
+    pub fn from_known<'a>(values: impl IntoIterator<Item = (&'a str, f64)>) -> Self {
+        let mut rates = Self::default();
+        for (currency, rate) in values {
+            if let Some(index) = index(currency).filter(|_| rate > 0.0) {
+                rates.0[index] = Some(rate);
+            }
+        }
+        rates
+    }
+
     /// How many Exalted Orbs one unit is worth; `None` when the rate is unknown.
     pub fn get(&self, currency: &str) -> Option<f64> {
         self.0[index(currency)?]
@@ -81,23 +99,29 @@ impl Rates {
         }
     }
 
-    /// Rates of whatever was exchanged in the league during the hour.
-    pub fn parse(json: &str, league: &str) -> Result<Self, serde_json::Error> {
+    /// What was exchanged in the league during the hour, and the rates of the currencies in it.
+    pub fn parse(json: &str, league: &str) -> Result<(Self, Goods), serde_json::Error> {
         let feed: Feed = serde_json::from_str(json)?;
         // volume[a][b]: how much of `a` changed hands in the pair with `b`
         let mut volume = [[0.0; CURRENCIES.len()]; CURRENCIES.len()];
+        let mut goods = Goods::default();
         for market in feed.markets.iter().filter(|m| m.league.0 == league) {
             let [first, second] = &market.volume_traded.0;
-            if let (Some((a, a_volume)), Some((b, b_volume))) = (first, second) {
-                volume[*a][*b] = *a_volume;
-                volume[*b][*a] = *b_volume;
+            if let (Some(a), Some(b)) = (first.currency, second.currency) {
+                volume[a][b] = first.volume;
+                volume[b][a] = second.volume;
+            }
+            for (good, paid) in [(first, second), (second, first)] {
+                if let (Some(place), Some(anchor)) = (good.good, paid.currency.filter(|currency| *currency < ANCHORS.len())) {
+                    goods.0.entry(place).or_default().add(anchor, good.volume, paid.volume);
+                }
             }
         }
 
         let mut rates = Self::default();
         for i in 1..CURRENCIES.len() {
             // The pair with the largest volume gives the most exact rate.
-            let best = (0..ANCHORS)
+            let best = (0..ANCHORS.len())
                 .filter(|anchor| *anchor != i)
                 .filter_map(|anchor| {
                     let given = volume[i][anchor];
@@ -107,7 +131,7 @@ impl Rates {
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             rates.0[i] = best.map(|(_, rate)| rate);
         }
-        Ok(rates)
+        Ok((rates, goods))
     }
 }
 
@@ -128,9 +152,17 @@ struct Market<'a> {
 #[derive(Deserialize)]
 struct Text<'a>(#[serde(borrow)] Cow<'a, str>);
 
-/// The two sides of a market as (index in `CURRENCIES`, volume). A side that is not a known
-/// currency is `None`: the exchange also trades gems, runes and much more.
-struct Volumes([Option<(usize, f64)>; 2]);
+/// The two sides of a market.
+struct Volumes([Side; 2]);
+
+#[derive(Clone, Copy, Default)]
+struct Side {
+    /// The index in `CURRENCIES`, if it is one of them.
+    currency: Option<usize>,
+    /// Its place in the table of everything that is exchanged.
+    good: Option<usize>,
+    volume: f64,
+}
 
 impl<'de> Deserialize<'de> for Volumes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -143,12 +175,12 @@ impl<'de> Deserialize<'de> for Volumes {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Volumes, A::Error> {
-                let mut sides = [None; 2];
+                let mut sides = [Side::default(); 2];
                 let mut i = 0;
                 while let Some((id, volume)) = map.next_entry::<Text, f64>()? {
                     if let Some(side) = sides.get_mut(i) {
-                        let short = id.0.strip_prefix(ID_PREFIX);
-                        *side = short.and_then(|s| CURRENCIES.iter().position(|c| c.1 == s)).map(|c| (c, volume));
+                        let currency = id.0.strip_prefix(ID_PREFIX).and_then(|s| CURRENCIES.iter().position(|c| c.1 == s));
+                        *side = Side { currency, good: good::place_of(&id.0), volume };
                     }
                     i += 1;
                 }
@@ -171,6 +203,9 @@ mod tests {
 
     #[test]
     fn rates_come_from_traded_volume() {
+        let id = "Metadata/Items/Currency/OmenOnChanceNotDestroy";
+        let divine = format!("{ID_PREFIX}ModValues");
+        let omen = json!({"league": "L", "market_id": "", "market_pair": [], "volume_traded": {id: 8.0, divine: 4.0}});
         let json = json!({"next_change_id": 1, "markets": [
             market("L", "ModValues", 10.0, "AddModToRare", 3000.0),
             market("L", "RerollRare", 100.0, "AddModToRare", 1100.0),
@@ -178,16 +213,25 @@ mod tests {
             market("L", "RerollRare3", 10.0, "ModValues", 30.0),
             market("L", "SomethingNew", 10.0, "ModValues", 30.0),
             market("Other", "Duplicate", 1.0, "ModValues", 30.0),
+            omen,
         ]})
         .to_string();
-        let rates = Rates::parse(&json, "L").unwrap();
+        let (rates, goods) = Rates::parse(&json, "L").unwrap();
         assert_eq!(rates.get("divine"), Some(300.0));
         // More chaos goes through divine: 100 div * 300 / 2700.
         assert!((rates.get("chaos").unwrap() - 11.11).abs() < 0.01);
         assert_eq!(rates.get("perfect-chaos-orb"), Some(900.0));
         assert_eq!(rates.get("mirror"), None);
         assert!(rates.is_complete());
-        assert_eq!(Rates::parse(&json, "another league").unwrap(), Rates::default());
+        // They are goods as well, and so is what no price is ever asked in.
+        let traded = |id: &str| goods.get(good::place_of(id).unwrap());
+        let chaos = traded("Metadata/Items/Currency/CurrencyRerollRare").unwrap();
+        assert_eq!((chaos.amount(), chaos.pairs().count()), (2800.0, 2));
+        assert!((chaos.price(&rates).unwrap() - 11.11).abs() < 0.01);
+        let omen = traded("Metadata/Items/Currency/OmenOnChanceNotDestroy").unwrap();
+        assert_eq!((omen.price(&rates), omen.price(&Rates::default())), (Some(150.0), None));
+        assert_eq!(traded("Metadata/Items/SoulCores/RuneDexterity"), None);
+        assert_eq!(Rates::parse(&json, "another league").unwrap(), (Rates::default(), Goods::default()));
         assert!(Rates::parse("<html>", "L").is_err());
     }
 

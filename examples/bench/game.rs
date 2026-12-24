@@ -57,6 +57,7 @@ pub fn large_inventory() {
                 amount: (i * 7 % 90 + 1).to_string(),
                 currency: ["exalted", "chaos", "divine"][i as usize % 3].into(),
                 tone: Tone::Sure,
+                ..Label::default()
             },
             taken: false,
         })

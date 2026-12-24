@@ -4,7 +4,7 @@ use super::card::{conditions, switches};
 use crate::format;
 use crate::theme::{regular, semibold, theme};
 use crate::widgets::{icon, note, price, stroke, Icon};
-use app::{Entry, State};
+use app::{plural, Entry, State};
 use eframe::egui::{pos2, vec2, Align2, RichText, ScrollArea, Sense, Ui};
 use item::Measure;
 use pricing::{Comparable, PriceResult};
@@ -90,8 +90,11 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], st
             None => drop(p.text(place, Align2::LEFT_CENTER, "–", regular(12.5), ink)),
         }
     }
-    let age = l.indexed.map(|at| format::ago(unix_now() - at)).unwrap_or_default();
-    let age = p.text(pos2(rect.right() - 12.0, y), Align2::RIGHT_CENTER, age, regular(12.0), t.dim);
+    let now = unix_now();
+    let age = l.indexed.map(|at| format::ago(now - at)).unwrap_or_default();
+    let unsold = c.unsold_days(now).filter(|_| !c.outlier);
+    let ink = if unsold.is_some() { t.warn } else { t.dim };
+    let age = p.text(pos2(rect.right() - 12.0, y), Align2::RIGHT_CENTER, age, regular(12.0), ink);
     let (kind, how) = if l.instant { (Icon::Instant, "Instant buyout") } else { (Icon::Person, "Sold in person") };
     icon(p, kind, pos2(age.left() - 10.0, y), 4.5, t.faint);
 
@@ -102,6 +105,9 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], st
         note(ui, if l.corrupted { format!("{how} · Corrupted") } else { how.to_string() }, t.dim);
         if c.outlier {
             note(ui, "Suspiciously cheap, so it does not affect the price", t.bad);
+        }
+        if let Some(days) = unsold {
+            note(ui, format!("Nobody has bought it for {}", plural(days as usize, "day")), t.warn);
         }
         // The columns have no room for the names, and a listing may have modifiers this tablet lacks.
         for (measure, value) in l.values.iter().filter(|(measure, _)| !matches!(measure, Measure::Property(_))) {

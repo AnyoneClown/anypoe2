@@ -16,6 +16,7 @@ marks.workspace = true
 paint.workspace = true
 pictures.workspace = true
 settings.workspace = true
+update.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

@@ -1,10 +1,11 @@
 //! Everything the panel can be asked to do, and how it is done.
 
 use super::{App, Guarded, NOTICE_TIME, SAME_PLACE};
-use app::count;
+use app::{count, Update};
 use eframe::egui;
 use item::{Limits, Measure};
 use settings::Settings;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Two clicks on the cross closer to each other than this, in seconds, are one hasty click.
@@ -35,6 +36,16 @@ pub(super) enum Action {
     CheckProxies,
     Open(String),
     CopyNote(String),
+    /// Load the newer version.
+    Update,
+    /// It is here: start its setup and close the program.
+    Install(PathBuf),
+    OpenShop,
+    CloseShop,
+    /// Look at what the player has for sale.
+    CheckShop,
+    /// This listing, gone at this check, was not sold.
+    ForgetSale(String, i64),
     OpenSettings,
     /// Shows the panel as it would look with these settings.
     Preview(Box<Settings>),
@@ -58,7 +69,10 @@ impl App {
             | Action::RemoveProxies(_)
             | Action::ToggleWarning(_)
             | Action::ToggleModifier(..)
-            | Action::ForgetModifier(_) => self.guard_second_click(context, SAME_PLACE),
+            | Action::ForgetModifier(_)
+            | Action::OpenShop
+            | Action::CloseShop
+            | Action::ForgetSale(..) => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
             Action::CloseSettings { save: true } => self.guard_second_click(context, f32::INFINITY),
             Action::CloseSettings { save: false } => self.guard_second_click(context, SAME_PLACE),
@@ -68,10 +82,12 @@ impl App {
         match action {
             Action::Minimize => return self.desktop().minimize(),
             Action::CloseProgram => {
+                // Usually nothing gets lost, so there is nothing to ask.
+                let is_saved = self.shared.save_list().is_ok();
                 let now = context.input(|i| i.time);
                 let mut state = self.shared.lock();
                 let asked = self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64());
-                if state.entries.is_empty() || asked.is_some_and(|time| time >= HASTY) {
+                if is_saved || state.entries.is_empty() || asked.is_some_and(|time| time >= HASTY) {
                     return context.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 if asked.is_some() {
@@ -79,7 +95,16 @@ impl App {
                 }
                 self.close_asked = Some(now);
                 let what = count(&state.entries);
-                state.notify(format!("Click again to close the program and lose {what}"));
+                state.notify(format!("The list cannot be saved. Click again to lose {what}"));
+            }
+            Action::Update => self.shared.load_update(),
+            Action::Install(setup) => {
+                self.shared.lock().update = Update::None; // once is enough
+                let _ = (self.shared.save_settings(), self.shared.save_list());
+                if self.desktop().start_setup(&setup) {
+                    return context.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                self.shared.lock().notify("The setup of the new version could not be started");
             }
             Action::BeginDrag => return self.desktop().begin_drag(),
             Action::Drag => {
@@ -104,7 +129,7 @@ impl App {
                 let mut state = self.shared.lock();
                 match text {
                     None => state.notify("The clipboard is busy, try again"),
-                    Some(text) if !state.add(&text) => state.notify("There is no waystone or tablet on the clipboard"),
+                    Some(text) if !state.add(&text) => state.notify("There is nothing on the clipboard that can be priced"),
                     Some(_) => {}
                 }
             }
@@ -136,6 +161,10 @@ impl App {
                 }
             }
             Action::ForgetModifier(measure) => self.change_settings(|s| s.forget_modifier(measure)),
+            Action::OpenShop => self.open_shop(false),
+            Action::CloseShop => self.shop = None,
+            Action::CheckShop => self.shared.lock().check_shop(),
+            Action::ForgetSale(id, at) => self.shared.lock().forget_sale(&id, at),
             Action::Arrange => self.shared.lock().arrange(),
             Action::AddProxies(new) => self.change_settings(|s| {
                 let known = std::mem::take(&mut s.proxies);

@@ -1,9 +1,12 @@
-//! What is drawn without egui and without a window: the prices over the cells of the game.
+//! What is drawn without egui and without a window: the prices over the cells of the game, and the answers beside the
+//! cursor.
 
 use super::save;
-use marks::{Area, Container, Label, Layout, Stamp, Tab, Tone};
-use paint::draw_stamps;
+use app::State;
+use marks::{Area, Card, Container, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Tab, Tabs, Tip, Tone, Worth};
+use paint::{draw_card, draw_loose, draw_stamps, draw_tip, Picture};
 use settings::{StashTab, ThemeName};
+use std::time::Instant;
 
 /// The prices over an inventory or a tab of the stash. The one in the game belongs to Grinding Gear Games, so this one is
 /// only a plain grid with stones.
@@ -12,7 +15,11 @@ pub(super) fn cells(output: &str, height: i32, kind: StashTab) {
     let container = if kind == StashTab::Off { Container::Inventory } else { Container::Stash };
     let grid = layout.grid(container).unwrap();
     let whole = grid.whole();
-    let price = |amount: &str, currency: &str, tone| (Label { amount: amount.into(), currency: currency.into(), tone }, false);
+    let price = |amount: &str, currency: &str, tone| {
+        // Some of them have a modifier the player has marked.
+        let danger = matches!(amount, "85" | "2" | "…" | "18");
+        (Label { amount: amount.into(), currency: currency.into(), tone, danger }, false)
+    };
     let stones = [
         ((0, 0), (price("3", "divine", Tone::Sure).0, true)),
         ((1, 0), price("85", "exalted", Tone::Sure)),
@@ -53,4 +60,156 @@ pub(super) fn cells(output: &str, height: i32, kind: StashTab) {
     };
     let bytes: Vec<u8> = colors.iter().zip(&picture.pixels).flat_map(over).collect();
     save(output, whole.width as u32, whole.height as u32, &bytes);
+}
+
+/// What stands beside the cursor: the card of a stack in every state, and the plate for everything else.
+pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
+    let worth = |amount: &str, currency: &str| Worth { amount: amount.into(), currency: currency.into() };
+    let card = |name, trade, headline, detail, bars, state: &str, note| Card {
+        name,
+        trade,
+        headline,
+        detail,
+        bars,
+        state: state.into(),
+        is_failed: false,
+        note,
+    };
+    let priced = |amount, currency| Headline::Worth(worth(amount, currency));
+    let (omen, omen_id) = ("Omen of Greater Exaltation", "omen-of-greater-exaltation");
+    let cards = [
+        card(omen, omen_id, Headline::Waiting, Detail::Count(4), 0, "Looking at the exchange", Note::Nothing),
+        card(omen, omen_id, priced("1.64", "divine"), Detail::Each(4, worth("120", "exalted")), 3, "Reliable", Note::Best("divine")),
+        card("Chaos Orb", "chaos", priced("44.4", "exalted"), Detail::Each(24, worth("1.85", "exalted")), 3, "Reliable", Note::Nothing),
+        card("Divine Orb", "divine", priced("1", "divine"), Detail::Same(worth("294", "exalted")), 2, "Approximate", Note::Best("chaos")),
+        card(
+            "Omen of Dextral Exaltation",
+            "omen-of-dextral-exaltation",
+            priced("~3638", "exalted"),
+            Detail::Each(3, worth("1190", "exalted")),
+            1,
+            "Rough guess",
+            Note::Few("3 traded in 12 hours".into()),
+        ),
+        card("Omen of Gambling", "omen-of-gambling", priced("0.05", "exalted"), Detail::ForOne("20".into()), 3, "Reliable", Note::Nothing),
+        card(
+            "Omen of Resurgence",
+            "omen-of-resurgence",
+            Headline::Words("Nobody exchanges it"),
+            Detail::Count(1),
+            0,
+            "No trades in 12 hours",
+            Note::Nothing,
+        ),
+        Card {
+            is_failed: true,
+            ..card(omen, omen_id, Headline::Words("Could not be priced"), Detail::Count(5), 0, "The exchange did not answer", Note::Nothing)
+        },
+    ];
+    let label = |amount: &str, currency: &str, tone| Label { amount: amount.into(), currency: currency.into(), tone, ..Label::default() };
+    let labels = [label("1", "divine", Tone::Sure), label("~12", "exalted", Tone::Unsure), label("Nothing copied", "", Tone::Unsure)];
+    let cards = cards.iter().map(|card| draw_card(card, height, theme));
+    let mut pictures: Vec<Picture> = cards.chain(labels.iter().map(|label| draw_tip(label, height / 36, theme))).collect();
+
+    // Two columns over something that is neither black nor plain.
+    let second = pictures.split_off(4);
+    let columns = [pictures, second];
+    let gap = height / 90;
+    let wide = columns.iter().flatten().map(|p| p.width).max().unwrap() + gap;
+    let high = columns.iter().map(|c| c.iter().map(|p| p.height + gap).sum::<i32>()).max().unwrap() + gap;
+    let width = 2 * wide + gap;
+    let mut bytes: Vec<u8> = (0..width * high)
+        .flat_map(|i| {
+            let (x, y) = ((i % width) as f32 / 37.0, (i / width) as f32 / 23.0);
+            let light = 62.0 + 26.0 * (x.sin() * y.cos());
+            [light as u8, (light * 0.86) as u8, (light * 0.72) as u8, 255]
+        })
+        .collect();
+    for (column, pictures) in (0..).zip(&columns) {
+        let mut top = gap;
+        for picture in pictures {
+            for (i, pixel) in (0..).zip(&picture.pixels) {
+                let at = (((top + i / picture.width) * width + gap + column * wide + i % picture.width) * 4) as usize;
+                let left = 255 - (pixel >> 24);
+                for c in 0..3 {
+                    bytes[at + c] = (bytes[at + c] as u32 * left / 255 + (pixel >> (16 - 8 * c) & 0xff)).min(255) as u8;
+                }
+            }
+            top += picture.height + gap;
+        }
+    }
+    save(output, width as u32, high as u32, &bytes);
+}
+
+/// Prices on the stacks in the tab of the currency, and the card of the one under the cursor. The tab in the game belongs
+/// to Grinding Gear Games, so this one is made up: only the sizes are right.
+pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
+    let game = Area { left: 0, top: 0, width: height * 16 / 9, height };
+    let unit = height as f32 / 1600.0;
+    let mut marks = Marks::default();
+    // The middles of the cells, in units of the layout; not all of them are priced.
+    let places: Vec<(i32, i32)> = (0..3)
+        .flat_map(|row| (0..7).map(move |column| (95.0 + column as f32 * 112.0 + (row % 2) as f32 * 30.0, 260.0 + row as f32 * 118.0)))
+        .map(|(x, y)| ((x * unit) as i32, (y * unit) as i32))
+        .collect();
+    let at = |i: usize| places[[1, 8, 3, 5, 11, 16][i % 6]];
+    for (i, entry) in state.entries.iter().enumerate() {
+        marks.answer_at(game, &Tabs::default(), at(i), Item::Known(Known::of(entry)));
+    }
+    let (whole, stamps) = marks.loose_stamps(state, game);
+    let mut prices =
+        Picture { width: whole.width, height: whole.height, margin: 0, pixels: vec![0; (whole.width * whole.height) as usize] };
+    draw_loose(&mut prices.pixels, whole.width, &stamps, state.settings.theme);
+
+    let width = whole.width;
+    let shown = (470.0 * unit) as i32;
+    let mut colors = vec![[0x17u8, 0x13, 0x11]; (width * shown) as usize];
+    let side = (78.0 * unit) as i32;
+    for (x, y) in &places {
+        for (dx, dy) in (0..side).flat_map(|dy| (0..side).map(move |dx| (dx, dy))) {
+            let is_edge = dx == 0 || dy == 0 || dx == side - 1 || dy == side - 1;
+            let at = (y - whole.top - side / 2 + dy) * width + x - side / 2 + dx;
+            colors[at as usize] = if is_edge { [0x3a, 0x30, 0x27] } else { [0x0c, 0x0a, 0x09] };
+        }
+    }
+    let mut put = |picture: &Picture, left: i32, top: i32| {
+        for (i, pixel) in (0..).zip(&picture.pixels) {
+            let (x, y) = (left + i % picture.width, top + i / picture.width);
+            if (0..width).contains(&x) && (0..shown).contains(&y) {
+                let below = &mut colors[(y * width + x) as usize];
+                let left = 255 - (pixel >> 24);
+                *below = std::array::from_fn(|c| (below[c] as u32 * left / 255 + (pixel >> (16 - 8 * c) & 0xff)).min(255) as u8);
+            }
+        }
+    };
+    // The others only fill the tab.
+    let priced = state.entries.iter().enumerate().filter_map(|(i, entry)| Some((at(i), entry.item.good()?.what().trade)));
+    let others = ["transmute", "aug", "regal", "annul", "vaal", "chance", "gcp", "etcher", "scrap", "whetstone", "wisdom", "mirror"];
+    let priced: Vec<_> = priced.collect();
+    let free: Vec<_> = places.iter().filter(|place| !priced.iter().any(|(at, _)| at == *place)).collect();
+    let others = free.into_iter().copied().zip(others);
+    for ((x, y), name) in priced.iter().copied().chain(others) {
+        let Some(image) = pictures::picture(name) else { continue };
+        let [wide, high] = image.size;
+        let pixel = |i: i32| {
+            // The average of four points is good enough here.
+            let parts = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| {
+                let part = |at: i32, d: f32, size: usize| ((at as f32 + d) / side as f32 * size as f32) as usize;
+                image.pixels[part(i / side, dy, high) * wide + part(i % side, dx, wide)].to_array()
+            });
+            let [r, g, b, a] = std::array::from_fn(|c| parts.iter().map(|part| part[c] as u32).sum::<u32>() / 4);
+            a << 24 | r << 16 | g << 8 | b
+        };
+        let item = Picture { width: side, height: side, margin: 0, pixels: (0..side * side).map(pixel).collect() };
+        put(&item, x - side / 2, y - side / 2 - whole.top);
+    }
+    put(&prices, 0, 0);
+    let mut tip = Tip::price(at(1), state.entries[1].id, true, Instant::now());
+    if let Some(Hint::Card(card)) = tip.hint(state, Instant::now()) {
+        let picture = draw_card(&card, height, state.settings.theme);
+        let gap = height / 45 - picture.margin;
+        put(&picture, tip.point.0 + gap, tip.point.1 + gap - whole.top);
+    }
+    let bytes: Vec<u8> = colors.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect();
+    save(output, width as u32, shown as u32, &bytes);
 }

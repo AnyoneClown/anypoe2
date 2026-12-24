@@ -6,7 +6,7 @@ use super::{Action, TITLE_HEIGHT};
 use app::State;
 use eframe::egui::{pos2, vec2, Align, Align2, Layout, Sense, Ui, UiBuilder};
 
-pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, actions: &mut Vec<Action>) {
+pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, actions: &mut Vec<Action>) {
     let t = theme();
     let bar = ui.max_rect();
     let drag = ui.interact(bar, ui.id().with("drag"), Sense::drag());
@@ -22,9 +22,17 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, actions: &mut Ve
     ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let size = vec2(34.0, TITLE_HEIGHT);
-        let hint = if in_settings { "Close the settings without saving" } else { "Close the program" };
+        let hint = match (in_settings, in_shop) {
+            (true, _) => "Close the settings without saving",
+            (_, true) => "Back to the list",
+            _ => "Close the program",
+        };
         if icon_button(ui, Icon::Close, size, hint).clicked() {
-            actions.push(if in_settings { Action::CloseSettings { save: false } } else { Action::CloseProgram });
+            actions.push(match (in_settings, in_shop) {
+                (true, _) => Action::CloseSettings { save: false },
+                (_, true) => Action::CloseShop,
+                _ => Action::CloseProgram,
+            });
         }
         let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
         if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
@@ -32,6 +40,9 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, actions: &mut Ve
         }
         if !in_settings && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
+        }
+        if !in_settings && !in_shop && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
+            actions.push(Action::OpenShop);
         }
         right = ui.min_rect().left();
     });

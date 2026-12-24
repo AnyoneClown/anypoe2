@@ -5,7 +5,7 @@ use app::{Shared, Status};
 use item::{Measure, Role, Values};
 use pricing::testing::found;
 use std::time::{Duration, Instant};
-use trade::{unix_now, Listing, Rates};
+use trade::{unix_now, Listing, Offer, Rates};
 
 const MODS: [&str; 6] = [
     "Monsters deal 28(25-30)% of Damage as Extra Cold",
@@ -246,4 +246,45 @@ pub(super) fn fill(shared: &Shared, rates: &Rates, stones: &[Example], tablets: 
     }
     let mut state = shared.lock();
     state.waiting_until = Some(Instant::now() + Duration::from_secs(154));
+}
+
+/// Everything from the lists above is for sale. Two of the wares are gone at the next check.
+pub(super) fn fill_shop(shared: &Shared, rates: &Rates) {
+    let stones = STONES.iter().map(|s| (stone(s.0, s.1, s.2, s.3, s.4), s.5));
+    let examples: Vec<(String, Prices)> = stones.chain(TABLETS.iter().map(|t| (tablet(*t), t.6))).collect();
+    let mut state = shared.lock();
+    let settings = state.settings.clone();
+    let now = unix_now();
+    // Some of them ask for much more or less than the others.
+    let asked = [(3.0, "exalted"), (12.0, "chaos"), (1.0, "divine"), (25.0, "exalted"), (2.5, "divine")];
+    let offers: Vec<Offer> = examples
+        .iter()
+        .zip(asked.iter().cycle())
+        .enumerate()
+        .map(|(i, ((text, _), (amount, currency)))| Offer {
+            id: i.to_string(),
+            text: text.clone(),
+            amount: *amount,
+            currency: currency.to_string(),
+            listed_at: Some(now - 3600 * (i as i64 * 11 + 1)),
+        })
+        .collect();
+    state.show_shop(offers.clone(), now - 7000);
+    state.show_shop(offers[2..].to_vec(), now - 300);
+    for ware in &mut state.shop.wares {
+        let prices = examples.iter().find(|(text, _)| *text == ware.offer.text).map_or(&[][..], |(_, prices)| prices);
+        let measures = ware.entry.item.measures();
+        let listing = |(i, (amount, currency)): (usize, &(f64, &str))| Listing {
+            seller: format!("Seller#{:04}", 1000 + i),
+            amount: *amount,
+            currency: currency.to_string(),
+            indexed: Some(now - 700),
+            instant: true,
+            corrupted: false,
+            values: measures.clone(),
+        };
+        let (result, conditions) = found(&ware.entry.item, prices.iter().enumerate().map(listing), rates, &settings, 0);
+        ware.entry.set_result(result, conditions, &settings);
+        ware.entry.status = Status::Done;
+    }
 }

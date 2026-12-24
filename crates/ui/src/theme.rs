@@ -34,6 +34,7 @@ pub fn rarity_color(rarity: Rarity) -> Color32 {
         Rarity::Magic => rgb(0xa3a8ff),
         Rarity::Rare => rgb(0xfcf37a),
         Rarity::Unique => rgb(0xf0a26c),
+        Rarity::Currency => rgb(0xd6c08a),
     }
 }
 

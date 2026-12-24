@@ -1,9 +1,11 @@
 //! A made-up market answers the worker. The tests of every subject have a file of their own.
 
+mod goods;
 mod mistakes;
 mod network;
 mod queue;
 mod rates;
+mod shop;
 mod storm;
 mod together;
 
@@ -19,7 +21,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
-use trade::{Listing, SearchResult};
+use trade::{Listing, Offer, SearchResult};
 
 /// Answers searches with the prepared errors first, and then with five listings.
 #[derive(Default)]
@@ -44,10 +46,18 @@ struct Script {
     /// When a proxy has to be checked.
     next_check: Option<Instant>,
     icons: bool,
+    /// The goods whose pictures were asked for, time after time. All of them load.
+    pictures: RefCell<Vec<Vec<&'static str>>>,
     /// How many listings each search finds, instead of five.
     found: Option<usize>,
     /// So many of the next searches find a mistake in this program.
     mistakes: usize,
+    /// What the player sells, and how many of them no search shows: the last ones.
+    wares: Vec<Offer>,
+    hidden: usize,
+    /// What was exchanged in the last hours, the newest first, and which of them were asked for.
+    goods: Vec<Result<Goods, TradeError>>,
+    hours: Vec<i64>,
 }
 
 /// Limits are known before a request is sent, and everything else only from the answer.
@@ -69,6 +79,13 @@ impl Market for Script {
             self.mistakes -= 1;
             panic!("on purpose");
         }
+        let filters = &query["query"]["filters"];
+        if filters["trade_filters"]["filters"]["account"]["input"].is_string() && self.errors.is_empty() {
+            let kind = filters["type_filters"]["filters"]["category"]["option"].as_str();
+            let all: Vec<String> = self.wares.iter().filter(|_| kind == Some("map.waystone")).map(|offer| offer.id.clone()).collect();
+            let ids = all[..all.len().saturating_sub(self.hidden)].to_vec();
+            return call(Ok(SearchResult { id: "shop".into(), ids, total: all.len() as u64 }));
+        }
         let found = self.found.unwrap_or(5);
         call(match self.errors.pop_front() {
             Some(error) => Err(error),
@@ -89,6 +106,10 @@ impl Market for Script {
         };
         call(Ok(ids.iter().map(listing).collect()))
     }
+    fn offers(&mut self, _: &str, ids: &[String]) -> Result<Call<Vec<Offer>>, Instant> {
+        assert!(ids.len() <= 10);
+        call(Ok(self.wares.iter().filter(|offer| ids.contains(&offer.id)).cloned().collect()))
+    }
     fn rates(&mut self, _: &str) -> Call<Rates> {
         let answer = if self.no_rates {
             Err(TradeError::Temporary("no connection".into()))
@@ -96,6 +117,12 @@ impl Market for Script {
             Ok(Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]))
         };
         Box::new(move || answer)
+    }
+    fn goods(&mut self, _: &str, hour: i64) -> Call<Goods> {
+        self.hours.push(hour);
+        let back = unix_now() / 3600 - hour / 3600;
+        let answer = self.goods.get(back as usize - 1).cloned().unwrap_or(Ok(Goods::default()));
+        Box::new(|| answer)
     }
     fn free_searches(&self) -> usize {
         self.free_searches.unwrap_or(usize::MAX)
@@ -122,8 +149,10 @@ impl Market for Script {
         };
         Network { routes: self.works.iter().enumerate().map(route).collect(), ..Default::default() }
     }
-    fn icons(&self) -> Option<LoadIcons> {
-        self.icons.then(|| Box::new(|_: &dyn Fn(&str) -> bool| (Vec::new(), false)) as LoadIcons)
+    fn icons(&self, goods: Vec<&'static str>) -> Option<LoadIcons> {
+        let complete = !goods.is_empty();
+        self.pictures.borrow_mut().push(goods);
+        self.icons.then(|| Box::new(move |_: &dyn Fn(&str) -> bool| (Vec::new(), complete)) as LoadIcons)
     }
 }
 

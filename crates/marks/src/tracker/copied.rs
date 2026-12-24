@@ -5,6 +5,7 @@ use crate::board::{Mark, Place};
 use crate::layout::{Area, Cell, Container, Layout, Tab, Tabs, Target};
 use crate::window::Copied;
 use crate::{Item, Known};
+use item::Class;
 
 impl Marks {
     /// Something that is kept in this tab was copied in the stash, so this tab is open.
@@ -30,6 +31,7 @@ impl Marks {
                 if let Target::Cell(container, cell) = target(self.tab) {
                     self.put_other(container, cell);
                 }
+                self.put_other_loose(game, point);
                 return Placed::Nowhere;
             }
             Item::Unread => return Placed::Nowhere,
@@ -39,6 +41,9 @@ impl Marks {
         if let Target::Cell(Container::Inventory, cell) = in_stash {
             self.put(Container::Inventory, cell, point, known);
             return Placed::Over;
+        }
+        if known.class == Class::Good {
+            return self.put_loose(game, point, known);
         }
         let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
         let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));
@@ -91,6 +96,9 @@ impl Marks {
             Container::Inventory => Place::Inventory,
             Container::Stash => {
                 let page = self.find_page(cell, item);
+                if self.stash != Stash::Page(page) {
+                    self.loose.clear(); // they were in another tab
+                }
                 self.stash = Stash::Page(page);
                 Place::Page(page)
             }

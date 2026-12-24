@@ -3,23 +3,29 @@
 
 mod client;
 mod currencies;
+mod goods;
 mod icons;
+pub mod limits;
 mod listings;
+mod offers;
 mod rates;
 
-pub use client::{search_page_url, TradeClient};
+pub use client::{exchange_url, search_page_url, TradeClient};
 pub use currencies::currency_names;
+pub use goods::{Goods, Traded};
 pub use listings::parse_listings;
 pub use net::TradeError;
+pub use offers::{offers_of, Offer};
 pub use rates::Rates;
 
 use item::{Limits, Measure};
 use net::{Check, Connection, Network};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// A trade listing reduced to what the comparison needs.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
     pub seller: String,
     pub amount: f64,
@@ -29,6 +35,7 @@ pub struct Listing {
     /// Can be bought right away, without the seller.
     pub instant: bool,
     pub corrupted: bool,
+    #[serde(with = "limits")]
     pub values: Limits,
 }
 
@@ -46,9 +53,9 @@ pub struct SearchResult {
     pub total: u64,
 }
 
-/// The picture of a currency or of a tablet.
+/// The picture of a tablet, or of something that is exchanged.
 pub struct Icon {
-    /// The id of the currency on trade, or the English name of the tablet.
+    /// What trade calls it, or the English name of the tablet.
     pub name: String,
     pub png: Vec<u8>,
 }
@@ -71,9 +78,17 @@ pub trait Market {
     fn search(&mut self, league: &str, query: &Value) -> Result<Call<SearchResult>, Instant>;
     /// At most 10 listings per call. `Err` means the same.
     fn fetch(&mut self, search_id: &str, ids: &[String]) -> Result<Call<Vec<Listing>>, Instant>;
+    /// The same for what the player sells: with the items themselves and not only what they are compared by.
+    fn offers(&mut self, _search_id: &str, _ids: &[String]) -> Result<Call<Vec<Offer>>, Instant> {
+        Ok(Box::new(|| Ok(Vec::new())))
+    }
     /// Rates from the last finished hour; what was not exchanged then comes from older hours.
     /// Fails only when not a single hour could be read.
     fn rates(&mut self, league: &str) -> Call<Rates>;
+    /// What was exchanged in the game during the hour that began at this Unix time.
+    fn goods(&mut self, _: &str, _hour: i64) -> Call<Goods> {
+        Box::new(|| Err(TradeError::Rejected("nothing is known about the exchange".into())))
+    }
     /// How many searches could be sent right now, from all addresses together.
     fn free_searches(&self) -> usize {
         usize::MAX
@@ -90,8 +105,9 @@ pub trait Market {
     fn checks(&mut self) -> Vec<Check> {
         Vec::new()
     }
+    /// The pictures of the usual currencies, of the tablets and of these goods, by their names on trade.
     /// `None` while there is no working connection.
-    fn icons(&self) -> Option<LoadIcons> {
+    fn icons(&self, _goods: Vec<&'static str>) -> Option<LoadIcons> {
         None
     }
     /// The state of every address and how much of its search limit is used up, by all programs together.

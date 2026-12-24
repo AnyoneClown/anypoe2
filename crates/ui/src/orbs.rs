@@ -1,8 +1,9 @@
 //! Draws the pictures of the currencies and tablets. When they cannot be loaded, simple coins and slabs
 //! are drawn instead.
 
-use super::widgets::{coin, slab};
-use eframe::egui::{Color32, Context, Id, Painter, Pos2, Rect, TextureFilter, TextureHandle, TextureOptions, Vec2};
+use super::theme::theme;
+use super::widgets::{coin, slab, stroke};
+use eframe::egui::{vec2, Color32, Context, Id, Painter, Pos2, Rect, Shape, TextureFilter, TextureHandle, TextureOptions, Vec2};
 use pictures::{are_awaited, base, picture};
 
 fn texture(context: &Context, name: &str) -> Option<TextureHandle> {
@@ -23,6 +24,16 @@ fn texture(context: &Context, name: &str) -> Option<TextureHandle> {
 pub fn orb(painter: &Painter, center: Pos2, side: f32, currency: &str) {
     if !draw(painter, center, side, currency, 1.0) {
         coin(painter, center, side * 0.4, currency);
+    }
+}
+
+/// The same for anything that is exchanged. Its picture is loaded when the first of them is in the list, and until then there
+/// is only a faint sign, which the picture may replace without a jolt.
+pub fn good(painter: &Painter, center: Pos2, side: f32, name: &str) {
+    if !draw(painter, center, side, name, 1.0) {
+        let r = side * 0.26;
+        let corners = [vec2(0.0, -r), vec2(r, 0.0), vec2(0.0, r), vec2(-r, 0.0)].map(|corner| center + corner);
+        painter.add(Shape::closed_line(corners.to_vec(), stroke(1.5, theme().line)));
     }
 }
 

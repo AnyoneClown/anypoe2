@@ -6,7 +6,7 @@ use super::layered::Layered;
 use super::panel;
 use app::{Shared, Watched};
 use marks::{Area, Container, Item, Layout, Marks, Placed, Pressed, Stamp, Tab, Tabs, Target};
-use paint::StampPainter;
+use paint::{draw_loose, StampPainter};
 use pictures::pictures_version;
 use settings::ThemeName;
 use std::mem::{size_of, zeroed};
@@ -23,6 +23,8 @@ pub(super) struct Prices {
     shown: Option<Shown>,
     inventory: Sheet,
     stash: Sheet,
+    /// Those in the tab of the currency.
+    loose: Sheet,
     keys: Keys,
     tabs: Tabs,
     /// Windows reports the mouse wheel to this program.
@@ -86,8 +88,9 @@ impl Prices {
         Self {
             marks: Watched::default(),
             shown: None,
-            inventory: Sheet::new("Waystone Pricer prices"),
-            stash: Sheet::new("Waystone Pricer stash prices"),
+            inventory: Sheet::new("Waystone Pricer prices", false),
+            stash: Sheet::new("Waystone Pricer stash prices", false),
+            loose: Sheet::new("Waystone Pricer currency prices", true),
             keys: Keys::default(),
             tabs: Tabs::default(),
             hears_wheel: false,
@@ -107,6 +110,11 @@ impl Prices {
     /// where it is now.
     pub fn put(&mut self, point: (i32, i32), item: Item) -> (bool, Placed) {
         game_area().map_or((false, Placed::Nowhere), |game| self.marks.answer_at(game, &self.tabs, point, item))
+    }
+
+    /// The price of this item is over it, as far as is known.
+    pub fn shows(&self, point: (i32, i32), id: u64) -> bool {
+        game_area().is_some_and(|game| self.marks.shows(game, point, id))
     }
 
     /// What was pressed before now is of no interest.
@@ -139,6 +147,7 @@ impl Prices {
         }
         if let Some(target) = right_click.then(|| self.under_cursor(self.marks.tab())).flatten() {
             self.marks.on_shop_click(target, Instant::now());
+            self.on_loose_click(false);
         }
     }
 
@@ -150,7 +159,14 @@ impl Prices {
                 self.marks.on_unknown_click(tab, cell, ctrl);
             }
         }
+        self.on_loose_click(!ctrl);
         self.marks.on_click(target, ctrl, Instant::now());
+    }
+
+    fn on_loose_click(&mut self, is_plain: bool) {
+        if let Some(game) = game_area() {
+            self.marks.on_loose_click(game, cursor(), is_plain);
+        }
     }
 
     /// The game has become the active window. If this was done with a click, the game gets it too.
@@ -197,15 +213,15 @@ impl Prices {
             return;
         }
         let layout = Layout::of(game, self.marks.tab());
-        let (inventory, stash, theme) = {
+        let (inventory, stash, loose, theme) = {
             let state = shared.lock();
             self.marks.tidy(&state, Instant::now());
             self.shown = Some((game, state.revision(), self.marks.revision(), pictures_version()));
             let stamps = |container| layout.grid(container).map(|grid| (grid.whole(), self.marks.stamps(&state, container, grid)));
-            (stamps(Container::Inventory), stamps(Container::Stash), state.settings.theme)
+            (stamps(Container::Inventory), stamps(Container::Stash), self.marks.loose_stamps(&state, game), state.settings.theme)
         };
-        let done = [self.inventory.show(inventory, theme), self.stash.show(stash, theme)];
-        if done != [true; 2] {
+        let done = [self.inventory.show(inventory, theme), self.stash.show(stash, theme), self.loose.show(Some(loose), theme)];
+        if done != [true; 3] {
             self.shown = None; // the next time it may work
         }
     }
@@ -214,6 +230,7 @@ impl Prices {
         self.shown = None;
         self.inventory.window.hide();
         self.stash.window.hide();
+        self.loose.window.hide();
     }
 }
 
@@ -233,14 +250,16 @@ pub(super) fn is_wheel(data: LPARAM) -> bool {
 /// A window with prices.
 struct Sheet {
     window: Layered,
+    /// The prices have no cells, so they may cover each other.
+    is_loose: bool,
     painter: StampPainter,
     /// What the window shows, so that it is drawn only when something changes.
     drawn: (Area, Vec<Stamp>, Option<ThemeName>, usize),
 }
 
 impl Sheet {
-    fn new(name: &'static str) -> Self {
-        Self { window: Layered::new(name), painter: StampPainter::default(), drawn: (Area::default(), Vec::new(), None, 0) }
+    fn new(name: &'static str, is_loose: bool) -> Self {
+        Self { window: Layered::new(name), is_loose, painter: StampPainter::default(), drawn: (Area::default(), Vec::new(), None, 0) }
     }
 
     /// Returns whether Windows has done everything it was asked for.
@@ -251,8 +270,12 @@ impl Sheet {
         };
         let wanted = (area, stamps, Some(theme), pictures_version());
         if self.drawn != wanted {
-            let painter = &mut self.painter;
-            if !self.window.paint(area, |pixels| painter.draw(pixels, area.width, &wanted.1, theme)) {
+            let (painter, is_loose) = (&mut self.painter, self.is_loose);
+            let draw = |pixels: &mut [u32]| match is_loose {
+                true => draw_loose(pixels, area.width, &wanted.1, theme),
+                false => painter.draw(pixels, area.width, &wanted.1, theme),
+            };
+            if !self.window.paint(area, draw) {
                 self.window.hide();
                 return false;
             }

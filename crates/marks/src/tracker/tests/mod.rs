@@ -4,6 +4,7 @@
 mod crafting;
 mod inventory;
 mod keys;
+mod loose;
 mod shop;
 mod stash;
 mod tabs;

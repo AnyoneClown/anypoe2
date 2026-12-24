@@ -41,7 +41,7 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 publish = false
@@ -57,6 +57,7 @@ pricing = { path = "crates/pricing" }
 settings = { path = "crates/settings" }
 trade = { path = "crates/trade" }
 ui = { path = "crates/ui" }
+update = { path = "crates/update" }
 win = { path = "crates/win" }
 
 ab_glyph = "0.2"

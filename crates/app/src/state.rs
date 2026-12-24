@@ -1,13 +1,16 @@
 //! The list of items and everything that can be done with it.
 
 use super::entry::{count, Entry, Status};
+use super::saved::{self, Snapshot};
+use super::shop::{Check, Found, Shop};
+use super::updates::Update;
 use super::worker::News;
 use item::{self, Limits};
 use net::Network;
 use settings::Settings;
 use std::cmp::Reverse;
 use std::time::Instant;
-use trade::Rates;
+use trade::{Offer, Rates};
 
 /// A message in the footer that disappears by itself.
 #[derive(Clone)]
@@ -51,6 +54,8 @@ pub struct State {
     pub selected: Option<u64>,
     /// Grows whenever the player picks or adds an item: only then the list may scroll to it.
     pub picks: u64,
+    /// What the player has for sale, and what they have sold.
+    pub shop: Shop,
     pub settings: Settings,
     pub leagues: Vec<String>,
     pub rates: Option<Rates>,
@@ -65,6 +70,8 @@ pub struct State {
     pub notice: Option<Notice>,
     /// The same about what the last Clear or Remove took away. While it is there, that can be undone.
     pub removal: Option<Notice>,
+    /// A newer version of the program, and how far it is.
+    pub update: Update,
     /// What does not work right now; shown until it is fixed.
     pub game_problem: Option<String>,
     pub hotkey_problem: Option<String>,
@@ -91,13 +98,30 @@ impl State {
     }
 
     pub fn find(&self, id: u64) -> Option<&Entry> {
-        Some(&self.entries[place(&self.entries, id)?])
+        match place(&self.entries, id) {
+            Some(place) => Some(&self.entries[place]),
+            None => self.shop.wares.iter().map(|ware| &ware.entry).find(|entry| entry.id == id),
+        }
+    }
+
+    /// The list, the newest first, and after it what is for sale.
+    pub(super) fn everything(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().chain(self.shop.wares.iter().map(|ware| &ware.entry))
+    }
+
+    pub(super) fn everything_mut(&mut self) -> (impl Iterator<Item = &mut Entry>, &Settings) {
+        (self.entries.iter_mut().chain(self.shop.wares.iter_mut().map(|ware| &mut ware.entry)), &self.settings)
+    }
+
+    pub(super) fn is_for_sale(&self, id: u64) -> bool {
+        place(&self.entries, id).is_none()
     }
 
     /// An item to write to, and what its price depends on.
     pub(super) fn entry(&mut self, id: u64) -> Option<(&mut Entry, &Settings, Rates)> {
-        let place = place(&self.entries, id)?;
-        Some((&mut self.entries[place], &self.settings, self.rates.unwrap_or_default()))
+        let rates = self.rates.unwrap_or_default();
+        let (mut entries, settings) = self.everything_mut();
+        Some((entries.find(|entry| entry.id == id)?, settings, rates))
     }
 
     /// The items in the order the list shows them: what is added comes on top, and nothing else moves.
@@ -132,7 +156,7 @@ impl State {
         let known = self.entries.iter_mut().find(|e| e.item.identity == item.identity);
         let added = if let Some(known) = known {
             let added = Added { id: known.id, before: if known.is_answer_seen() { Before::Answered } else { Before::Waiting } };
-            known.item = item; // the price note may have changed
+            (known.item, known.text) = (item, text.into()); // the price note may have changed
             known.check_conditions(&self.settings);
             if known.needs_search() {
                 known.queue();
@@ -140,7 +164,7 @@ impl State {
             added
         } else {
             self.next_id += 1;
-            self.entries.insert(0, Entry::new(self.next_id, item));
+            self.entries.insert(0, Entry::new(self.next_id, item, text));
             self.order.insert(0, self.next_id);
             Added { id: self.next_id, before: Before::New }
         };
@@ -148,7 +172,7 @@ impl State {
         Some(added)
     }
 
-    /// The same for those who only need to know whether it was a waystone or a tablet.
+    /// The same for those who only need to know whether it can be priced.
     pub fn add(&mut self, text: &str) -> bool {
         self.take(text).is_some()
     }
@@ -177,8 +201,11 @@ impl State {
     /// after a change of league; otherwise it is up to the user, because the trade limit is small.
     pub fn apply_settings(&mut self, settings: Settings) {
         let old = std::mem::replace(&mut self.settings, settings);
+        if !self.shop.is_of(self.settings.account.trim(), &self.settings.league) {
+            self.shop.close();
+        }
         if !self.settings.searches_like(&old) {
-            for entry in self.entries.iter_mut().chain(&mut self.removed) {
+            for entry in self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()) {
                 entry.follow_settings(&old, &self.settings);
                 entry.check_conditions(&self.settings);
             }
@@ -202,7 +229,7 @@ impl State {
             // Without the rates close listings looked useless, so weaker items were searched for.
             // The close ones are usually still in the cache.
             let loosened = |e: &&mut Entry| e.status == Status::Done && e.result.as_ref().is_some_and(|r| r.stage > 0);
-            self.entries.iter_mut().chain(&mut self.removed).filter(loosened).for_each(Entry::queue);
+            self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()).filter(loosened).for_each(Entry::queue);
         }
         self.rates = Some(rates);
         self.estimate_again();
@@ -210,9 +237,40 @@ impl State {
 
     fn estimate_again(&mut self) {
         let rates = self.rates.unwrap_or_default();
-        for result in self.entries.iter_mut().chain(&mut self.removed).filter_map(|e| e.result.as_mut()) {
+        for result in self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()).filter_map(|e| e.result.as_mut()) {
             result.estimate_again(&rates, &self.settings);
         }
+    }
+
+    /// Asks the pricing thread to look at what the player has for sale.
+    pub fn check_shop(&mut self) {
+        if self.shop.check != Check::Running {
+            self.shop.check = Check::Wanted;
+        }
+    }
+
+    /// Trade has told what is for sale now. New wares are priced, and so are those with an old price.
+    pub(super) fn learn_shop(&mut self, found: Found) {
+        let rates = self.rates.unwrap_or_default();
+        let next_id = &mut self.next_id;
+        self.shop.learn(found, &rates, |text| {
+            let item = item::parse(text)?;
+            *next_id += 1;
+            Some(Entry::new(*next_id, item, text))
+        });
+        self.shop.entries().filter(|entry| entry.needs_search()).for_each(Entry::queue);
+    }
+
+    /// The player knows that this was not a sale.
+    pub fn forget_sale(&mut self, id: &str, at: i64) {
+        self.shop.sales.retain(|sale| sale.offer.id != id || sale.between.1 != at);
+    }
+
+    /// For tests and examples: a check at this moment has found these.
+    pub fn show_shop(&mut self, offers: Vec<Offer>, at: i64) {
+        (self.shop.account, self.shop.league) = (self.settings.account.clone(), self.settings.league.clone());
+        let gone = self.shop.wares.iter().map(|ware| ware.offer.id.clone()).filter(|id| offers.iter().all(|o| o.id != *id)).collect();
+        self.learn_shop(Found { offers, more: 0, gone, at });
     }
 
     /// Asks the pricing thread to check every proxy and to read the lists again.
@@ -284,6 +342,24 @@ impl State {
     /// The item is in the list or can still be brought back.
     pub fn remembers(&self, id: u64) -> bool {
         [&self.entries, &self.removed].into_iter().any(|entries| place(entries, id).is_some())
+    }
+
+    /// Everything that has to survive until the next start.
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot::of(self, &self.order)
+    }
+
+    /// Brings back what an earlier run of the program has saved. Returns whether it could be read.
+    pub fn restore(&mut self, saved: &str) -> bool {
+        let Some(order) = saved::restore(self, saved) else { return false };
+        self.next_id = order.iter().copied().max().unwrap_or(0);
+        for entry in self.shop.entries() {
+            self.next_id += 1;
+            entry.id = self.next_id;
+        }
+        self.order = order;
+        self.picks += self.selected.is_some() as u64; // it has to be in sight
+        true
     }
 
     /// How many of the items are priced and what they are worth together, in Exalted Orbs.

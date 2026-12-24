@@ -31,6 +31,8 @@ pub(crate) enum Waits {
     Rates,
     /// An address that may send such a request.
     Address(Kind),
+    /// A search that the items of the list can do without. Only what is for sale waits for one.
+    Spare,
     /// Any of the other items to get an answer: it may be enough for this one too, or make room for its question.
     Others,
 }
@@ -63,15 +65,17 @@ pub(super) struct Queue {
 
 impl Queue {
     /// The item to look at now.
-    pub(super) fn next(&self, state: &State, now: Instant) -> Option<u64> {
+    pub(super) fn next(&self, state: &State, now: Instant, spare: bool) -> Option<u64> {
         let is_ready = |waits: Waits| match waits {
             Waits::Nothing => true,
             Waits::Answer(_) | Waits::Rates => false,
             Waits::Address(kind) => self.address_at(kind).is_none_or(|at| at <= now),
+            Waits::Spare => spare,
             // The one it has waited for may have been removed, or has to wait itself.
             Waits::Others => self.asked.is_empty(),
         };
-        let ready = state.entries.iter().filter(|e| e.is_queued() && is_ready(e.waits));
+        let ready = state.everything().filter(|e| needs_search(e) && is_ready(e.waits));
+        // What is for sale comes after the whole list.
         // The newest item comes first: it is the one the player is looking at.
         ready.min_by_key(|e| e.waits == Waits::Others).map(|e| e.id)
     }
@@ -83,7 +87,7 @@ impl Queue {
 
     /// When the first of the items that wait for an address can go on.
     pub(super) fn free_at(&self, state: &State) -> Option<Instant> {
-        let queued = state.entries.iter().filter(|e| e.is_queued());
+        let queued = state.everything().filter(|e| e.is_queued());
         let at = queued.filter_map(|e| match e.waits {
             Waits::Address(kind) => self.address_at(kind),
             _ => None,
@@ -170,7 +174,7 @@ impl Queue {
         entry.so_far = so_far.map(|result| Box::new((*result, entry.conditions_now(settings))));
         match waits {
             Waits::Address(_) => entry.stop(Status::Pending, settings, &rates),
-            Waits::Others => {} // it goes on later, or it has not been started
+            Waits::Others | Waits::Spare => {} // it goes on later, or it has not been started
             _ => entry.set_status(Status::Working),
         }
         request
@@ -186,9 +190,12 @@ impl Queue {
             return Err(Waits::Address(kind));
         }
         let most = if self.works { MOST_AT_ONCE } else { 1 };
-        let is_newest = state.entries.iter().find(|e| e.is_queued()).is_some_and(|e| e.id == id);
+        let is_newest = state.everything().find(|e| needs_search(e)).is_some_and(|e| e.id == id);
         if self.asked.len() >= most || !is_newest && self.is_spared(state, market, id, &question) {
             return Err(Waits::Others);
+        }
+        if kind == Kind::Search && state.is_for_sale(id) && !self.has_spare_search(market) {
+            return Err(Waits::Spare);
         }
         let call = question.ask(market).map_err(|until| {
             self.full_until[kind as usize] = Some(until.max(now + MOMENT));
@@ -199,6 +206,17 @@ impl Queue {
         Ok(call)
     }
 
+    /// Whether there is a search left for something the player does not wait for. The next item they copy needs a few
+    /// of them at once. How many there are is known only after an answer, so the first one is sent anyway.
+    pub(super) fn has_spare_search(&self, market: &impl Market) -> bool {
+        !self.works || market.free_searches() >= MOST_STEPS
+    }
+
+    /// Something waits for such a search.
+    pub(super) fn waits_for_spare(&self, state: &State) -> bool {
+        state.everything().any(|e| e.is_queued() && e.waits == Waits::Spare)
+    }
+
     /// Whether this search has to wait although it could be sent. The number of searches is what a whole tab
     /// of items waits for, and another item may come to one that answers this question too: it takes a moment
     /// to find out. But with enough addresses to search for everything at once, nobody has to wait.
@@ -206,7 +224,7 @@ impl Queue {
     /// The newest item may need several searches, one after another, so the last free ones are kept for it.
     /// Without them it would have to wait for the limit, sometimes for minutes.
     fn is_spared(&self, state: &State, market: &impl Market, id: u64, question: &Question) -> bool {
-        let queued = || state.entries.iter().filter(|e| e.is_queued());
+        let queued = || state.everything().filter(|e| needs_search(e));
         let goes_on = |e: &&Entry| matches!(e.waits, Waits::Answer(_)) || e.status == Status::Working && e.waits == Waits::Nothing;
         let may_answer = |e: &Entry| Plan::new(&e.item, e.custom.as_deref(), &state.settings).may_answer(question);
         let free = market.free_searches();
@@ -274,9 +292,9 @@ impl Queue {
             state.trade_problem = problem.clone();
         }
         let stops = self.refusals >= 2;
-        let State { entries, settings, rates, .. } = state;
-        let rates = rates.unwrap_or_default();
-        for entry in entries.iter_mut().filter(|e| e.is_queued()) {
+        let rates = state.rates.unwrap_or_default();
+        let (entries, settings) = state.everything_mut();
+        for entry in entries.filter(|e| needs_search(e)) {
             if entry.waits == Waits::Answer(asked.number) {
                 entry.attempts += problem.is_some() as usize;
                 let reason = failed.as_ref().or(problem.as_ref().filter(|_| entry.attempts >= MAX_ATTEMPTS));
@@ -291,16 +309,21 @@ impl Queue {
     }
 }
 
+/// It waits for its price, and for one that has to be searched for: see `goods` for the others.
+fn needs_search(entry: &Entry) -> bool {
+    entry.is_queued() && entry.item.good().is_none()
+}
+
 /// There is a mistake in this program.
 fn give_up(state: &mut State, is_affected: impl Fn(&Entry) -> bool) {
-    let State { entries, settings, rates, .. } = state;
-    let rates = rates.unwrap_or_default();
-    for entry in entries.iter_mut().filter(|entry| entry.is_queued() && is_affected(entry)) {
+    let rates = state.rates.unwrap_or_default();
+    let (entries, settings) = state.everything_mut();
+    for entry in entries.filter(|entry| entry.is_queued() && is_affected(entry)) {
         entry.stop(Status::Failed("internal error".into()), settings, &rates);
     }
 }
 
 /// Whoever waits for this can go on.
 fn wake(state: &mut State, waits: Waits) {
-    state.entries.iter_mut().filter(|e| e.waits == waits).for_each(|e| e.waits = Waits::Nothing);
+    state.everything_mut().0.filter(|e| e.waits == waits).for_each(|e| e.waits = Waits::Nothing);
 }

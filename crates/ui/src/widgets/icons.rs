@@ -25,6 +25,7 @@ pub(crate) enum Icon {
     Person,
     Hide,
     Sort,
+    Shop,
 }
 
 /// Points around a centre, given in units of `r`.
@@ -87,6 +88,11 @@ pub(crate) fn icon(painter: &Painter, icon: Icon, c: Pos2, r: f32, color: Color3
             for (y, end) in [(-0.65, 0.9), (0.0, 0.35), (0.65, -0.2)] {
                 line(&[(-0.9, y), (end, y)]);
             }
+        }
+        Icon::Shop => {
+            // A label with a price, on a string.
+            closed(&[(-0.9, -0.15), (-0.15, -0.9), (0.9, -0.9), (0.9, 0.15), (0.15, 0.9)]);
+            painter.circle_filled(c + vec2(0.42, -0.42) * r, r * 0.2, color);
         }
         Icon::Plus => {
             line(&[(-0.75, 0.0), (0.75, 0.0)]);

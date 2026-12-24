@@ -59,6 +59,28 @@ impl Measure {
         self.stat().is_some_and(|s| !s.has_value)
     }
 
+    /// What it is called in a file. The numbers of the modifiers here change with every new table, and those of trade
+    /// do not.
+    pub fn key(self) -> String {
+        match self {
+            Self::Property(i) => PROPS[i].key.into(),
+            Self::Uses => "uses".into(),
+            Self::Modifier(_) => format!("stat_{}", self.stat().map_or(0, |s| s.ids[0])),
+        }
+    }
+
+    /// `None`: there is nothing like this any more.
+    pub fn from_key(key: &str) -> Option<Self> {
+        if key == "uses" {
+            return Some(Self::Uses);
+        }
+        if let Some(id) = key.strip_prefix("stat_") {
+            let id = id.parse().ok()?;
+            return table::stats().iter().position(|s| s.ids.contains(&id)).map(Self::Modifier);
+        }
+        PROPS.iter().position(|p| p.key == key).map(Self::Property)
+    }
+
     /// Whether `value` is not worse than `limit`.
     pub fn is_within(self, value: i32, limit: i32) -> bool {
         if self.lower_is_better() {
@@ -75,5 +97,19 @@ impl Measure {
             Some(_) => {}
             None => measures.push((self, value)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_is_found_again_by_its_key() {
+        let modifiers = (0..table::stats().len()).map(Measure::Modifier);
+        for measure in (0..PROPS.len()).map(Measure::Property).chain([Measure::Uses]).chain(modifiers) {
+            assert_eq!(Measure::from_key(&measure.key()), Some(measure), "{}", measure.key());
+        }
+        assert_eq!((Measure::from_key("stat_1"), Measure::from_key("stat_"), Measure::from_key("luck")), (None, None, None));
     }
 }

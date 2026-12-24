@@ -24,7 +24,7 @@ pub fn parse_listings(json: &Value) -> Vec<Listing> {
 }
 
 /// `2026-12-22T01:10:29Z` → Unix time.
-fn parse_iso(s: &str) -> Option<i64> {
+pub(super) fn parse_iso(s: &str) -> Option<i64> {
     let n = |range: std::ops::Range<usize>| s.get(range)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
     // Days since 1970-01-01 (the days_from_civil algorithm).

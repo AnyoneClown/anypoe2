@@ -2,10 +2,10 @@
 
 use super::icons::{arc, at};
 use super::{stroke, ROUND};
-use crate::orbs::{orb, tablet};
+use crate::orbs::{self, orb, tablet};
 use crate::theme::{confidence_color, regular, semibold, tablet_color, theme};
 use eframe::egui::{pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
-use item::Tablet;
+use item::{Good, Tablet};
 use pricing::Confidence;
 use trade::currency_names;
 
@@ -36,6 +36,14 @@ pub(crate) fn tablet_tile(painter: &Painter, rect: Rect, item: &Tablet) {
     }
     painter.rect_stroke(rect, ROUND, stroke(1.0, t.line.lerp_to_gamma(color, 0.35)), StrokeKind::Inside);
     tablet(painter, rect.center(), rect.width() - 4.0, name, base, 1.0);
+}
+
+/// The picture of what is exchanged, on a tile like that of a tablet.
+pub(crate) fn good_tile(painter: &Painter, rect: Rect, good: &Good) {
+    let t = theme();
+    painter.rect_filled(rect, ROUND, t.inset);
+    painter.rect_stroke(rect, ROUND, stroke(1.0, t.line), StrokeKind::Inside);
+    orbs::good(painter, rect.center(), rect.width() - 8.0, good.what().trade);
 }
 
 /// How many maps a tablet is still good for, in rows of five. `most` is how many a new one has.

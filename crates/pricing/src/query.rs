@@ -285,6 +285,11 @@ pub(super) fn steps(item: &Item, custom: Option<&[(Measure, i32)]>, settings: &S
 }
 
 impl Conditions {
+    /// Those of a price that was outdated already when it was saved: never the ones that are set.
+    pub fn unknown() -> Self {
+        Self { steps: Vec::new(), kind: Default::default(), sample: 0 }
+    }
+
     pub fn new(item: &Item, custom: Option<&[(Measure, i32)]>, settings: &Settings) -> Self {
         Self { steps: steps(item, custom, settings), kind: (settings.listing_status, settings.listed_within), sample: settings.sample }
     }

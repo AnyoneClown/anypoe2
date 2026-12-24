@@ -160,3 +160,51 @@ fn why_nothing_was_found_can_be_read_in_a_low_panel() {
     (0..20).for_each(|_| screen.frame(Vec::new()));
     assert!(screen.sees(last));
 }
+
+#[test]
+fn a_stack_of_currency_shows_what_was_given_for_others() {
+    let mut screen = Screen::new(Settings { details_open: true, ..Settings::default() });
+    screen.state().rates = Some(Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]));
+    assert!(screen.state().add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 3/10\n"));
+    screen.wait();
+    assert!(screen.sees("Queued") && screen.sees("3 in the stack"));
+    let mut state = screen.state();
+    let settings = state.settings.clone();
+    let item = state.entries[0].item.clone();
+    let (result, conditions) = pricing::testing::exchanged(&item, 40.0, 4800.0, &settings);
+    state.entries[0].set_result(result, conditions, &settings);
+    state.entries[0].status = Status::Done;
+    drop(state);
+    screen.wait();
+    // The price of all three, that of one, and the same in another currency; the row of the list tells all of it too.
+    for text in ["1.2", "3 × 120 ex", "≈ 360 ex", "All 3", "360", "One", "120 ex", "40", "Approximate"] {
+        assert!(screen.sees(text), "{text:?} is missing: {:?}", screen.texts);
+    }
+    assert!(!screen.sees("Note") && !screen.sees("Listings 0"), "it is neither listed nor searched for");
+}
+
+#[test]
+fn the_best_currency_for_a_stack_is_named_when_it_matters() {
+    let mut screen = Screen::new(Settings { details_open: true, ..Settings::default() });
+    let rates = Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]);
+    screen.state().rates = Some(rates);
+    assert!(screen.state().add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 1/10\n"));
+    // How many were given for Exalted, Divine and Chaos Orbs, and how many orbs that brought.
+    let mut show = |given: [f64; 3], got: [f64; 3]| {
+        let mut state = screen.state();
+        let settings = state.settings.clone();
+        let item = state.entries[0].item.clone();
+        let traded = trade::Traded::fixed(given, got);
+        let stack = pricing::Stack { count: 1, traded, hours: 1 };
+        let result = pricing::PriceResult::exchanged(&item, stack, &rates, &settings, unix_now());
+        state.entries[0].set_result(result, pricing::Conditions::new(&item, None, &settings), &settings);
+        state.entries[0].status = Status::Done;
+        drop(state);
+        screen.wait();
+        assert!(screen.sees("One") && !screen.sees("All 1"), "one is not a stack");
+        (screen.sees("best"), screen.sees("−16.7%"))
+    };
+    assert_eq!(show([50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, true), "100 ex, or 0.4 div, which is more");
+    assert_eq!(show([50.0, 20.0, 0.0], [6000.0, 8.0, 0.0]), (false, false), "both are the same");
+    assert_eq!(show([50.0, 2.0, 0.0], [5000.0, 8.0, 0.0]), (false, false), "two trades may be luck");
+}

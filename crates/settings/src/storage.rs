@@ -4,36 +4,21 @@ use super::*;
 use crate::hotkey::{key_code, Hotkey};
 use net::Source;
 use serde_json::{Map, Value};
-use std::fs;
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::Duration;
+use std::path::Path;
+
+const FILE: &str = "settings.json";
 
 impl Settings {
-    fn path() -> Option<PathBuf> {
-        Some(std::env::current_exe().ok()?.with_file_name("settings.json"))
-    }
-
     /// A missing file is not an error: the defaults are used. A damaged one is kept as
     /// `settings.damaged.json`, because the next save would overwrite it.
     pub fn load() -> Self {
-        Self::path().map_or_else(Self::default, |path| Self::load_from(&path))
+        file::beside_program(FILE).map_or_else(|_| Self::default(), |path| Self::load_from(&path))
     }
 
     fn load_from(path: &Path) -> Self {
-        // Another program may have it open for a moment, and what is used instead would be written over it.
-        let mut tries = 20;
-        let bytes = loop {
-            match fs::read(path) {
-                Ok(bytes) => break bytes,
-                Err(error) if error.kind() == ErrorKind::NotFound || tries == 0 => return Self::default(),
-                Err(_) => thread::sleep(Duration::from_millis(50)),
-            }
-            tries -= 1;
-        };
-        Self::from_json(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|| {
-            let _ = fs::copy(path, path.with_file_name("settings.damaged.json"));
+        let Some(text) = file::read(path) else { return Self::default() };
+        Self::from_json(&text).unwrap_or_else(|| {
+            file::keep_damaged(path);
             Self::default()
         })
     }
@@ -101,18 +86,12 @@ impl Settings {
         self
     }
 
-    /// Written to a temporary file first, so neither a crash nor a power cut can leave a half-written one.
     pub fn save(&self) -> std::io::Result<()> {
-        self.save_to(&Self::path().ok_or(std::io::ErrorKind::NotFound)?)
+        self.save_to(&file::beside_program(FILE)?)
     }
 
     fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        let temporary = path.with_file_name("settings.json.tmp");
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
-        file.sync_all()?; // or the disk could have the new name before it has what is in the file
-        drop(file);
-        fs::rename(temporary, path)
+        file::write(path, &serde_json::to_string_pretty(self)?)
     }
 }
 
@@ -135,6 +114,9 @@ mod tests {
     use super::*;
     use item::testing::tablet;
     use item::{self, Item};
+    use std::fs;
+    use std::thread;
+    use std::time::Duration;
 
     #[test]
     fn the_panel_stays_where_an_older_version_had_it() {
@@ -299,5 +281,18 @@ mod tests {
             assert_eq!(serde_json::to_value(value).unwrap(), value.id());
             assert_eq!(value.label(), *label);
         }
+    }
+
+    #[test]
+    fn a_warning_covers_every_roll_of_the_modifier() {
+        let stone = |roll: i32| {
+            let text = format!("Item Class: Waystones\nRarity: Rare\nA\nWaystone (Tier 15)\n--------\nPack Size: +20%\n--------\n{{ Prefix Modifier }}\nMonsters are {roll}% Armoured\n");
+            item::parse(&text).unwrap()
+        };
+        let warned = Settings { warn_mods: ["Monsters are #% Armoured".to_string()].into(), ..Default::default() };
+        for roll in [14, 20] {
+            assert_eq!(warned.dangers(&stone(roll)).collect::<Vec<_>>(), [format!("Monsters are {roll}% Armoured")]);
+        }
+        assert_eq!(Settings::default().dangers(&stone(14)).count(), 0);
     }
 }

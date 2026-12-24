@@ -1,0 +1,373 @@
+//! The list as it is kept until the next start of the program: `list.json` next to it.
+//!
+//! An item is kept as the text the game has copied, and its price as the listings it comes from. Everything
+//! else is worked out of these again, so another version of the program may do it in another way.
+
+use super::entry::{Entry, Status};
+use super::shop::{Sale, Shop, Ware};
+use super::State;
+use item::Limits;
+use pricing::{Conditions, Found, PriceResult, Stack};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use trade::{Listing, Offer, Rates};
+
+/// What has to be written down, without the text it becomes: that takes a while, and the state must not be
+/// locked in the meantime.
+pub(super) struct Snapshot {
+    league: String,
+    rates: Option<Rates>,
+    selected: Option<u64>,
+    order: Vec<u64>,
+    items: Vec<Kept<Arc<Listing>>>,
+    shop: KeptShop<Kept<Arc<Listing>>>,
+}
+
+/// What was for sale at the last check, and what was sold before it. `T` is an item: with shared listings or as it is
+/// in the file.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptShop<T> {
+    account: String,
+    league: String,
+    checked_at: Option<i64>,
+    more: u64,
+    wares: Vec<(Offer, T)>,
+    sales: Vec<KeptSale>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptSale {
+    offer: Offer,
+    league: String,
+    ex: Option<f64>,
+    between: (i64, i64),
+}
+
+impl KeptShop<Kept<Arc<Listing>>> {
+    fn of(shop: &Shop) -> Self {
+        let sale = |sale: &Sale| KeptSale { offer: sale.offer.clone(), league: sale.league.clone(), ex: sale.ex, between: sale.between };
+        Self {
+            account: shop.account.clone(),
+            league: shop.league.clone(),
+            checked_at: shop.checked_at,
+            more: shop.more,
+            wares: shop.wares.iter().map(|ware| (ware.offer.clone(), Kept::of(&ware.entry))).collect(),
+            sales: shop.sales.iter().map(sale).collect(),
+        }
+    }
+
+    fn to_file(&self) -> KeptShop<Value> {
+        KeptShop {
+            account: self.account.clone(),
+            league: self.league.clone(),
+            checked_at: self.checked_at,
+            more: self.more,
+            wares: self.wares.iter().map(|(offer, kept)| (offer.clone(), kept.to_value())).collect(),
+            sales: self.sales.iter().map(|s| KeptSale { offer: s.offer.clone(), league: s.league.clone(), ..*s }).collect(),
+        }
+    }
+}
+
+impl KeptShop<Value> {
+    /// What another player sells, or in another league, is not shown any more. The sales are kept all the same.
+    fn into_shop(self, state: &State) -> Shop {
+        let sale = |sale: KeptSale| {
+            Some(Sale { item: item::parse(&sale.offer.text)?, offer: sale.offer, league: sale.league, ex: sale.ex, between: sale.between })
+        };
+        let mut shop = Shop { sales: self.sales.into_iter().filter_map(sale).collect(), ..Shop::default() };
+        if self.account == state.settings.account.trim() && self.league == state.settings.league {
+            let ware = |(offer, kept): (Offer, Value)| {
+                let kept = serde_json::from_value::<Kept<Listing>>(kept).ok()?;
+                Some(Ware { offer, entry: kept.into_entry(state, true)? })
+            };
+            shop.wares = self.wares.into_iter().filter_map(ware).collect();
+            (shop.account, shop.league, shop.checked_at, shop.more) = (self.account, self.league, self.checked_at, self.more);
+        }
+        shop
+    }
+}
+
+/// One item. `L` is a listing: a shared one while it is written, and a new one when it is read.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Kept<L> {
+    id: u64,
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom: Option<Custom>,
+    /// It was still waiting for its price.
+    #[serde(default)]
+    queued: bool,
+    /// Why there is no price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
+    #[serde(default)]
+    outdated: bool,
+    price: Option<Price<L>>,
+}
+
+/// Limits chosen by hand.
+#[derive(Serialize, Deserialize)]
+struct Custom(#[serde(with = "trade::limits")] Limits);
+
+#[derive(Serialize, Deserialize)]
+struct Price<L> {
+    found_at: i64,
+    stage: usize,
+    total: Option<u64>,
+    listings: Vec<L>,
+    /// Only for what is exchanged in the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack: Option<Stack>,
+}
+
+impl<L> Kept<L> {
+    /// The same with other listings.
+    fn with<T>(&self, listing: impl Fn(&L) -> T) -> Kept<T> {
+        let price = self.price.as_ref().map(|price| Price {
+            found_at: price.found_at,
+            stage: price.stage,
+            total: price.total,
+            listings: price.listings.iter().map(listing).collect(),
+            stack: price.stack,
+        });
+        let custom = self.custom.as_ref().map(|custom| Custom(custom.0.clone()));
+        Kept {
+            id: self.id,
+            text: self.text.clone(),
+            custom,
+            queued: self.queued,
+            failed: self.failed.clone(),
+            outdated: self.outdated,
+            price,
+        }
+    }
+}
+
+impl Kept<Arc<Listing>> {
+    pub(super) fn of(entry: &Entry) -> Self {
+        let price = entry.result.as_ref().map(|result| Price {
+            found_at: result.found_at,
+            stage: result.stage,
+            total: result.total,
+            listings: result.listings.clone(),
+            stack: result.stack.map(|(_, stack)| stack),
+        });
+        Self {
+            id: entry.id,
+            text: entry.text.clone(),
+            custom: entry.custom.clone().map(Custom),
+            queued: entry.is_queued(),
+            failed: if let Status::Failed(why) = &entry.status { Some(why.clone()) } else { None },
+            outdated: entry.is_outdated(),
+            price,
+        }
+    }
+
+    pub(super) fn to_value(&self) -> Value {
+        serde_json::to_value(self.with(|listing| Listing::clone(listing))).unwrap_or_default()
+    }
+}
+
+impl Kept<Listing> {
+    /// `None`: this version cannot read the item. `is_same_league`: its price still means something.
+    pub(super) fn into_entry(self, state: &State, is_same_league: bool) -> Option<Entry> {
+        let mut entry = Entry::new(self.id, item::parse(&self.text)?, &self.text);
+        entry.custom = self.custom.map(|custom| custom.0);
+        let settings = &state.settings;
+        if let Some(price) = self.price.filter(|_| is_same_league) {
+            let rates = state.rates.unwrap_or_default();
+            let result = if let Some(stack) = price.stack {
+                PriceResult::exchanged(&entry.item, stack, &rates, settings, price.found_at)
+            } else {
+                let listings = price.listings.into_iter().map(Arc::new).collect();
+                let found = Found { listings, stage: price.stage, total: price.total, found_at: price.found_at };
+                PriceResult::restored(&entry.item, entry.custom.as_deref(), found, &rates, settings)
+            };
+            let conditions = if self.outdated { Conditions::unknown() } else { entry.conditions_now(settings) };
+            entry.set_result(result, conditions, settings);
+        }
+        entry.status = match self.failed {
+            Some(why) => Status::Failed(why),
+            None if self.queued || entry.result.is_none() => Status::Pending,
+            None => Status::Done,
+        };
+        entry.answered_at = None; // the player has seen it long ago
+        Some(entry)
+    }
+}
+
+/// The whole file.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct File {
+    league: String,
+    rates: BTreeMap<String, f64>,
+    selected: Option<u64>,
+    order: Vec<u64>,
+    /// Read one by one, so that one that cannot be read does not take the others with it.
+    items: Vec<Value>,
+    shop: KeptShop<Value>,
+}
+
+impl Snapshot {
+    pub(super) fn of(state: &State, order: &[u64]) -> Self {
+        Self {
+            league: state.settings.league.clone(),
+            rates: state.rates,
+            selected: state.selected,
+            order: order.to_vec(),
+            items: state.entries.iter().map(Kept::of).collect(),
+            shop: KeptShop::of(&state.shop),
+        }
+    }
+
+    pub(super) fn to_json(&self) -> String {
+        let rates = self.rates.iter().flat_map(Rates::known).map(|(name, rate)| (name.to_string(), rate));
+        let file = File {
+            league: self.league.clone(),
+            rates: rates.collect(),
+            selected: self.selected,
+            order: self.order.clone(),
+            items: self.items.iter().map(Kept::to_value).collect(),
+            shop: self.shop.to_file(),
+        };
+        serde_json::to_string(&file).unwrap_or_default()
+    }
+}
+
+/// Puts what was saved into an empty state. The settings have to be there already. Returns the order of the
+/// rows, or `None` when the text is damaged.
+pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
+    let file: File = serde_json::from_str(text).ok()?;
+    let is_same_league = file.league == state.settings.league;
+    if is_same_league && !file.rates.is_empty() {
+        state.rates = Some(Rates::from_known(file.rates.iter().map(|(name, rate)| (name.as_str(), *rate))));
+    }
+    let kept = file.items.into_iter().filter_map(|item| serde_json::from_value::<Kept<Listing>>(item).ok());
+    let mut entries: Vec<Entry> = kept.filter_map(|kept| kept.into_entry(state, is_same_league)).collect();
+    entries.sort_by_key(|entry| Reverse(entry.id));
+    entries.dedup_by_key(|entry| entry.id);
+    state.entries = entries;
+    state.shop = file.shop.into_shop(state);
+    let mut order = file.order;
+    let mut seen = std::collections::HashSet::new();
+    order.retain(|id| state.entries.iter().any(|entry| entry.id == *id) && seen.insert(*id));
+    // Whoever has no place comes on top, as if it had just been added.
+    let without: Vec<u64> = state.entries.iter().map(|e| e.id).filter(|id| !seen.contains(id)).collect();
+    order.splice(0..0, without);
+    state.selected = file.selected.filter(|id| order.contains(id));
+    Some(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use item::testing::text;
+    use item::Measure;
+    use pricing::testing::{found, listing, rates};
+    use settings::Settings;
+    use trade::{unix_now, Goods};
+
+    const DAY: i64 = 24 * 60 * 60;
+
+    /// Three waystones: one was priced yesterday from weaker ones, one has failed and one was still waiting.
+    fn list() -> State {
+        let mut state = State::default();
+        ["Waiting", "Failed", "Priced"].iter().for_each(|name| assert!(state.add(&text(name))));
+        state.set_rates(rates());
+        let settings = state.settings.clone();
+        let old = Listing { indexed: Some(unix_now() - DAY), values: vec![(Measure::Property(0), 18)], ..listing("Ann", 2.0, "divine") };
+        let entry = &mut state.entries[0];
+        let (mut result, conditions) = found(&entry.item, [old], &rates(), &settings, 1);
+        result.found_at -= DAY;
+        entry.set_result(result, conditions, &settings);
+        entry.set_status(Status::Done);
+        state.entries[1].set_status(Status::Failed("trade answered 400".into()));
+        state
+    }
+
+    fn restarted(state: &State, settings: Settings) -> State {
+        let mut next = State::default();
+        next.settings = settings;
+        assert!(next.restore(&state.snapshot().to_json()));
+        next
+    }
+
+    #[test]
+    fn the_list_is_the_same_after_a_restart() {
+        let mut state = list();
+        state.search_again(1, Some(vec![(Measure::Property(0), 5)]));
+        state.arrange();
+        state.pick(3);
+        let next = restarted(&state, Settings::default());
+        let look = |s: &State| s.shown().iter().map(|e| (e.id, e.item.name.clone(), e.status.clone())).collect::<Vec<_>>();
+        assert_eq!(look(&next), look(&state));
+        assert_eq!((next.selected, next.rates), (Some(3), state.rates));
+        assert_eq!(next.entries[2].custom, state.entries[2].custom);
+        let [before, after] = [&state, &next].map(|s| s.entries[0].result.as_ref().unwrap());
+        assert_eq!((&after.listings, after.stage, after.total), (&before.listings, 1, Some(1)));
+        assert_eq!((next.entries[0].price_ex(), after.found_at), (state.entries[0].price_ex(), before.found_at));
+        assert_eq!(after.spec.to_json(&next.settings, false), before.spec.to_json(&state.settings, false));
+        // It is a day old, so the next press asks for it again.
+        assert!(next.entries[0].needs_search() && !next.entries[0].is_outdated());
+        assert_eq!(next.snapshot().to_json(), state.snapshot().to_json(), "nothing gets lost with every restart");
+    }
+
+    #[test]
+    fn a_stack_keeps_its_price_too() {
+        let mut state = State::default();
+        assert!(state.add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 3/10\n"));
+        let good = *state.entries[0].item.good().unwrap();
+        let traded = *Goods::fixed(&[(good.place, 10.0, 500.0)]).get(good.place).unwrap();
+        let stack = Stack { count: good.count, traded, hours: 2 };
+        let settings = state.settings.clone();
+        let result = PriceResult::exchanged(&state.entries[0].item, stack, &rates(), &settings, unix_now());
+        state.entries[0].finish(result, &settings);
+        let next = restarted(&state, settings);
+        assert_eq!((next.entries[0].price_ex(), next.entries[0].status.clone()), (Some(150.0), Status::Done));
+        assert_eq!(next.entries[0].result.as_ref().unwrap().stack.unwrap().1, stack);
+        assert!(!next.entries[0].needs_search(), "there is nothing newer yet");
+    }
+
+    #[test]
+    fn what_is_added_after_a_restart_gets_a_number_of_its_own() {
+        let mut next = restarted(&list(), Settings::default());
+        assert!(next.add(&text("New")) && next.add(&text("Priced")));
+        assert_eq!(next.entries.iter().map(|e| e.id).collect::<Vec<_>>(), [4, 3, 2, 1]);
+        assert!(next.entries[1].is_queued() && next.entries[1].result.is_some(), "the old price is shown in the meantime");
+    }
+
+    #[test]
+    fn a_price_found_with_other_conditions_stays_outdated() {
+        let mut state = list();
+        state.apply_settings(Settings { match_corrupted: !state.settings.match_corrupted, ..state.settings.clone() });
+        let outdated = state.entries[0].is_outdated();
+        let next = restarted(&state, state.settings.clone());
+        assert_eq!(next.entries[0].is_outdated(), outdated);
+        assert_eq!(restarted(&next, next.settings.clone()).entries[0].is_outdated(), outdated);
+        assert!(outdated);
+    }
+
+    #[test]
+    fn prices_of_another_league_are_asked_for_again() {
+        let next = restarted(&list(), Settings { league: "Other".into(), ..Settings::default() });
+        assert_eq!((next.rates, next.entries.len()), (None, 3));
+        assert!(next.entries.iter().all(|e| e.result.is_none()) && next.entries[0].is_queued());
+    }
+
+    #[test]
+    fn one_damaged_item_does_not_take_the_others_with_it() {
+        let mut file: Value = serde_json::from_str(&list().snapshot().to_json()).unwrap();
+        file["items"][0]["id"] = "three".into();
+        file["items"][1]["text"] = "not a waystone".into();
+        file["order"] = serde_json::json!([9, 1, 1]);
+        let mut state = State::default();
+        assert!(state.restore(&file.to_string()));
+        assert_eq!((state.entries.len(), state.shown().len(), state.selected), (1, 1, None));
+        assert!(!State::default().restore("{\"items\": [") && State::default().restore("{}"));
+    }
+}

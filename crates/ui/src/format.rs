@@ -1,7 +1,8 @@
 //! Numbers, prices and times as people read them.
 
 use item::Measure;
-use trade::Rates;
+use pricing::Price;
+use trade::{currency_names, Rates};
 
 /// At most one digit after the point, and none when it is zero.
 pub fn number(value: f64) -> String {
@@ -25,6 +26,34 @@ pub fn value(ex: f64, rates: Option<&Rates>) -> String {
         _ if ex >= 10.0 => format!("{ex:.0} ex"),
         _ => format!("{} ex", number(ex)),
     }
+}
+
+/// A number that is not rounded away: `120`, `27.3`, `0.05`.
+pub fn exact(value: f64) -> String {
+    match value {
+        10.0.. => number(value),
+        0.1.. => format!("{value:.2}").trim_end_matches('0').trim_end_matches('.').into(),
+        0.0001.. => format!("{value:.4}").trim_end_matches('0').into(),
+        _ => "<0.0001".into(),
+    }
+}
+
+/// What one thing of a stack is worth: that may be much less than an Exalted Orb.
+pub fn each(ex: f64, rates: Option<&Rates>) -> String {
+    if ex < 10.0 {
+        format!("{} ex", exact(ex))
+    } else {
+        value(ex, rates)
+    }
+}
+
+/// What the price of so many things is in another currency: Divine Orbs in Exalted Orbs and the other way round. Of
+/// those that are worth very little it tells how many are needed for an Exalted Orb.
+pub fn same(price: &Price, count: u32, rates: &Rates) -> Option<String> {
+    if count == 1 && price.ex > 0.0 && price.ex < 0.7 {
+        return Some(format!("{:.0} for 1 ex", 1.0 / price.ex));
+    }
+    price.other(rates).map(|other| format!("{} {}", other.text(), currency_names(&other.currency).0))
 }
 
 pub fn range(low: f64, high: f64, rates: Option<&Rates>) -> String {
@@ -67,10 +96,18 @@ mod tests {
     #[test]
     fn numbers_read_naturally() {
         let rates = Rates::fixed(&[("divine", 300.0)]);
+        let price = |ex, currency: &str| Price { amount: 1, exact: None, currency: currency.into(), ex, low: ex, high: ex };
+        let same = |ex, currency| same(&price(ex, currency), 1, &rates);
+        assert_eq!((same(600.0, "divine").unwrap(), same(120.0, "exalted").unwrap()), ("600 ex".into(), "0.4 div".into()));
+        assert_eq!((same(600.0, "chaos").unwrap(), same(1.0, "exalted")), ("600 ex".into(), None));
+        assert_eq!(same(0.05, "exalted").unwrap(), "20 for 1 ex");
+        assert_eq!(super::same(&price(0.05, "exalted"), 5, &rates), None, "this is the price of all of them");
         assert_eq!(
             (value(3.0, Some(&rates)), value(450.0, Some(&rates)), value(450.0, None)),
             ("3 ex".into(), "1.5 div".into(), "450 ex".into())
         );
+        assert_eq!([0.05, 0.8, 1.0, 27.34, 0.00333].map(exact), ["0.05", "0.8", "1", "27.3", "0.0033"]);
+        assert_eq!((each(0.05, None), each(600.0, Some(&rates))), ("0.05 ex".into(), "2 div".into()));
         assert_eq!(range(3.0, 3.0, None), "3 ex");
         assert_eq!(range(3.0, 12.4, None), "3 – 12 ex");
         assert_eq!(range(290.0, 600.0, Some(&rates)), "290 ex – 2 div");

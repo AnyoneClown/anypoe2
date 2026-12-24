@@ -64,7 +64,7 @@ fn agent(proxy: Option<ureq::Proxy>) -> ureq::Agent {
 }
 
 /// The user's own connection.
-pub(super) fn own_agent() -> ureq::Agent {
+pub fn own_agent() -> ureq::Agent {
     agent(None)
 }
 

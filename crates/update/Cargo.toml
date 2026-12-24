@@ -1,0 +1,16 @@
+[package]
+name = "update"
+description = "Newer versions of the program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+net.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

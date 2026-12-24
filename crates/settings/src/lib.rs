@@ -2,6 +2,7 @@
 
 mod choices;
 mod command;
+pub mod file;
 pub mod hotkey;
 mod storage;
 
@@ -212,6 +213,11 @@ impl Settings {
     /// The value from which a property takes part in the search.
     pub fn notable(&self, prop: &PropDef) -> i32 {
         self.ignore_below.get(prop.key).copied().unwrap_or(prop.notable)
+    }
+
+    /// The modifiers of this item that the player wants to be warned about.
+    pub fn dangers<'a>(&'a self, item: &'a Item) -> impl Iterator<Item = &'a str> {
+        item.mod_lines.iter().filter(|line| self.warn_mods.contains(&line.template)).map(|line| line.text.as_str())
     }
 
     /// Where the requests are sent from.

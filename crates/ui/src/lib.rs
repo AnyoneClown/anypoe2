@@ -1,4 +1,4 @@
-//! The panel: a list of waystones and tablets, the details of the selected one, and the settings.
+//! The panel: a list of items, the details of the selected one, the shop of the player, and the settings.
 //!
 //! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
 //! state is no longer locked. Each part of the panel has a file or a folder of its own.
@@ -11,6 +11,7 @@ mod list;
 mod orbs;
 mod proxies;
 mod settings_page;
+mod shop_page;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -18,10 +19,11 @@ mod title_bar;
 mod widgets;
 
 use actions::Action;
-use app::{must_be_unlocked, Desktop, LockedState, Notice, Shared, State};
+use app::{must_be_unlocked, Desktop, LockedState, Notice, Shared, State, Update};
 use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
 use settings::ThemeName;
 use settings_page::SettingsPage;
+use shop_page::ShopPage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::theme;
@@ -43,6 +45,8 @@ pub struct App {
     shared: Arc<Shared>,
     desktop: Box<dyn Desktop>,
     settings: Option<SettingsPage>,
+    /// Open instead of the list. The settings are shown over it.
+    shop: Option<ShopPage>,
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
@@ -80,6 +84,7 @@ impl App {
             shared,
             desktop: Box::new(desktop),
             settings: None,
+            shop: None,
             details: Default::default(),
             look: None,
             shown: 0,
@@ -95,6 +100,11 @@ impl App {
     pub fn open_settings(&mut self, tab: usize) {
         let state = self.shared.lock();
         self.settings = Some(SettingsPage::new(&state, tab));
+    }
+
+    /// Opens the shop, or the sales in it. For the preview example.
+    pub fn open_shop(&mut self, with_sales: bool) {
+        self.shop = Some(if with_sales { ShopPage::with_sales() } else { ShopPage::default() });
     }
 
     /// Shows the modifiers of the selected item. For the preview example.
@@ -156,6 +166,7 @@ impl eframe::App for App {
     /// The last change may still be on its way to the file.
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         let _ = self.shared.save_settings();
+        let _ = self.shared.save_list();
     }
 
     /// The colour of whatever is not painted, for example for a moment while the panel is resized.
@@ -178,6 +189,9 @@ impl App {
                 expire_notices(context, &mut state);
             }
             self.draw(context, &state, &mut actions);
+            if let Update::Loaded(setup) = &state.update {
+                actions.push(Action::Install(setup.clone()));
+            }
             schedule_repaint(context, &state, self.settings.is_some());
         }
         if needs_fonts {
@@ -200,9 +214,13 @@ impl App {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome);
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
-            title_bar(ui, state, self.settings.is_some(), actions);
+            title_bar(ui, state, self.settings.is_some(), self.shop.is_some(), actions);
         });
         if let Some(page) = &mut self.settings {
+            self.line = page.show(context, state, actions);
+            return;
+        }
+        if let Some(page) = &mut self.shop {
             self.line = page.show(context, state, actions);
             return;
         }
@@ -261,7 +279,7 @@ fn schedule_repaint(context: &egui::Context, state: &State, in_settings: bool) {
     // The Proxies tab and the hint of the footer count down too.
     if in_settings || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
         context.request_repaint_after(Duration::from_secs(1));
-    } else if !state.entries.is_empty() {
+    } else if !state.entries.is_empty() || state.shop.checked_at.is_some() {
         context.request_repaint_after(Duration::from_secs(60)); // the ages of prices and listings
     }
 }

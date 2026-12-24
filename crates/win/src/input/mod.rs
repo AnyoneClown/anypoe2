@@ -246,7 +246,7 @@ impl Input {
     fn update_tip(&mut self) {
         if !game_is_active() {
             self.tip.hide();
-        } else if self.tip.update(&self.shared) {
+        } else if self.tip.update(&self.shared, |point, id| self.prices.shows(point, id)) {
             return;
         }
         unsafe { KillTimer(self.window, TIMER_TIP) };

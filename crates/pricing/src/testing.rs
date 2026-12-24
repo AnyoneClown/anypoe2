@@ -3,14 +3,14 @@
 pub use item::testing::*;
 
 use crate::query::steps;
-use crate::{estimate, Conditions, PriceResult, QuerySpec};
+use crate::{estimate, Conditions, PriceResult, QuerySpec, Stack};
 use item::{table, Item, Measure, Values, PROPS, PROP_COUNT};
 use serde_json::Value;
 use settings::Settings;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
-use trade::{Call, Listing, Market, Rates, SearchResult, TradeError};
+use trade::{unix_now, Call, Goods, Listing, Market, Rates, SearchResult, TradeError};
 
 /// The player wants all tablets compared by these modifiers.
 pub fn wanting(mods: &[&str]) -> Settings {
@@ -32,6 +32,14 @@ pub fn priced(item: &Item, ex: Option<f64>, settings: &Settings) -> (PriceResult
     found(item, ex.map(listing), &Rates::default(), settings, 0)
 }
 
+/// A stack after so many others like it were exchanged for so many Exalted Orbs in the last hour.
+pub fn exchanged(item: &Item, given: f64, got: f64, settings: &Settings) -> (PriceResult, Conditions) {
+    let good = item.good().unwrap();
+    let traded = Goods::fixed(&[(good.place, given, got)]).get(good.place).copied().unwrap_or_default();
+    let result = PriceResult::exchanged(item, Stack { count: good.count, traded, hours: 1 }, &rates(), settings, unix_now());
+    (result, Conditions::new(item, None, settings))
+}
+
 /// The same with these listings. `stage` is the number of the search that has found them: every one after
 /// the first, which is 0, lets in weaker items.
 pub fn found(
@@ -51,7 +59,8 @@ pub fn found(
         own,
         stage,
         listings,
-        found_at: Instant::now(),
+        stack: None,
+        found_at: unix_now(),
     };
     (result, Conditions::new(item, None, settings))
 }

@@ -1,0 +1,184 @@
+//! The prices in the tab of the currency, whose cells are not known.
+
+use super::*;
+use crate::Tabs;
+
+fn omen(id: u64) -> Item {
+    Item::Known(Known { id, class: Class::Good, is_distinct: false, is_listed: false })
+}
+
+/// The settings of a player whose waystones lie in such a tab.
+fn tabs(waystones: StashTab) -> Tabs {
+    Tabs { waystones: Tab::new(waystones, false), tablets: Tab::new(StashTab::Quad, false), shop: false }
+}
+
+/// Three stacks in different parts of the tab, a cell or more from each other.
+const POINTS: [(i32, i32); 3] = [(120, 300), (175, 300), (400, 620)];
+
+fn copy(marks: &mut Marks, point: (i32, i32), item: Item) -> (bool, Placed) {
+    marks.answer_at(FULL_HD, &tabs(StashTab::Waystones), point, item)
+}
+
+fn priced() -> Marks {
+    let mut marks = Marks::default();
+    for (id, point) in (1..).zip(POINTS) {
+        assert_eq!(copy(&mut marks, point, omen(id)), (false, Placed::Over));
+    }
+    marks
+}
+
+fn hanging(marks: &Marks) -> Vec<u64> {
+    marks.loose.iter().map(|loose| loose.id).collect()
+}
+
+fn click_at(marks: &mut Marks, point: (i32, i32), ctrl: bool) {
+    marks.on_loose_click(FULL_HD, point, !ctrl);
+    marks.on_click(Layout::of(FULL_HD, marks.tab()).target(point.0, point.1), ctrl, Instant::now());
+}
+
+#[test]
+fn a_price_hangs_where_its_stack_was_copied() {
+    let mut state = State::default();
+    for name in ["Omen of Chance", "Omen of Gambling", "Omen of Resurgence"] {
+        assert!(state.add(&format!("Item Class: Omen\nRarity: Currency\n{name}\n--------\nStack Size: 2/10\n")));
+    }
+    let mut marks = priced();
+    assert!(marks.needs_keys() && marks.is_stash_shown(), "the wheel may open another tab");
+    marks.tidy(&state, Instant::now());
+    let (whole, stamps) = marks.loose_stamps(&state, FULL_HD);
+    assert_eq!(stamps.len(), 3);
+    for ((x, y), stamp) in POINTS.into_iter().zip(&stamps) {
+        let (left, top) = (whole.left + stamp.area.left, whole.top + stamp.area.top);
+        assert!((left + stamp.area.width / 2 - x).abs() <= 1, "in the middle of the cell: {left}");
+        assert!(top > y && top + stamp.area.height < y + 27, "in the lower part of the cell: {top}");
+        assert_eq!(stamp.label.amount, "…");
+    }
+    // At the edge of the tab a price is still whole.
+    copy(&mut marks, (3, 879), omen(3));
+    let (whole, stamps) = marks.loose_stamps(&state, FULL_HD);
+    let last = stamps.last().unwrap().area;
+    assert!(last.left == 0 && last.top + last.height <= whole.height);
+    marks.set_hidden(true);
+    assert!(marks.loose_stamps(&state, FULL_HD).1.is_empty());
+    marks.set_hidden(false);
+    state.clear();
+    assert!(marks.loose_stamps(&state, FULL_HD).1.is_empty(), "the items were removed from the list");
+    marks.tidy(&state, Instant::now());
+    assert_eq!(hanging(&marks).len(), 4, "but they may come back");
+}
+
+#[test]
+fn the_same_stack_never_has_two_prices() {
+    let mut marks = priced();
+    let near = (POINTS[0].0 + 12, POINTS[0].1 - 9);
+    assert_eq!(copy(&mut marks, near, omen(1)), (true, Placed::Over), "its price was there already");
+    assert_eq!(hanging(&marks), [2, 3, 1]);
+    // It has become smaller since then.
+    assert_eq!(copy(&mut marks, POINTS[0], omen(4)), (false, Placed::Over));
+    assert_eq!(hanging(&marks), [2, 3, 4]);
+}
+
+#[test]
+fn a_stack_that_is_taken_loses_its_price() {
+    for is_right in [false, true] {
+        let mut marks = priced();
+        marks.on_loose_click(FULL_HD, (POINTS[1].0 + 5, POINTS[1].1 + 5), !is_right);
+        assert_eq!(hanging(&marks), [1, 3]);
+    }
+    let mut marks = priced();
+    click_at(&mut marks, POINTS[2], true);
+    assert_eq!(hanging(&marks), [1, 2]);
+    // What is sent away elsewhere changes nothing here, but a plain click may press a button of the tab.
+    click_at(&mut marks, (300, 500), true);
+    assert_eq!(hanging(&marks), [1, 2]);
+    click_at(&mut marks, (300, 500), false);
+    assert!(hanging(&marks).is_empty());
+}
+
+#[test]
+fn whatever_may_show_something_else_takes_the_prices_away() {
+    let now = Instant::now();
+    type Way = (&'static str, fn(&mut Marks));
+    let ways: [Way; 9] = [
+        ("Escape", |marks| marks.on_keys(ESCAPE)),
+        ("the inventory key", |marks| marks.on_keys(INVENTORY)),
+        ("walking", |marks| marks.on_keys(WALK)),
+        ("an arrow", |marks| marks.on_keys(ARROW)),
+        ("the wheel with Ctrl", |marks| marks.on_wheel(Target::Nothing, true)),
+        ("the name of a tab", |marks| click_at(marks, (300, 110), false)),
+        ("its name with Ctrl", |marks| click_at(marks, (300, 110), true)),
+        ("the list of the tabs", |marks| click_at(marks, (700, 400), false)),
+        ("the world", |marks| click_at(marks, (1000, 500), false)),
+    ];
+    for (name, way) in ways {
+        let mut marks = priced();
+        way(&mut marks);
+        assert!(hanging(&marks).is_empty(), "{name}");
+        marks.tidy(&State::default(), now);
+    }
+    // Neither a search nor the wheel over the stacks opens another tab.
+    let mut marks = priced();
+    marks.on_keys(SEARCH);
+    marks.on_keys(ARROW);
+    marks.on_click(Target::Search, false, now);
+    marks.on_wheel(Target::Nothing, false);
+    assert_eq!(hanging(&marks), [1, 2, 3]);
+}
+
+#[test]
+fn another_tab_is_noticed_by_what_lies_there() {
+    let middle = middle(Tab::new(StashTab::Waystones, false), (3, 3));
+    let mut marks = priced();
+    assert_eq!(copy(&mut marks, middle, Item::Known(waystone(9))).1, Placed::Over);
+    assert_eq!((hanging(&marks), entries(&marks)), (vec![], vec![(3, 9)]));
+    // And the other way round: the tab of the waystones holds no currency.
+    copy(&mut marks, POINTS[0], omen(1));
+    assert_eq!((hanging(&marks), marks.stash), (vec![1], Stash::Goods));
+    // The click on this omen says nothing about the waystones, and they get their prices back.
+    click_at(&mut marks, middle, true);
+    copy(&mut marks, middle, Item::Known(waystone(9)));
+    assert_eq!((hanging(&marks), entries(&marks)), (vec![], vec![(3, 9)]));
+
+    let mut marks = priced();
+    copy(&mut marks, POINTS[0], Item::Other);
+    assert!(hanging(&marks).is_empty(), "it is no currency");
+}
+
+#[test]
+fn waystones_and_currency_may_lie_in_one_normal_tab() {
+    let tabs = tabs(StashTab::Normal);
+    let at = |column| middle(tabs.waystones, (column, 4));
+    let mut marks = Marks::default();
+    marks.answer_at(FULL_HD, &tabs, at(1), Item::Known(waystone(1)));
+    assert_eq!(marks.answer_at(FULL_HD, &tabs, at(3), omen(2)), (false, Placed::Over));
+    marks.answer_at(FULL_HD, &tabs, at(5), Item::Known(waystone(3)));
+    assert_eq!((entries(&marks), hanging(&marks)), (vec![(1, 1), (5, 3)], vec![2]));
+    // An omen cannot lie where a waystone does.
+    marks.answer_at(FULL_HD, &tabs, at(1), omen(4));
+    assert_eq!((entries(&marks), hanging(&marks)), (vec![], vec![4]));
+}
+
+#[test]
+fn what_is_sent_to_the_stash_may_join_a_stack() {
+    let now = Instant::now();
+    let mut marks = priced();
+    put(&mut marks, (3, 0), 7);
+    click(&mut marks, (3, 0), true, now);
+    assert_eq!(hanging(&marks), [1, 2, 3], "a waystone joins nothing");
+    click(&mut marks, (4, 0), false, now);
+    assert_eq!(hanging(&marks), [1, 2, 3]);
+    click(&mut marks, (5, 0), true, now);
+    assert!(hanging(&marks).is_empty(), "nobody knows what it was");
+}
+
+#[test]
+fn a_stack_outside_the_stash_has_no_price_over_it() {
+    let mut marks = Marks::default();
+    for point in [(1000, 500), (700, 400), (300, 100), (300, 900)] {
+        assert_eq!(copy(&mut marks, point, omen(1)), (false, Placed::Nowhere), "{point:?}");
+    }
+    assert!(!marks.needs_keys());
+    let cell = Layout::of(FULL_HD, Tab::GOODS).grid(Container::Inventory).unwrap().whole();
+    assert_eq!(copy(&mut marks, (cell.left + 5, cell.top + 5), omen(1)), (false, Placed::Over));
+    assert_eq!((hanging(&marks).len(), marks.board.marks.len()), (0, 1), "in the inventory it has a cell");
+}

@@ -1,17 +1,20 @@
-//! The list of waystones and tablets and what stands above it.
+//! The list of items and what stands above it.
 
 use super::theme::{rarity_color, regular, semibold, theme};
-use super::widgets::{confidence_bars, elided, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND};
+use super::widgets::{
+    confidence_bars, elided, good_tile, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND,
+};
 use super::{format, orbs, Action, SIDE};
 use app::{plural, Entry, State, Status};
 use eframe::egui::style::ScrollAnimation;
 use eframe::egui::{
-    pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui, Vec2,
+    pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui,
+    Vec2,
 };
 use item::{table, Item, Kind, Measure, PROPS};
 use pricing::Confidence;
 use settings::Settings;
-use std::collections::BTreeSet;
+use trade::currency_names;
 
 const ROW_HEIGHT: f32 = 54.0;
 const COMPACT_HEIGHT: f32 = 32.0;
@@ -81,7 +84,7 @@ pub fn empty(ui: &mut Ui, state: &State) {
         ui.add_space(10.0);
         ui.label(RichText::new("Nothing to price yet").font(semibold(20.0)).color(t.text));
         ui.add_space(2.0);
-        note(ui, "One press adds one waystone or one tablet.", t.dim);
+        note(ui, "One press adds one waystone, tablet or stack of currency.", t.dim);
         ui.add_space(18.0);
         for (hotkey, what) in
             [(&state.settings.hotkey_add, "price the item under the cursor"), (&state.settings.hotkey_toggle, "show or hide this panel")]
@@ -160,16 +163,7 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
     let bar = Rect::from_min_size(rect.min + vec2(5.0, 7.0), vec2(3.0, rect.height() - 14.0));
     p.rect_filled(bar, 1, rarity.gamma_multiply(0.85));
 
-    let badge = Rect::from_center_size(pos2(rect.left() + 33.0, rect.center().y), vec2(36.0, 22.0));
-    match &item.kind {
-        Kind::Waystone(stone) => {
-            p.rect_filled(badge, 4, t.inset);
-            p.text(badge.center(), Align2::CENTER_CENTER, format!("T{}", stone.tier), semibold(13.0), t.text);
-        }
-        Kind::Tablet(tablet) => {
-            tablet_tile(p, Rect::from_center_size(badge.center(), Vec2::splat(if compact { 28.0 } else { 40.0 })), tablet)
-        }
-    }
+    let badge_right = badge(p, item, pos2(rect.left() + 33.0, rect.center().y), compact);
 
     let right = rect.right() - 12.0;
     let (price_left, below_left) = price_column(ui, entry, state, rect.with_max_x(right), compact);
@@ -180,9 +174,9 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
     }
     let (price_left, below_left) = (price_left.min(right - PRICE_WIDTH), below_left.min(right - RANGE_WIDTH));
 
-    let left = badge.right() + 10.0;
+    let left = badge_right + 10.0;
     let mut right = price_left - 12.0;
-    let dangers = dangers(item, &state.settings.warn_mods);
+    let dangers: Vec<&str> = state.settings.dangers(item).collect();
     if !dangers.is_empty() {
         let center = if compact { pos2(right - 5.0, rect.center().y) } else { pos2(left + 5.0, rect.bottom() - 16.5) };
         icon(ui.painter(), Icon::Warning, center, 5.5, t.bad);
@@ -202,14 +196,37 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
         let name = put(p, pos2(left, rect.center().y), Align2::LEFT_CENTER, name);
         // Many tablets have the same name, unlike waystones.
         if item.tablet().is_some() {
-            stats(ui, item, pos2(name.right() + 10.0, name.bottom() - 1.0), right - name.right() - 10.0);
+            stats(ui, entry, state, pos2(name.right() + 10.0, name.bottom() - 1.0), right - name.right() - 10.0);
         }
         return response;
     }
     put(p, pos2(left, rect.top() + 8.0), Align2::LEFT_TOP, name);
     let indent = if dangers.is_empty() { 0.0 } else { 15.0 };
-    stats(ui, item, pos2(left + indent, rect.bottom() - 9.0), below_left - 12.0 - left - indent);
+    stats(ui, entry, state, pos2(left + indent, rect.bottom() - 9.0), below_left - 12.0 - left - indent);
     response
+}
+
+/// The tier of a waystone, or the picture of anything else. Returns where it ends.
+pub(super) fn badge(p: &Painter, item: &Item, center: Pos2, compact: bool) -> f32 {
+    let badge = Rect::from_center_size(center, vec2(36.0, 22.0));
+    let tile = Rect::from_center_size(center, Vec2::splat(if compact { 28.0 } else { 40.0 }));
+    match &item.kind {
+        Kind::Waystone(stone) => {
+            p.rect_filled(badge, 4, theme().inset);
+            p.text(center, Align2::CENTER_CENTER, format!("T{}", stone.tier), semibold(13.0), theme().text);
+        }
+        Kind::Tablet(tablet) => tablet_tile(p, tile, tablet),
+        Kind::Good(good) => good_tile(p, tile, good),
+    }
+    badge.right()
+}
+
+/// What is said about how many there are: `340`, and the price of one when it is known.
+fn count(entry: &Entry, state: &State) -> Option<[String; 2]> {
+    let count = entry.item.good()?.count;
+    let one = entry.result.as_ref().and_then(|result| result.one(state.rates.as_ref()?, &state.settings));
+    let one = one.filter(|_| count > 1).map(|one| format!(" × {} {}", one.text(), currency_names(&one.currency).0));
+    Some([count.to_string(), one.unwrap_or_else(|| " in the stack".into())])
 }
 
 /// Returns the left edges of the upper and the lower line.
@@ -227,6 +244,7 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
             Status::Pending => say("Queued", t.faint),
             Status::Working => say("Searching…", t.dim),
             Status::Failed(_) => say("Failed", t.bad),
+            Status::Done if entry.item.good().is_some() => say("Not exchanged", t.dim),
             Status::Done => say("No listings", t.dim),
         };
     };
@@ -236,7 +254,7 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
     let y = if compact { middle } else { area.top() + 19.0 };
     // One line has no place for the words "Likely more".
     let sign = if compact && result.estimate.from_weaker { "~" } else { "" };
-    let amount = format!("{sign}{}", suggested.amount);
+    let amount = format!("{sign}{}", suggested.text());
     let main = price(p, pos2(right, y), Align2::RIGHT_CENTER, 17.0, &amount, &suggested.currency, ink);
     confidence_bars(
         p,
@@ -254,13 +272,19 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
         Status::Done if !fresh => ("Outdated".into(), t.warn),
         // This is the price of weaker ones.
         Status::Done if result.estimate.from_weaker => ("Likely more".into(), t.warn),
+        Status::Done if result.stack.is_some() => {
+            let count = entry.item.good().map_or(1, |good| good.count);
+            let same = format::same(suggested, count, &state.rates.unwrap_or_default());
+            (same.map(|same| format!("≈ {same}")).unwrap_or_default(), t.faint)
+        }
         Status::Done => (format::range(suggested.low, suggested.high, state.rates.as_ref()), t.faint),
     };
     let below = p.text(pos2(right, area.bottom() - 9.0), Align2::RIGHT_BOTTOM, text, regular(12.0), color);
     (left, below.left())
 }
 
-fn stats(ui: &Ui, item: &Item, left_bottom: Pos2, width: f32) {
+fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
+    let item = &entry.item;
     let t = theme();
     let p = ui.painter();
     let values: Vec<(String, String)> = item
@@ -285,31 +309,12 @@ fn stats(ui: &Ui, item: &Item, left_bottom: Pos2, width: f32) {
     if item.corrupted {
         parts.push(("Corrupted", t.bad));
     }
+    let count = count(entry, state);
+    if let Some([count, each]) = &count {
+        parts.extend([(count.as_str(), t.dim), (each.as_str(), t.faint)]);
+    }
     if parts.is_empty() {
         parts.push(("No bonuses", t.faint));
     }
     put(p, left_bottom, Align2::LEFT_BOTTOM, pieces(p, regular(12.0), &parts, width));
-}
-
-/// The modifiers of the item that the player wants to be warned about.
-fn dangers<'a>(item: &'a Item, warn_mods: &BTreeSet<String>) -> Vec<&'a str> {
-    item.mod_lines.iter().filter(|m| warn_mods.contains(&m.template)).map(|m| m.text.as_str()).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn stone(name: &str, tier: i32) -> String {
-        format!("Item Class: Waystones\nRarity: Rare\n{name}\nWaystone (Tier {tier})\n--------\nPack Size: +20%\n--------\n{{ Prefix Modifier }}\nMonsters are {tier}% Armoured\n")
-    }
-
-    #[test]
-    fn a_warning_covers_every_roll_of_the_modifier() {
-        let mut state = State::default();
-        state.add(&stone("A", 14));
-        let warn = BTreeSet::from(["Monsters are #% Armoured".to_string()]);
-        assert_eq!(dangers(&state.entries[0].item, &warn), ["Monsters are 14% Armoured"]);
-        assert!(dangers(&state.entries[0].item, &BTreeSet::new()).is_empty());
-    }
 }

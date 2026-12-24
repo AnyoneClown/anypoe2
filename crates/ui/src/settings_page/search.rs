@@ -47,7 +47,7 @@ impl SettingsPage {
         choice(ui, "status", &mut d.listing_status, 260.0);
         field(ui, "Listed within", "");
         choice(ui, "within", &mut d.listed_within, 260.0);
-        field(ui, "Your account", "So that your own listings do not affect the price. May be left empty.");
+        field(ui, "Your account", "So that your own listings do not affect the price, and for the check of your shop. May be left empty.");
         text_field(ui, &mut d.account, "Name#1234");
 
         section(ui, "What counts as similar");

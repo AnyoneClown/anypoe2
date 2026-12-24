@@ -67,12 +67,14 @@ impl Marks {
     }
 
     pub(super) fn lose_page(&mut self) {
+        self.loose.clear();
         if self.stash != Stash::Closed {
             self.stash = Stash::Unknown;
         }
     }
 
     fn close_stash(&mut self) {
+        self.loose.clear();
         self.doubtful.clear();
         self.trail.clear();
         (self.stash, self.dialog) = (Stash::Closed, None);
@@ -91,6 +93,7 @@ impl Marks {
     fn on_stash_click(&mut self, cell: Cell, ctrl: bool) {
         match self.stash {
             Stash::Page(page) => self.board.remove_from_page(page, cell),
+            Stash::Goods => {}
             _ => self.on_unknown_click(self.tab, cell, ctrl),
         }
     }
@@ -98,7 +101,7 @@ impl Marks {
     /// A click in a cell of the stash that may show this tab, or another one, or be closed.
     pub fn on_unknown_click(&mut self, tab: Tab, cell: Cell, ctrl: bool) {
         match self.stash {
-            Stash::Page(_) => {}
+            Stash::Page(_) | Stash::Goods => {}
             // This may be a step in the world.
             Stash::Closed if !ctrl => self.doubtful.push((tab, cell)),
             // Nobody knows in which tab this was, and no price is better than a wrong one.
@@ -112,6 +115,9 @@ impl Marks {
         // the stash asks for no price, and one of the shop does.
         if ctrl && (self.tab.in_shop || !self.is_stash_shown()) {
             self.dialog = Some(now);
+        }
+        if ctrl {
+            self.on_sent_to_stash(cell);
         }
         if !self.board.has(Place::Inventory, cell) {
             return;

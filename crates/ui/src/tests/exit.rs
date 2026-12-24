@@ -93,3 +93,23 @@ fn an_open_page_of_settings_is_not_saved_at_the_end() {
     close(&mut screen);
     assert!(file.lock().unwrap().as_ref().is_none_or(|settings| settings.scale == 100));
 }
+
+#[test]
+fn the_list_is_written_once_and_only_when_it_is_different() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let file = written.clone();
+    screen.app.shared.save_list_with(move |text| {
+        file.lock().unwrap().push(text.to_string());
+        Ok(())
+    });
+    close(&mut screen);
+    close(&mut screen);
+    screen.state().notify("Something that is not in the list");
+    close(&mut screen);
+    assert_eq!(written.lock().unwrap().len(), 1);
+    screen.state().remove(1);
+    close(&mut screen);
+    let written = written.lock().unwrap();
+    assert!(written.len() == 2 && written[0].contains("First Stone") && !written[1].contains("First Stone"));
+}

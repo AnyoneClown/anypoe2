@@ -90,7 +90,7 @@ pub fn base(currency: &str) -> &str {
         "regal-orb" => "regal",
         "orb-of-augmentation" => "aug",
         "orb-of-transmutation" => "transmute",
-        other => other,
+        _ => currency, // a better rune or essence looks different
     }
 }
 

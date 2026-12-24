@@ -18,6 +18,7 @@ pictures.workspace = true
 pricing.workspace = true
 settings.workspace = true
 trade.workspace = true
+update.workspace = true
 eframe.workspace = true
 
 [dev-dependencies]

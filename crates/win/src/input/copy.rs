@@ -6,6 +6,7 @@ use super::{Input, TIMER_COPY};
 use crate::game::{cursor, find_game, game_is_active};
 use crate::{clipboard, panel};
 use app::Before;
+use item::Class;
 use marks::{reply, Answer, Item, Known, Outcome, Placed, Point, Reply, Tip};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND};
@@ -109,7 +110,7 @@ impl Input {
             }
             Outcome::Nothing => return self.say("Nothing copied", point),
             Outcome::Unclear => return self.say("Too fast, press again", point),
-            Outcome::Item(Item::Other) => return self.say("Not a waystone or a tablet", point),
+            Outcome::Item(Item::Other) => return self.say("Nothing that can be priced", point),
             Outcome::Item(Item::Unread) => return self.say("The clipboard is busy, press again", point),
         };
         if placed == Placed::WrongTab && !self.warned_about_tab {
@@ -121,8 +122,10 @@ impl Input {
             );
             self.shared.changed();
         }
-        if placed != Placed::Over {
-            self.show_tip(Tip::price(point, known.id, Instant::now()));
+        // Over a stack there is room only for the price of all of it, and the card tells what one is worth.
+        let is_marked = placed == Placed::Over;
+        if !is_marked || known.class == Class::Good {
+            self.show_tip(Tip::price(point, known.id, is_marked, Instant::now()));
         }
         let before = self.added.filter(|added| added.id == known.id).map_or(Before::New, |added| added.before);
         let is_stuck = self.shared.lock().is_stuck();

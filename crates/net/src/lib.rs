@@ -19,7 +19,7 @@ pub use percent::encode;
 pub use place::Place;
 pub use proxy::{read_sources, Source};
 pub use ratelimit::Usage;
-pub use route::{Address, Kind};
+pub use route::{own_agent, Address, Kind};
 pub use routes::{Check, Routes, Server, MOST_PROXIES, TOO_MANY};
 
 use std::time::Instant;

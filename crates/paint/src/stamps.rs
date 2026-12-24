@@ -5,6 +5,7 @@
 //! When a price arrives, all the others in the same window are still the same. So every cell is drawn
 //! once, kept, and only copied to its place after that; see [`StampPainter`].
 
+use crate::card::{plate, rounded};
 use crate::{Theme, THEMES};
 use ab_glyph::{point, Font, FontRef, Glyph, PxScale, ScaleFont};
 use epaint::{Color32, ColorImage};
@@ -23,6 +24,8 @@ const KEPT_FOR: u32 = 8;
 pub struct Picture {
     pub width: i32,
     pub height: i32,
+    /// How much of every side is only a shadow.
+    pub margin: i32,
     pub pixels: Vec<u32>,
 }
 
@@ -41,8 +44,13 @@ fn over(below: u32, color: u32) -> u32 {
 }
 
 impl Picture {
+    /// With so much more on every side, for the shadow.
+    pub(crate) fn with_margin(width: i32, height: i32, margin: i32) -> Self {
+        Self { margin, ..Self::new(width + 2 * margin, height + 2 * margin) }
+    }
+
     fn new(width: i32, height: i32) -> Self {
-        Self { width, height, pixels: vec![0; (width.max(0) * height.max(0)) as usize] }
+        Self { width, height, margin: 0, pixels: vec![0; (width.max(0) * height.max(0)) as usize] }
     }
 
     /// The part of a row between two columns, as far as it is inside the picture.
@@ -55,7 +63,7 @@ impl Picture {
         &mut self.pixels[start + left as usize..start + right.max(left) as usize]
     }
 
-    fn blend(&mut self, x: i32, y: i32, color: Color32, coverage: f32) {
+    pub(crate) fn blend(&mut self, x: i32, y: i32, color: Color32, coverage: f32) {
         if coverage <= 0.0 {
             return;
         }
@@ -70,7 +78,7 @@ impl Picture {
     }
 
     /// From the left top corner up to, but not including, the right bottom one.
-    fn fill(&mut self, [left, top, right, bottom]: [i32; 4], color: Color32) {
+    pub(crate) fn fill(&mut self, [left, top, right, bottom]: [i32; 4], color: Color32) {
         let color = packed(color);
         for y in top..bottom {
             self.row(y, left, right).iter_mut().for_each(|pixel| *pixel = over(*pixel, color));
@@ -84,7 +92,37 @@ impl Picture {
         self.fill([right - width, top + width, right, bottom - width], color);
     }
 
-    fn put(&mut self, other: &Picture, left: i32, top: i32) {
+    /// Fills whatever `is_inside` says is inside, up to this far from the point. It is asked about places given in
+    /// units of `r` around the point.
+    pub(crate) fn shape(&mut self, (x, y): (f32, f32), r: f32, reach: f32, color: Color32, is_inside: impl Fn(f32, f32) -> bool) {
+        const PARTS: i32 = 4;
+        let around = |middle: f32| (middle - r * reach).floor() as i32..(middle + r * reach).ceil() as i32;
+        for row in around(y) {
+            for column in around(x) {
+                let at = |pixel: i32, part: i32, middle: f32| (pixel as f32 + (part as f32 + 0.5) / PARTS as f32 - middle) / r;
+                let parts = (0..PARTS * PARTS).filter(|i| is_inside(at(column, i % PARTS, x), at(row, i / PARTS, y))).count();
+                self.blend(column, row, color, parts as f32 / (PARTS * PARTS) as f32);
+            }
+        }
+    }
+
+    /// A triangle with an exclamation mark, about `2 * r` pixels in size. A dark edge sets it off from a bright icon.
+    fn warning(&mut self, center: (f32, f32), r: f32, t: &Theme) {
+        let triangle = |x: f32, y: f32| y < 0.8 && x.abs() < (y + 0.95) * 0.57;
+        self.shape(center, r, 1.4, t.chrome, |x, y| triangle(x / 1.38, (y - 0.03) / 1.38));
+        self.shape(center, r, 1.0, t.bad, triangle);
+        self.shape(center, r, 1.0, t.chrome, |x, y| x.abs() < 0.12 && ((-0.35..0.25).contains(&y) || (0.4..0.63).contains(&y)));
+    }
+
+    fn write(&mut self, weight: Weight, glyphs: impl IntoIterator<Item = Glyph>, ink: Color32) {
+        for glyph in glyphs {
+            let Some(outline) = font(weight).outline_glyph(glyph) else { continue };
+            let corner = outline.px_bounds().min;
+            outline.draw(|x, y, coverage| self.blend(corner.x as i32 + x as i32, corner.y as i32 + y as i32, ink, coverage));
+        }
+    }
+
+    pub(crate) fn put(&mut self, other: &Picture, left: i32, top: i32) {
         for (y, line) in (top..).zip(other.pixels.chunks_exact(other.width.max(1) as usize)) {
             // What sticks out on the left does not fit into the row.
             let line = &line[(-left).clamp(0, other.width) as usize..];
@@ -95,7 +133,7 @@ impl Picture {
 
 /// A picture with another size. Every pixel is the average of those it covers, or small pictures
 /// would look ragged.
-fn scaled(image: &ColorImage, side: i32) -> Picture {
+pub(crate) fn scaled(image: &ColorImage, side: i32) -> Picture {
     // Which pixels of the original one pixel covers, and how much of each.
     let covered = |size: usize| -> Vec<Vec<(usize, f32)>> {
         let step = size as f32 / side as f32;
@@ -126,14 +164,21 @@ fn scaled(image: &ColorImage, side: i32) -> Picture {
     picture
 }
 
-fn font() -> &'static FontRef<'static> {
-    static FONT: OnceLock<FontRef<'static>> = OnceLock::new();
-    FONT.get_or_init(|| FontRef::try_from_slice(crate::SEMIBOLD).expect("the font is a part of the program"))
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Weight {
+    Regular,
+    Semibold,
+}
+
+fn font(weight: Weight) -> &'static FontRef<'static> {
+    static FONTS: OnceLock<[FontRef<'static>; 2]> = OnceLock::new();
+    let read = |font| FontRef::try_from_slice(font).expect("the font is a part of the program");
+    &FONTS.get_or_init(|| [read(crate::REGULAR), read(crate::SEMIBOLD)])[weight as usize]
 }
 
 /// The letters from `x` on, and where the next one would stand.
-fn letters(text: &str, size: f32, mut x: f32, baseline: f32) -> (Vec<Glyph>, f32) {
-    let font = font();
+fn letters(weight: Weight, text: &str, size: f32, mut x: f32, baseline: f32) -> (Vec<Glyph>, f32) {
+    let font = font(weight);
     // Font sizes are measured in ems, but the library counts the full height of a line.
     let scale = PxScale::from(size * font.height_unscaled() / font.units_per_em().unwrap_or(1000.0));
     let scaled = font.as_scaled(scale);
@@ -147,6 +192,17 @@ fn letters(text: &str, size: f32, mut x: f32, baseline: f32) -> (Vec<Glyph>, f32
         x += scaled.h_advance(id);
     }
     (glyphs, x)
+}
+
+/// Writes a text from a point of its lower line on, and returns where the next letter would stand.
+pub(crate) fn write(picture: &mut Picture, weight: Weight, text: &str, size: f32, (x, baseline): (f32, f32), ink: Color32) -> f32 {
+    let (glyphs, end) = letters(weight, text, size, x, baseline);
+    picture.write(weight, glyphs, ink);
+    end
+}
+
+pub(crate) fn width(weight: Weight, text: &str, size: f32) -> f32 {
+    letters(weight, text, size, 0.0, 0.0).1
 }
 
 /// One cell as it looks with one price.
@@ -217,6 +273,28 @@ fn copy(canvas: &mut [u32], width: i32, stamp: &Stamp, cell: &Picture) {
     }
 }
 
+/// Draws the prices of the tab of the currency. There the cells are not known, so a price hangs on a small plate in
+/// the middle of its place. There are few of them, so none is kept.
+pub fn draw_loose(canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) {
+    let (t, mut orbs) = (named(theme), HashMap::new());
+    let height = canvas.len() as i32 / width.max(1);
+    let mut whole = Picture::new(width, height);
+    for stamp in stamps {
+        let line = Line::of(&stamp.label);
+        let size = stamp.area.height as f32;
+        let big = size * 0.62;
+        let wide = (line.width(big) + size * 0.5).max(size * 1.4).min(stamp.area.width as f32).round();
+        let mut picture = Picture::new(wide as i32, stamp.area.height);
+        let edge = (size / 24.0).round().max(1.0);
+        rounded(&mut picture, [0.0, 0.0, wide, size], size * 0.2, 0.0, t.line);
+        rounded(&mut picture, [edge, edge, wide - edge, size - edge], size * 0.2 - edge, 0.0, t.chrome);
+        let baseline = (size * 0.5 + big * 0.36).round();
+        line.draw(&mut picture, (wide - line.width(big)) / 2.0, baseline, big, t, &mut orbs);
+        whole.put(&picture, stamp.area.left + (stamp.area.width - picture.width) / 2, stamp.area.top);
+    }
+    canvas.copy_from_slice(&whole.pixels);
+}
+
 /// The same for a picture that is needed only once.
 pub fn draw(width: i32, height: i32, stamps: &[Stamp], theme: ThemeName) -> Picture {
     let mut picture = Picture::new(width, height);
@@ -231,18 +309,22 @@ pub fn draw_tip(label: &Label, height: i32, theme: ThemeName) -> Picture {
     let line = Line::of(label);
     let size = height as f32;
     let big = size * 0.5;
+    // The sign is there from the start, so it does not change the size later either.
+    let sign = if label.danger { size * 0.6 } else { 0.0 };
     let wide = line.width(big);
-    let width = (wide + size * 0.8).max(size * 2.8).ceil() as i32;
-    let mut picture = Picture::new(width, height);
-    let whole = [0, 0, width, height];
-    picture.fill(whole, t.chrome.gamma_multiply(0.95));
-    picture.frame(whole, ((size * 0.05).round() as i32).max(1), tone(label, t));
+    let width = ((wide + size * 0.8).max(size * 2.8) + sign).ceil();
+    let (mut picture, _) = plate(width as i32, height, size / 40.0, t);
+    let corner = picture.margin as f32;
+    if label.danger {
+        picture.warning((corner + size * 0.6, corner + size * 0.5), size * 0.24, t);
+    }
     // The middle of the capital letters is the middle of the plate.
-    line.draw(&mut picture, (width as f32 - wide) / 2.0, (size * 0.5 + big * 0.36).round(), big, t, &mut HashMap::new());
+    let baseline = (corner + size * 0.5 + big * 0.36).round();
+    line.draw(&mut picture, corner + sign + (width - sign - wide) / 2.0, baseline, big, t, &mut HashMap::new());
     picture
 }
 
-fn named(name: ThemeName) -> &'static Theme {
+pub(crate) fn named(name: ThemeName) -> &'static Theme {
     THEMES.iter().find(|t| t.name == name).unwrap_or(&THEMES[0])
 }
 
@@ -285,12 +367,15 @@ impl<'a> Line<'a> {
 
     fn width(&self, big: f32) -> f32 {
         let orb = if self.orb.is_some() { big * (Self::GAP + Self::ORB) } else { 0.0 };
-        letters(&self.label.amount, big, 0.0, 0.0).1 + self.before_unit(big) + letters(self.unit, big * Self::UNIT, 0.0, 0.0).1 + orb
+        letters(Weight::Semibold, &self.label.amount, big, 0.0, 0.0).1
+            + self.before_unit(big)
+            + letters(Weight::Semibold, self.unit, big * Self::UNIT, 0.0, 0.0).1
+            + orb
     }
 
     fn draw(&self, picture: &mut Picture, x: f32, baseline: f32, big: f32, t: &Theme, orbs: &mut HashMap<(String, i32), Picture>) {
-        let (amount, end) = letters(&self.label.amount, big, x, baseline);
-        let (unit, end) = letters(self.unit, big * Self::UNIT, end + self.before_unit(big), baseline);
+        let (amount, end) = letters(Weight::Semibold, &self.label.amount, big, x, baseline);
+        let (unit, end) = letters(Weight::Semibold, self.unit, big * Self::UNIT, end + self.before_unit(big), baseline);
         if let Some(orb) = &self.orb {
             // Its middle is at the middle of the digits.
             let (side, middle) = (big * Self::ORB, baseline - big * 0.35);
@@ -300,11 +385,7 @@ impl<'a> Line<'a> {
         }
         // Mixing the two up would be expensive, so Divine Orbs stand out.
         let ink = if self.label.currency == "divine" { t.accent } else { t.text };
-        for glyph in amount.into_iter().chain(unit) {
-            let Some(outline) = font().outline_glyph(glyph) else { continue };
-            let corner = outline.px_bounds().min;
-            outline.draw(|x, y, coverage| picture.blend(corner.x as i32 + x as i32, corner.y as i32 + y as i32, ink, coverage));
-        }
+        picture.write(Weight::Semibold, amount.into_iter().chain(unit), ink);
     }
 }
 
@@ -330,6 +411,12 @@ fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture
     let x = (left + right) as f32 / 2.0 - wanted * shrink / 2.0;
     let baseline = (bottom as f32 - edge as f32 - size * 0.09).round();
     line.draw(&mut picture, x, baseline, big * shrink, t, orbs);
+    if label.danger {
+        // In the corner, so that the item stays visible.
+        let r = size * 0.15;
+        let inside = edge as f32 + r * 1.3;
+        picture.warning((left as f32 + inside, top as f32 + inside), r, t);
+    }
     picture
 }
 
@@ -340,7 +427,7 @@ mod tests {
     use trade::Icon;
 
     fn stamp(amount: &str, currency: &str, left: i32, cell: i32) -> Stamp {
-        let label = Label { amount: amount.into(), currency: currency.into(), tone: Tone::Sure };
+        let label = Label { amount: amount.into(), currency: currency.into(), tone: Tone::Sure, ..Label::default() };
         Stamp { area: Area { left, top: 0, width: cell, height: cell }, label, taken: false }
     }
 
@@ -389,11 +476,12 @@ mod tests {
         pictures::set_pictures(vec![red()]);
         for height in [30, 40, 60] {
             let plate = |text: &str, currency: &str, tone| {
-                let label = Label { amount: text.into(), currency: currency.into(), tone };
+                let label = Label { amount: text.into(), currency: currency.into(), tone, ..Label::default() };
                 let picture = draw_tip(&label, height, ThemeName::Ember);
-                assert_eq!((picture.height, picture.pixels.len()), (height, (picture.width * height) as usize));
+                assert_eq!(picture.height - 2 * picture.margin, height);
+                assert_eq!(picture.pixels.len(), (picture.width * picture.height) as usize);
                 // Windows adds the colours to the background, so none may be larger than the alpha.
-                assert!(picture.pixels.iter().all(|p| p >> 24 > 0xf0 && (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
+                assert!(picture.pixels.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
                 picture
             };
             let waiting = plate("…", "", Tone::Waiting).width;
@@ -403,12 +491,31 @@ mod tests {
             // Whatever is written, there is space on both sides of it.
             for (text, currency) in [("Not a waystone or a tablet", ""), ("~1250", "red"), ("99", "perfect-chaos-orb")] {
                 let picture = plate(text, currency, Tone::Unsure);
-                let paper = picture.pixels[(picture.width * 3 + 3) as usize];
-                let is_empty = |x: i32| (3..height - 3).all(|y| picture.pixels[(y * picture.width + x) as usize] == paper);
+                let (width, edge) = (picture.width - 2 * picture.margin, picture.margin);
+                let at = |x: i32, y: i32| picture.pixels[((y + edge) * picture.width + x + edge) as usize];
+                // The corners are round, so the paper is looked for in the middle.
+                let is_empty = |x: i32| (height / 4..height * 3 / 4).all(|y| at(x, y) == at(3, height / 2));
                 let margin = (height as f32 * 0.35) as i32;
-                assert!((3..margin).all(|x| is_empty(x) && is_empty(picture.width - 1 - x)), "{text} at {height}");
-                assert!(!(margin..picture.width - margin).all(is_empty));
+                assert!((3..margin).all(|x| is_empty(x) && is_empty(width - 1 - x)), "{text} at {height}");
+                assert!(!(margin..width - margin).all(is_empty));
             }
+        }
+    }
+
+    #[test]
+    fn a_hanging_price_covers_only_a_part_of_its_place() {
+        pictures::set_pictures(vec![red()]);
+        let place = Area { left: 20, top: 10, width: 117, height: 24 };
+        for (amount, currency) in [("2", "divine"), ("~1250", "red"), ("…", ""), ("?", ""), ("~99999", "perfect-chaos-orb")] {
+            let mut canvas = vec![0; 160 * 40];
+            let stamp = Stamp { area: place, ..stamp(amount, currency, 0, 0) };
+            draw_loose(&mut canvas, 160, &[stamp], ThemeName::Ember);
+            let drawn: Vec<(i32, i32)> = (0..160 * 40).filter(|i| canvas[*i as usize] != 0).map(|i| (i % 160, i / 160)).collect();
+            let inside = |(x, y): &(i32, i32)| (20..137).contains(x) && (10..34).contains(y);
+            assert!(!drawn.is_empty() && drawn.iter().all(inside), "{amount}");
+            let (first, last) = (drawn.iter().map(|p| p.0).min().unwrap(), drawn.iter().map(|p| p.0).max().unwrap());
+            assert!((first + last - 2 * 20 - 116).abs() <= 1, "{amount} is in the middle: {first} to {last}");
+            assert!(canvas.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
         }
     }
 
@@ -426,6 +533,28 @@ mod tests {
                 // Windows adds the colours to the background, so none may be larger than the alpha.
                 assert!(picture.pixels.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
             }
+        }
+    }
+
+    #[test]
+    fn a_dangerous_item_has_a_sign() {
+        for cell in [26, 53, 105] {
+            let drawn = |danger| {
+                let mut stamp = stamp("2", "divine", 0, cell);
+                stamp.label.danger = danger;
+                draw(cell, cell, &[stamp], ThemeName::Ember)
+            };
+            // How much of the cell has this colour.
+            let count = |picture: &Picture, color: Color32| picture.pixels.iter().filter(|p| **p == packed(color)).count() as i32;
+            let theme = named(ThemeName::Ember);
+            let (safe, dangerous) = (drawn(false), drawn(true));
+            assert_eq!(count(&safe, theme.bad), 0);
+            assert!(count(&dangerous, theme.bad) > 0, "{cell}");
+            // The item and its price are as visible as before.
+            let at = |picture: &Picture, x: i32, y: i32| picture.pixels[(y * cell + x) as usize];
+            let is_same = |x: i32, y: i32| at(&safe, x, y) == at(&dangerous, x, y);
+            assert!((0..cell).all(|y| (cell / 2..cell).all(|x| is_same(x, y))));
+            assert!((cell / 2 + 2..cell).all(|y| (0..cell).all(|x| is_same(x, y))), "{cell}");
         }
     }
 }

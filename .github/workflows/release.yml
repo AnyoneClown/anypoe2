@@ -1,0 +1,30 @@
+# A tag with the version makes a release: git tag v0.5.0; git push origin v0.5.0
+# The program looks here for newer versions, so a release has to have waystone-pricer-setup.exe.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag has to be the version of the program
+        run: |
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME, and Cargo.toml says $version" }
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --locked
+      - name: Inno Setup, unless it is there
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version=6.7.3 --yes --no-progress }
+      - run: powershell -ExecutionPolicy Bypass -File tools\setup-exe.ps1
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME target\setup\waystone-pricer-setup.exe waystone-pricer.exe --title "Waystone Pricer $env:GITHUB_REF_NAME" --generate-notes

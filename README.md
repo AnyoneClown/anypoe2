@@ -1,16 +1,24 @@
 # Waystone Pricer
 
-Tells you what to ask for your Path of Exile 2 waystones and tablets. The panel stands over the game next to your inventory, like the one of [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2), but it is made for these two only: point at one after another, and the whole tab is priced in one list.
+Tells you what to ask for your Path of Exile 2 waystones and tablets, and what your currency, omens and runes are worth. The panel stands over the game next to your inventory, like the one of [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2), but it is made for whole tabs: point at one after another, and everything is priced in one list.
 
 | Tablets | Waystones | Dangerous modifiers | Settings | Proxies |
 | --- | --- | --- | --- | --- |
 | ![Tablets of several types in the list, and a rare Breach Tablet with its uses and modifiers](docs/tablets.png) | ![A list of priced waystones with the details of the selected one](docs/panel.png) | ![The modifiers of a waystone, one of them marked as dangerous](docs/modifiers.png) | ![The panel settings](docs/settings.png) | ![The own connection and five proxies, one of them at its limit](docs/proxies.png) |
 
+## Installing
+
+Take `waystone-pricer-setup.exe` from the [latest release](https://github.com/AnyoneClown/anypoe2/releases/latest) and start it. It installs the program for you only, so Windows does not ask for administrator rights. The setup is not signed, so Windows may say that it does not know it: **More info**, then **Run anyway**.
+
+When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
+
+`waystone-pricer.exe` in the release is the program alone: it works from any folder, but does not update itself.
+
 ## How to use it
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
-2. Start `waystone-pricer.exe` (see [Building](#building)). The current league is selected automatically; another one, including a private league, can be set in the settings.
-3. Open your inventory or stash, point at a waystone or a tablet and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+2. [Install](#installing) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings.
+3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
@@ -27,6 +35,7 @@ If the game runs as administrator, start this program as administrator too.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
 - On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
 - On the **Modifiers** tab of a tablet, those [nobody pays for](#what-matters-on-a-tablet) are marked **left out**. Click one to add it to the search for every tablet, or click another one to leave it out as well. The **Search** tab of the settings lists what you have changed and takes it back.
+- The list and its prices are still there after a restart. They are kept in `list.json` next to the program.
 - Drag the panel by its title to move it. It always reaches down to the lower edge of the game, so it gets shorter when you drag it down. Drop it near its usual place beside the inventory, and it goes back there.
 
 ### Prices over the items
@@ -38,11 +47,12 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 | Frame | Meaning |
 | --- | --- |
 | golden | the price; `~` in front of it means that it is a guess, or the price of weaker items |
+| with a red triangle | the item has a modifier you have marked as dangerous |
 | grey, `…` | still being searched for |
 | red, `?` | no price was found |
 | green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
 
-Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied.
+Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied. [Currency](#currency-omens-and-runes) gets a card of its own there.
 
 The tabs of the stash have different cells, so choose on the **Panel** tab of the settings in which one you keep the waystones and in which one the tablets: **Waystone** (only for waystones), **Normal** or **Quad**, and whether it is in a folder. If the frames are not over their items, correct this and they move to the right places; an item that got no frame has to be priced once more.
 
@@ -56,6 +66,37 @@ The program never looks at the screen, so it concludes what is open from your ke
 - Letters do not count while you write in the chat or search the stash.
 
 If the two ever get out of step, Escape closes both. With a controller everything is in another place, so switch the prices off on the **Panel** tab.
+
+### Currency, omens and runes
+
+![Stacks in the currency tab with their prices, and beside the cursor a card: what the whole stack is worth, what one is, and how sure that is](docs/currency-tab.png)
+
+What is traded in the currency exchange of the game is priced as well: currency, omens, runes, soul cores, essences, uncut gems, fragments and more, over 600 things. Press **Ctrl+Q** on a stack, and a card beside the cursor tells what all of it is worth, what one is worth, how sure that is and which currency brings you the most, if it makes a difference. It stays while the cursor is on the stack, for up to 20 seconds.
+
+After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items). The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. It goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it. A price that may be wrong is not kept, so press the key again when you come back.
+
+![The details of a stack of omens in the panel: its price, and what every currency brings for it](docs/currency.png)
+
+Press the key once more while the price is there to open the details. They tell what you get for the stack in every currency, by how much the others are worse than the **best** one, and how many were exchanged.
+
+These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours.
+
+### My shop
+
+![Waystones and tablets for sale, with a word about every price](docs/shop.png)
+
+The label at the top of the panel opens your shop. Write your account on the **Search** tab of the settings first, and click **Check**: the program finds all waystones and tablets you have for sale and compares their prices with similar listings.
+
+| Word | Meaning |
+| --- | --- |
+| Too cheap | you ask less than 70% of the suggested price |
+| Too dear | you ask more than 140% of it |
+| Not sold for 4 days | the price is right, but nobody has bought it for three days or longer |
+| Hard to compare | there are too few similar listings to tell |
+
+Click a row to open the similar listings on the trade site. Checking takes only the searches that your list does not need, about five items a minute: a shop with a hundred of them takes some twenty minutes. You can go on pricing in the meantime.
+
+**Sales** collects what was for sale at one check and is gone at the next one. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
 
 ### Proxies
 
@@ -89,7 +130,7 @@ If fewer than three sellers have such items, weaker ones are accepted: first wit
 
 The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
-The suggested price is the middle of the five cheapest listings, one for each seller. One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher.
+The suggested price is the middle of the five cheapest listings, one for each seller. When an item that is not worse than yours could be bought with one click for two days or longer and nobody has done it, nobody pays that much: the suggested price is then a tenth below it, and the details say **Sells slowly**. One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher.
 
 | Bars | Meaning |
 | --- | --- |
@@ -132,7 +173,7 @@ They are stored in `settings.json` next to the program.
 
 ## Limitations
 
-- These are the prices people **ask**, not the prices items were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
+- For waystones and tablets these are the prices people **ask**, not the prices they were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
@@ -147,6 +188,8 @@ You need Rust 1.88 or newer. The `msvc` toolchain also needs the Visual Studio C
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
+`tools\setup-exe.ps1` also builds the setup, and needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) for it. A release is made by GitHub when a tag with the version of `Cargo.toml` is pushed, such as `v0.5.0`.
+
 `check.ps1` checks the code like CI does. [AGENTS.md](AGENTS.md) tells where everything is, what must stay true, and how several people or agents can work on it at the same time. To add another kind of items, begin with the comment at the top of `crates/item/src/lib.rs`.
 
-The Exo 2 font is distributed under the OFL (`crates/paint/assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies and tablets belong to Grinding Gear Games; the program does not contain them, but loads them from the server of the game once and keeps them in the folder `pictures` next to it.
+The Exo 2 font is distributed under the OFL (`crates/paint/assets/OFL.txt`). What comes from Exiled Exchange 2 is listed in `NOTICE.txt`. The pictures of the currencies, tablets and everything else belong to Grinding Gear Games; the program does not contain them, but loads each of them from the server of the game once and keeps it in the folder `pictures` next to it.

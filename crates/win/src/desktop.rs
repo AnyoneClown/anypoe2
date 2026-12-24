@@ -3,6 +3,7 @@
 use super::{clipboard, input, open_url, panel};
 use app::Desktop;
 use settings::Settings;
+use std::path::Path;
 use std::time::Duration;
 
 /// Does what the panel asks for.
@@ -31,6 +32,10 @@ impl Desktop for Windows {
 
     fn copy(&self, text: &str) -> bool {
         clipboard::write(text)
+    }
+
+    fn start_setup(&self, setup: &Path) -> bool {
+        update::start(setup).is_ok()
     }
 
     fn copied(&self, patience: Duration) -> Option<String> {

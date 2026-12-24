@@ -4,15 +4,21 @@ use super::watched::{Held, Locked};
 use super::worker::News;
 use super::{must_be_unlocked, State};
 use settings::Settings;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub type LockedState<'a> = Locked<'a, MutexGuard<'a, State>>;
 
 type Save = dyn Fn(&Settings) -> io::Result<()> + Send + Sync;
+type SaveList = dyn Fn(&str) -> io::Result<()> + Send + Sync;
+
+/// How often the list is written down, if there is anything new. Whatever ends the program in another way than the
+/// player loses no more than this.
+const KEEP_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Shared {
@@ -27,6 +33,9 @@ pub struct Shared {
     /// What is in that file. Locked while it is being written: two threads do that, and whoever comes last
     /// must write the last ones.
     saved: Mutex<Settings>,
+    /// The same for the list. Of what is in its file only the number of the state and a sum are remembered.
+    save_list: OnceLock<Box<SaveList>>,
+    saved_list: Mutex<Option<(u64, u64)>>,
 }
 
 impl Shared {
@@ -82,6 +91,36 @@ impl Shared {
         Ok(())
     }
 
+    /// From now on this is how the list is written down.
+    pub fn save_list_with(&self, save: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
+        let _ = self.save_list.set(Box::new(save));
+    }
+
+    /// Writes the list down, unless the file has it already. Not to be called while the state is locked. An error
+    /// means that closing the program now would lose the list.
+    pub fn save_list(&self) -> io::Result<()> {
+        must_be_unlocked();
+        let save = self.save_list.get().ok_or(io::ErrorKind::NotFound)?;
+        let mut saved = self.saved_list.lock().unwrap_or_else(|e| e.into_inner());
+        let (revision, snapshot) = {
+            let state = self.lock();
+            if saved.is_some_and(|(revision, _)| revision == state.revision()) {
+                return Ok(());
+            }
+            (state.revision(), state.snapshot())
+        };
+        // Most changes of the state are about something else than the list.
+        let text = snapshot.to_json();
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let sum = hasher.finish();
+        if saved.is_none_or(|(_, old)| old != sum) {
+            save(&text)?;
+        }
+        *saved = Some((revision, sum));
+        Ok(())
+    }
+
     /// The same without waiting for the disk, which may be busy with the game. The player is told when it fails.
     pub fn save_settings_later(self: &Arc<Self>) {
         let shared = self.clone();
@@ -132,11 +171,28 @@ impl Shared {
     }
 }
 
+/// Keeps the list in its file up to date for as long as the program is open.
+pub fn run_keeper(shared: Arc<Shared>) {
+    let mut has_failed = false;
+    loop {
+        thread::sleep(KEEP_EVERY);
+        let result = shared.save_list();
+        if let Err(error) = result.as_ref().map_err(|error| error.to_string()) {
+            // Once is enough: closing the program tells it again.
+            if !std::mem::replace(&mut has_failed, true) {
+                shared.lock().notify(format!("The list could not be saved: {error}"));
+                shared.changed();
+            }
+        } else {
+            has_failed = false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
-    use std::time::Duration;
 
     #[test]
     fn only_a_change_gives_the_state_a_new_number() {

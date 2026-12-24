@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `inventory`, `stash` or `quad`. After `tablets-`, the
+//! `problems`, `settings-1` … `settings-5`, `shop`, `sales`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
 //! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
 //! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
@@ -13,14 +13,16 @@
 mod cells;
 mod items;
 mod network;
+mod stacks;
 
 use app::{run_worker, Shared};
-use cells::cells;
+use cells::{cells, goods_tab, tips};
 use eframe::egui::{self, Event, PointerButton, Pos2};
-use items::{fill, STONES, TABLETS};
+use items::{fill, fill_shop, STONES, TABLETS};
 use network::network;
 use pictures::{set_pictures, stop_waiting};
 use settings::{Choice, Settings, StashTab, ThemeName};
+use stacks::fill_stacks;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trade::{Icon, Market, Rates, TradeClient};
@@ -110,7 +112,7 @@ fn main() -> eframe::Result {
         set_pictures(pictures.map(icon).collect());
     }
     if options.iter().any(|o| o == "orbs") {
-        let load = TradeClient::default().icons().expect("the own connection is always there");
+        let load = TradeClient::default().icons(Vec::new()).expect("the own connection is always there");
         let (pictures, complete) = load(&|_| false);
         assert!(complete, "the pictures could not be loaded");
         set_pictures(pictures);
@@ -125,6 +127,10 @@ fn main() -> eframe::Result {
         cells(&output, number("h").unwrap_or(1440), tab);
         return Ok(());
     }
+    if mode == "tips" {
+        tips(&output, number("h").unwrap_or(1440), settings.theme);
+        return Ok(());
+    }
     let shared = Shared::new(settings.clone());
     let rates = Rates::fixed(&[("divine", 294.0), ("chaos", 10.7), ("alch", 0.4), ("perfect-orb-of-transmutation", 34.0)]);
     let mut clicks = Vec::new();
@@ -137,12 +143,22 @@ fn main() -> eframe::Result {
     } else {
         shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
         shared.lock().rates = Some(rates);
-        if mode != "empty" {
+        if mode == "shop" || mode == "sales" {
+            shared.lock().settings.account = "Exile#1234".into();
+            fill_shop(&shared, &rates);
+        }
+        if mode.starts_with("currency") {
+            fill_stacks(&shared, &rates);
+        } else if mode != "empty" {
             match (tablets, mode.as_str()) {
                 (true, "only") => fill(&shared, &rates, &[], &TABLETS, false),
                 (true, _) => fill(&shared, &rates, &STONES[4..], &TABLETS[2..], mode == "weaker"),
                 _ => fill(&shared, &rates, &STONES, &[], mode == "weaker"),
             }
+        }
+        if mode == "currency-tab" {
+            goods_tab(&output, number("h").unwrap_or(1440), &shared.lock());
+            return Ok(());
         }
         let network = network(&shared.lock().settings.proxies);
         shared.lock().network = network;
@@ -173,6 +189,9 @@ fn main() -> eframe::Result {
         let mut app = App::new(shared.clone(), &cc.egui_ctx, ());
         if mode == "modifiers" {
             app.open_modifiers();
+        }
+        if mode == "shop" || mode == "sales" {
+            app.open_shop(mode == "sales");
         }
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
             app.open_settings(tab - 1);

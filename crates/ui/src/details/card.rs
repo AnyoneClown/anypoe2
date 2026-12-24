@@ -6,17 +6,20 @@ use crate::{format, place, Action};
 use app::{plural, Entry, State, Status};
 use eframe::egui::{pos2, vec2, Align, Align2, Label, Layout, Rect, RichText, Sense, StrokeKind, Ui};
 use pricing::{Confidence, Estimate, PriceResult, QuerySpec};
+use trade::{unix_now, Rates};
+
+const CARD: f32 = 88.0;
 
 /// Where the price is, or is going to be.
-fn card(ui: &mut Ui) -> Rect {
+pub(super) fn card(ui: &mut Ui, height: f32) -> Rect {
     let t = theme();
-    let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
+    let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().rect(card, 7, t.surface, stroke(1.0, t.line), StrokeKind::Inside);
     card
 }
 
 /// The buttons at the right end of the first line of the card.
-fn card_buttons(ui: &mut Ui, card: Rect, add: impl FnOnce(&mut Ui)) {
+pub(super) fn card_buttons(ui: &mut Ui, card: Rect, add: impl FnOnce(&mut Ui)) {
     place(ui, pos2(card.right() - 232.0, card.top() + 11.0), vec2(220.0, 28.0), Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         add(ui);
@@ -26,10 +29,10 @@ fn card_buttons(ui: &mut Ui, card: Rect, add: impl FnOnce(&mut Ui)) {
 /// Nothing has been found yet. It is said in the place of the price.
 pub(super) fn waiting(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
     let t = theme();
-    let card = card(ui);
+    let card = card(ui, if entry.item.good().is_some() { super::stack::CARD } else { CARD });
     let (state, color, more) = match &entry.status {
         Status::Failed(why) => ("Could not be priced", t.bad, why.as_str()),
-        Status::Working => ("Searching…", t.dim, "The listings of similar items are on their way"),
+        Status::Working => ("Searching…", t.dim, "It is on its way"),
         _ => ("Queued", t.dim, "The newest item is priced first"),
     };
     let left = card.left() + 12.0;
@@ -55,23 +58,25 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
     let t = theme();
     let estimate = &result.estimate;
     let rates = state.rates.as_ref();
-    let card = card(ui);
+    let card = card(ui, CARD);
     let (left, right) = (card.left() + 12.0, card.right() - 12.0);
-    let fresh = entry.status == Status::Done && !entry.is_outdated();
+    let fresh = is_fresh(entry);
 
     // Left: the price and what it is worth in the main currency.
     let line = card.top() + 25.0;
     match &estimate.price {
         Some(suggested) => {
             let ink = if fresh { t.text } else { t.faint };
-            let main =
-                price(ui.painter(), pos2(left, line), Align2::LEFT_CENTER, 26.0, &suggested.amount.to_string(), &suggested.currency, ink);
+            let main = price(ui.painter(), pos2(left, line), Align2::LEFT_CENTER, 26.0, &suggested.text(), &suggested.currency, ink);
             let same = format::value(suggested.ex, rates);
-            if !matches!(suggested.currency.as_str(), "exalted" | "divine") || !same.starts_with(&format!("{} ", suggested.amount)) {
+            let is_main = matches!(suggested.currency.as_str(), "exalted" | "divine");
+            if !is_main || !same.starts_with(&format!("{} ", suggested.amount)) {
                 ui.painter().text(pos2(main.right() + 10.0, line + 2.0), Align2::LEFT_CENTER, format!("≈ {same}"), regular(13.5), t.faint);
             }
         }
-        None => drop(ui.painter().text(pos2(left, line), Align2::LEFT_CENTER, "No similar listings", semibold(17.0), t.dim)),
+        None => {
+            ui.painter().text(pos2(left, line), Align2::LEFT_CENTER, "No similar listings", semibold(17.0), t.dim);
+        }
     }
 
     // Right: what can be done with it.
@@ -88,11 +93,7 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
     });
 
     let line = card.top() + 53.0;
-    let (confidence, why) = describe(estimate, entry.item.noun());
-    confidence_bars(ui.painter(), pos2(left, line + 5.0), 10.0, estimate.confidence);
-    let label =
-        ui.painter().text(pos2(left + 20.0, line), Align2::LEFT_CENTER, confidence, regular(12.5), confidence_color(estimate.confidence));
-    ui.interact(label.expand(4.0), ui.id().with("confidence"), Sense::hover()).on_hover_text(why);
+    let (confidence, why) = describe(estimate, entry.item.noun(), rates);
     let mut facts = Vec::new();
     if let Some(suggested) = &estimate.price {
         let used = estimate.comparables.iter().filter(|c| !c.outlier).count().min(state.settings.sample as usize);
@@ -106,16 +107,40 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
     if let Some(total) = result.total {
         facts.push(format!("{total}{} listed", if total >= 10_000 { "+" } else { "" }));
     }
+    state_line(ui, (left, right), line, entry, (estimate.confidence, confidence, &why), &facts, actions);
+    strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
+}
+
+/// The conditions have not changed since the price was found, and no other one is on its way.
+pub(super) fn is_fresh(entry: &Entry) -> bool {
+    entry.status == Status::Done && !entry.is_outdated()
+}
+
+/// One line between these edges: how much the price can be trusted and why, what is known besides, and how old it is.
+pub(super) fn state_line(
+    ui: &Ui,
+    (left, right): (f32, f32),
+    y: f32,
+    entry: &Entry,
+    (confidence, word, why): (Confidence, &str, &str),
+    facts: &[String],
+    actions: &mut Vec<Action>,
+) {
+    let (t, p) = (theme(), ui.painter());
+    confidence_bars(p, pos2(left, y + 5.0), 10.0, confidence);
+    let label = p.text(pos2(left + 20.0, y), Align2::LEFT_CENTER, word, regular(12.5), confidence_color(confidence));
+    ui.interact(label.expand(4.0), ui.id().with("confidence"), Sense::hover()).on_hover_text(why);
     let facts: String = facts.iter().map(|fact| format!("·  {fact}  ")).collect();
-    let facts = elided(ui.painter(), facts.trim_end(), regular(12.5), t.dim, right - label.right() - 70.0);
-    put(ui.painter(), pos2(label.right() + 7.0, line), Align2::LEFT_CENTER, facts);
+    let facts = elided(p, facts.trim_end(), regular(12.5), t.dim, right - label.right() - 70.0);
+    put(p, pos2(label.right() + 7.0, y), Align2::LEFT_CENTER, facts);
+    let fresh = is_fresh(entry);
     let (state_text, color) = match &entry.status {
         Status::Failed(_) => ("not refreshed".into(), t.bad),
         Status::Pending | Status::Working => ("updating…".into(), t.dim),
         Status::Done if !fresh => ("outdated".into(), t.warn),
-        Status::Done => (entry.priced_at.map(|at| format::ago(at.elapsed().as_secs() as i64)).unwrap_or_default(), t.faint),
+        Status::Done => (entry.priced_at.map(|at| format::ago(unix_now() - at)).unwrap_or_default(), t.faint),
     };
-    let state_text = ui.painter().text(pos2(right, line), Align2::RIGHT_CENTER, state_text, regular(12.0), color);
+    let state_text = p.text(pos2(right, y), Align2::RIGHT_CENTER, state_text, regular(12.0), color);
     if entry.needs_search() {
         let why = match &entry.status {
             Status::Failed(message) => message.as_str(),
@@ -127,11 +152,14 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
             actions.push(Action::Search(entry.id, entry.custom.clone()));
         }
     }
-
-    strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
 }
 
-fn describe(estimate: &Estimate, noun: &str) -> (&'static str, String) {
+fn describe(estimate: &Estimate, noun: &str, rates: Option<&Rates>) -> (&'static str, String) {
+    if let Some((ex, days)) = estimate.unsold {
+        let (asked, days) = (format::value(ex, rates), plural(days as usize, "day"));
+        let why = format!("One that is not worse has been for sale for {asked} for {days}, and nobody has bought it.");
+        return ("Sells slowly", format!("{why}\nSo this price is lower than what the sellers ask."));
+    }
     match estimate.confidence {
         Confidence::Medium | Confidence::Low if estimate.from_weaker => {
             let why = "so yours is probably worth more: look at the listings.";

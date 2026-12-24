@@ -14,6 +14,8 @@ const NORMAL: [&str; 6] = ["Normal", "Обычный", "일반", "中", "ノー�
 const MAGIC: [&str; 9] = ["Magic", "Волшебный", "마법", "魔法", "Magisch", "Mágico", "Magique", "マジック", "เมจิก"];
 const RARE: [&str; 8] = ["Rare", "Редкий", "희귀", "稀有", "Selten", "Raro", "レア", "แรร์"];
 const UNIQUE: [&str; 8] = ["Unique", "Уникальный", "고유", "傳奇", "Einzigartig", "Único", "ユニーク", "ยูนิค"];
+const CURRENCY: [&str; 10] =
+    ["Currency", "Валюта", "화폐", "通貨", "Währung", "Objetos monetarios", "Objet monétaire", "カレンシー", "Moeda", "เงินตรา"];
 const NOTE_LABELS: [&str; 9] = ["Note", "Примечание", "메모", "備註", "Hinweis", "Nota", "Commentaire", "メモ", "หมายเหตุ"];
 /// Unmodifiable stones cannot be changed either, so they count as corrupted.
 const CORRUPTED: [&str; 30] = [
@@ -117,6 +119,9 @@ pub fn parse(text: &str) -> Option<Item> {
     }
 
     let rarity = header.iter().find_map(|l| labelled(l, &RARITY_LABELS)).and_then(rarity_of)?;
+    if rarity == Rarity::Currency && !matches!(kind, Kind::Good(_)) {
+        return None;
+    }
     // A rare item has its own name on the line before the base type.
     let own_name = base_index.checked_sub(1).map(|i| plate[i]).filter(|l| labelled(l, &RARITY_LABELS).is_none());
     let lines = header.iter().chain(&plate).chain(body.iter().flatten());
@@ -177,9 +182,15 @@ fn read_common(item: &mut Item, line: &str) {
 }
 
 fn rarity_of(name: &str) -> Option<Rarity> {
-    [(&NORMAL[..], Rarity::Normal), (&MAGIC, Rarity::Magic), (&RARE, Rarity::Rare), (&UNIQUE, Rarity::Unique)]
-        .into_iter()
-        .find_map(|(names, rarity)| names.contains(&name).then_some(rarity))
+    [
+        (&NORMAL[..], Rarity::Normal),
+        (&MAGIC, Rarity::Magic),
+        (&RARE, Rarity::Rare),
+        (&UNIQUE, Rarity::Unique),
+        (&CURRENCY, Rarity::Currency),
+    ]
+    .into_iter()
+    .find_map(|(names, rarity)| names.contains(&name).then_some(rarity))
 }
 
 /// The line may also carry the tier: `Unidentified (Tier 3)`.

@@ -7,6 +7,7 @@
 
 mod answers;
 mod board;
+mod card;
 mod copying;
 mod label;
 mod layout;
@@ -17,8 +18,9 @@ mod tracker;
 mod window;
 
 pub use answers::{Answer, Item, Known};
+pub use card::{Card, Detail, Headline, Note, Worth};
 pub use copying::{Copied, Copying, Outcome, Point};
 pub use label::{Label, Stamp, Tone};
 pub use layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
-pub use reply::{reply, Reply, Tip};
+pub use reply::{reply, Hint, Reply, Tip};
 pub use tracker::{Marks, Placed, Pressed};

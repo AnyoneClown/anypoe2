@@ -1,15 +1,17 @@
-//! What is priced: waystones and tablets.
+//! What is priced: waystones, tablets, and everything that is exchanged.
 //!
 //! What differs from one kind of items to another is behind `Rules`. A new kind is a struct with its
 //! rules, one more variant of [`Kind`] and of [`Class`], a line in `Kind::recognise` and one in
 //! [`listed`]. The compiler then points at what has to be drawn for it and at its tab of the stash, but
 //! not at:
 //!
-//! - its place in `Class::ALL`, without which the prices do not know its tab;
+//! - its place in `Class::WITH_TAB`, without which the prices do not know its tab;
 //! - what a search asks for, if there is a new [`Measure`]: `to_json` in `query.rs` of `pricing`;
 //! - the texts and hints of `ui`, of `input/copy.rs` in `win` and of `command.rs` in `settings`, that name
 //!   both kinds.
 
+mod copied;
+pub mod good;
 mod measure;
 mod parser;
 pub mod table;
@@ -20,6 +22,8 @@ mod text;
 mod waystone;
 mod worth;
 
+pub use copied::copied;
+pub use good::Good;
 pub use measure::{Limits, Measure};
 pub use parser::parse;
 pub use tablet::Tablet;
@@ -35,6 +39,8 @@ pub enum Rarity {
     Magic,
     Rare,
     Unique,
+    /// What the game writes instead of a rarity on everything that is exchanged.
+    Currency,
 }
 
 /// Something to put a price on.
@@ -58,6 +64,7 @@ pub struct Item {
 pub enum Kind {
     Waystone(Waystone),
     Tablet(Tablet),
+    Good(Good),
 }
 
 /// The kinds without anything that belongs to one item.
@@ -65,16 +72,19 @@ pub enum Kind {
 pub enum Class {
     Waystone,
     Tablet,
+    Good,
 }
 
 impl Class {
-    pub const ALL: [Self; 2] = [Self::Waystone, Self::Tablet];
+    /// Those the player keeps in a tab of the stash that the program is told about.
+    pub const WITH_TAB: [Self; 2] = [Self::Waystone, Self::Tablet];
 
     /// The word for one of them.
     pub fn noun(self) -> &'static str {
         match self {
             Self::Waystone => "waystone",
             Self::Tablet => "tablet",
+            Self::Good => "currency item",
         }
     }
 }
@@ -110,13 +120,15 @@ trait Rules {
 impl Kind {
     /// What the line with the type of the item says.
     fn recognise(line: &str) -> Option<Self> {
-        Waystone::recognise(line).map(Self::Waystone).or_else(|| Tablet::recognise(line).map(Self::Tablet))
+        let tablet = || Tablet::recognise(line).map(Self::Tablet);
+        Waystone::recognise(line).map(Self::Waystone).or_else(tablet).or_else(|| Good::recognise(line).map(Self::Good))
     }
 
     fn rules(&self) -> &dyn Rules {
         match self {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
+            Self::Good(good) => good,
         }
     }
 
@@ -124,6 +136,7 @@ impl Kind {
         match self {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
+            Self::Good(good) => good,
         }
     }
 }
@@ -153,6 +166,7 @@ pub enum Group {
     Waystones,
     /// The English name of the type.
     Tablets(&'static str),
+    Goods,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,14 +189,21 @@ impl Item {
     pub fn waystone(&self) -> Option<&Waystone> {
         match &self.kind {
             Kind::Waystone(stone) => Some(stone),
-            Kind::Tablet(_) => None,
+            _ => None,
         }
     }
 
     pub fn tablet(&self) -> Option<&Tablet> {
         match &self.kind {
-            Kind::Waystone(_) => None,
             Kind::Tablet(tablet) => Some(tablet),
+            _ => None,
+        }
+    }
+
+    pub fn good(&self) -> Option<&Good> {
+        match &self.kind {
+            Kind::Good(good) => Some(good),
+            _ => None,
         }
     }
 

@@ -1,11 +1,11 @@
 //! One item of the list and what is known about its price.
 
-use super::worker::Waits;
+use super::worker::{valid_until, Waits};
 use item::{Item, Limits, Measure};
 use pricing::{Conditions, PriceResult, CACHE_TIME};
 use settings::Settings;
 use std::time::{Duration, Instant};
-use trade::Rates;
+use trade::{unix_now, Rates};
 
 /// Nobody sees an answer and presses a key sooner than this.
 const REACTION_TIME: Duration = Duration::from_millis(350);
@@ -21,10 +21,13 @@ pub enum Status {
 pub struct Entry {
     pub id: u64,
     pub item: Item,
+    /// What the game has copied: the item is read from it again at the next start.
+    pub(super) text: String,
     pub status: Status,
     /// Stays visible while the item is being priced again.
     pub result: Option<PriceResult>,
-    pub priced_at: Option<Instant>,
+    /// In Unix time.
+    pub priced_at: Option<i64>,
     /// When the player got the answer they had waited for.
     pub(super) answered_at: Option<Instant>,
     /// Search limits chosen by hand.
@@ -43,10 +46,11 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub(super) fn new(id: u64, item: Item) -> Self {
+    pub(super) fn new(id: u64, item: Item, text: &str) -> Self {
         Self {
             id,
             item,
+            text: text.into(),
             status: Status::Pending,
             result: None,
             priced_at: None,
@@ -138,7 +142,9 @@ impl Entry {
 
     /// Has to be called after every change of the settings, of the item or of its own limits.
     pub(super) fn check_conditions(&mut self, settings: &Settings) {
-        self.outdated = self.conditions.as_ref().is_some_and(|found_with| *found_with != self.conditions_now(settings));
+        // What is exchanged has no conditions.
+        self.outdated =
+            self.item.good().is_none() && self.conditions.as_ref().is_some_and(|found_with| *found_with != self.conditions_now(settings));
     }
 
     /// A modifier that has just been left out is not needed by the limits chosen by hand either,
@@ -161,7 +167,8 @@ impl Entry {
     }
 
     fn is_old(&self) -> bool {
-        self.priced_at.is_none_or(|at| at.elapsed() >= CACHE_TIME)
+        let is_good = self.item.good().is_some();
+        self.priced_at.is_none_or(|at| unix_now() >= if is_good { valid_until(at) } else { at + CACHE_TIME.as_secs() as i64 })
     }
 
     /// The price was found with conditions that are no longer set.

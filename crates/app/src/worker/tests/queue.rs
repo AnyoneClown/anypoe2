@@ -2,6 +2,7 @@
 
 use super::*;
 use pricing::CACHE_TIME;
+use trade::unix_now;
 
 #[test]
 fn stones_are_priced_newest_first() {
@@ -136,7 +137,7 @@ fn an_answer_from_the_cache_does_not_look_new() {
     shared.lock().add(&text("B"));
     w.drain();
     shared.lock().entries[0].status = Status::Failed("trade answered 400".into());
-    shared.lock().entries[1].priced_at = Instant::now().checked_sub(CACHE_TIME);
+    shared.lock().entries[1].priced_at = Some(unix_now() - CACHE_TIME.as_secs() as i64);
     shared.lock().reprice();
     assert_eq!(w.statuses(), [Status::Pending, Status::Pending]);
 }

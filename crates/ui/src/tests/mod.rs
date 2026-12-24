@@ -14,7 +14,9 @@ mod looks;
 mod notices;
 mod proxies;
 mod settings_page;
+mod shop;
 mod tablets;
+mod updates;
 mod window;
 
 use super::*;
@@ -74,6 +76,11 @@ impl Desktop for Asked {
     fn copied(&self, _: Duration) -> Option<String> {
         self.note("paste");
         Some(TABLET.into())
+    }
+
+    fn start_setup(&self, setup: &std::path::Path) -> bool {
+        self.note(format!("start {}", setup.display()));
+        true
     }
 
     fn apply_settings(&self, settings: &Settings) {

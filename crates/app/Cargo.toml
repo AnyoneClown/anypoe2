@@ -14,10 +14,12 @@ item.workspace = true
 net.workspace = true
 pictures.workspace = true
 pricing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 settings.workspace = true
 trade.workspace = true
+update.workspace = true
 
 [dev-dependencies]
 item = { workspace = true, features = ["testing"] }
 pricing = { workspace = true, features = ["testing"] }
-serde_json.workspace = true

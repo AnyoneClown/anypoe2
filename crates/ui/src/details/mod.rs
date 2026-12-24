@@ -6,10 +6,11 @@
 mod card;
 mod listings;
 mod modifiers;
+mod stack;
 mod tiles;
 
 use super::theme::{rarity_color, regular, semibold, theme};
-use super::widgets::{button, elided, icon_button, link, note, pieces, put, segmented, tablet_tile, Icon, Tone};
+use super::widgets::{button, elided, good_tile, icon_button, link, note, pieces, put, segmented, tablet_tile, Icon, Tone};
 use super::{place, Action};
 use app::{plural, Entry, State};
 use card::{about_search, summary, waiting};
@@ -46,6 +47,9 @@ impl Details {
     pub(super) fn show(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
         header(ui, entry, actions);
         let Some(result) = &entry.result else { return waiting(ui, entry, actions) };
+        if let Some((_, stack)) = &result.stack {
+            return stack::exchanged(ui, entry, result, stack, state, actions);
+        }
         summary(ui, entry, result, state, actions);
         let changed = self.limits(ui, entry, result);
 
@@ -128,8 +132,13 @@ impl Details {
 fn header(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
     let mut left = area.left();
-    if let Some(tablet) = entry.item.tablet() {
-        tablet_tile(ui.painter(), Rect::from_min_size(area.min, Vec2::splat(HEADER)), tablet);
+    let tile = Rect::from_min_size(area.min, Vec2::splat(HEADER));
+    match &entry.item.kind {
+        Kind::Waystone(_) => {}
+        Kind::Tablet(tablet) => tablet_tile(ui.painter(), tile, tablet),
+        Kind::Good(good) => good_tile(ui.painter(), tile, good),
+    }
+    if entry.item.waystone().is_none() {
         left += HEADER + 10.0;
     }
     place(ui, pos2(left, area.top()), vec2(area.right() - left, HEADER), Layout::top_down(Align::Min), |ui| title(ui, entry, actions));
@@ -143,6 +152,8 @@ fn title(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
         Kind::Waystone(stone) => parts.push((format!("Tier {}", stone.tier), t.dim)),
         Kind::Tablet(tablet) if !item.name.contains(tablet.title) => parts.push((tablet.title.into(), t.dim)),
         Kind::Tablet(_) => {}
+        // The card below tells it together with the price.
+        Kind::Good(_) => {}
     }
     if let Some(mods) = item.mods {
         parts.push((plural(mods as usize, "modifier"), t.dim));

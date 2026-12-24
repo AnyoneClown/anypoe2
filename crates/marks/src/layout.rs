@@ -84,14 +84,18 @@ pub struct Tab {
     pub kind: StashTab,
     pub in_folder: bool,
     pub in_shop: bool,
+    /// Things lie anywhere in it, and not in cells of the same size.
+    pub is_loose: bool,
 }
 
 impl Tab {
     /// Every tab of the shop is a normal one, and all of them are in a folder called Shop.
-    pub const SHOP: Self = Self { kind: StashTab::Normal, in_folder: true, in_shop: true };
+    pub const SHOP: Self = Self { kind: StashTab::Normal, in_folder: true, in_shop: true, is_loose: false };
+    /// The tab of the currency, and those of everything else that is exchanged.
+    pub const GOODS: Self = Self { kind: StashTab::Off, in_folder: false, in_shop: false, is_loose: true };
 
     pub fn new(kind: StashTab, in_folder: bool) -> Self {
-        Self { kind, in_folder, in_shop: false }
+        Self { kind, in_folder, in_shop: false, is_loose: false }
     }
 }
 
@@ -118,12 +122,13 @@ impl Tabs {
         match class {
             Class::Waystone => self.waystones,
             Class::Tablet => self.tablets,
+            Class::Good => Tab::GOODS,
         }
     }
 
     /// The tabs of the stash, one for every kind of items.
-    pub(super) fn own(&self) -> [Tab; Class::ALL.len()] {
-        Class::ALL.map(|class| self.holding(class))
+    pub(super) fn own(&self) -> [Tab; Class::WITH_TAB.len()] {
+        Class::WITH_TAB.map(|class| self.holding(class))
     }
 
     /// Everything that may be open.
@@ -149,12 +154,19 @@ pub enum Target {
 const UNITS: f32 = 1600.0;
 /// the width of the stash and of the inventory, which keep to the edges of the window,
 const PANEL: f32 = 985.0;
+/// where the content of a tab begins, below the names of the tabs,
+const CONTENT: f32 = 186.7;
 /// the right edge of the list of tabs next to the stash,
 const TAB_LIST: f32 = 1200.0;
 /// the search field: left, top, right and bottom,
 const SEARCH: [f32; 4] = [607.0, 1304.0, 963.0, 1349.0];
 /// and how much lower everything in a tab is when the tab is in a folder.
 const FOLDER: f32 = 52.5;
+
+/// How far two points are from each other, in the same units.
+pub(super) fn apart(game: Area, a: (i32, i32), b: (i32, i32)) -> f32 {
+    ((a.0 - b.0) as f32).hypot((a.1 - b.1) as f32) * UNITS / game.height.max(1) as f32
+}
 
 /// Where the game draws what matters here. The numbers were measured on screenshots with heights
 /// from 1080 to 2160 and are right to a pixel. With a controller the interface is different.
@@ -170,6 +182,8 @@ pub struct Layout {
     inventory: Grid,
     /// `None` when the player wants no prices there.
     stash: Option<Grid>,
+    /// The lower edge of the names of the tabs. `None` when it does not matter which tab is open.
+    names: Option<f32>,
 }
 
 impl Layout {
@@ -182,12 +196,14 @@ impl Layout {
         let stash = match tab.kind {
             StashTab::Off => None,
             StashTab::Waystones => Some(grid(left + 62.7 * unit, 507.6 + folder, 72.0, 12, 8)),
-            StashTab::Normal => Some(grid(left + 25.0 * unit, 186.7 + folder, 700.0 / 9.0, 12, 12)),
-            StashTab::Quad => Some(grid(left + 25.0 * unit, 186.7 + folder, 350.0 / 9.0, 24, 24)),
+            StashTab::Normal => Some(grid(left + 25.0 * unit, CONTENT + folder, 700.0 / 9.0, 12, 12)),
+            StashTab::Quad => Some(grid(left + 25.0 * unit, CONTENT + folder, 350.0 / 9.0, 24, 24)),
         };
+        // Nobody knows whether the tab of the currency is in a folder, which has one more row of names.
+        let names = if tab.is_loose { Some(top + (CONTENT + FOLDER) * unit) } else { stash.map(|stash| stash.top) };
         // The shop has no list of its tabs.
         let end = if tab.in_shop { PANEL } else { TAB_LIST };
-        Self { game, left, top, right, unit, end, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash }
+        Self { game, left, top, right, unit, end, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash, names }
     }
 
     pub fn grid(&self, container: Container) -> Option<&Grid> {
@@ -214,13 +230,25 @@ impl Layout {
         if (left..right).contains(&from_left) && (top..bottom).contains(&from_top) {
             return Target::Search;
         }
-        match self.stash {
+        match self.names {
             Some(_) if from_right < PANEL => Target::Nothing,
             Some(_) if from_left >= self.end => Target::World,
             Some(_) if from_left >= PANEL => Target::Tabs,
-            Some(stash) if y < stash.top => Target::Tabs,
+            Some(names) if y < names => Target::Tabs,
             _ => Target::Nothing,
         }
+    }
+
+    /// Where a tab of the stash shows what is in it, and how many pixels a unit has.
+    pub(super) fn tab_area(&self) -> (Area, f32) {
+        let at = |value: f32| (value * self.unit).round() as i32;
+        let (left, top) = (self.left.round() as i32, self.top.round() as i32 + at(CONTENT));
+        (Area { left, top, width: at(PANEL), height: at(SEARCH[1] - CONTENT) }, self.unit)
+    }
+
+    pub(super) fn is_in_tab(&self, x: i32, y: i32) -> bool {
+        let Area { left, top, width, height } = self.tab_area().0;
+        (left..left + width).contains(&x) && (top..top + height).contains(&y)
     }
 }
 
@@ -311,6 +339,23 @@ mod tests {
             for (x, y) in [(whole.left - 2, 700), (right + 2, 700), (whole.left + 200, whole.top - 2), (whole.left + 200, bottom + 2)] {
                 assert!(!matches!(layout.target(x, y), Target::Cell(..)));
             }
+        }
+    }
+
+    #[test]
+    fn the_tab_of_the_currency_has_edges_but_no_cells() {
+        let layout = Layout::of(FULL_HD, Tab::GOODS);
+        assert!(layout.grid(Container::Stash).is_none());
+        for (x, y, target, is_in_tab) in [
+            (300, 110, Target::Tabs, false),
+            (300, 140, Target::Tabs, true), // the names of the tabs in a folder may be here, or a stack
+            (300, 400, Target::Nothing, true),
+            (500, 895, Target::Search, false),
+            (700, 400, Target::Tabs, false), // the list of the tabs
+            (1000, 500, Target::World, false),
+            (1500, 300, Target::Nothing, false), // the equipment
+        ] {
+            assert_eq!((layout.target(x, y), layout.is_in_tab(x, y)), (target, is_in_tab), "{x}, {y}");
         }
     }
 

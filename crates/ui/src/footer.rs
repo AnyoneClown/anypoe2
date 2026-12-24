@@ -3,10 +3,11 @@
 use super::theme::{semibold, theme};
 use super::widgets::{button, icon, link, note, Icon, Tone};
 use super::{format, proxies, Action, SIDE};
-use app::{count, State};
+use app::{count, State, Update};
 use eframe::egui::{vec2, Align, Color32, Label, Layout, Rect, Response, RichText, Sense, Ui};
 use net::Health;
 use std::time::Instant;
+use update::Release;
 
 /// Returns the place of the line with the messages.
 pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
@@ -21,6 +22,8 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         ui.painter().rect_filled(bar.with_max_x(edge.left() + edge.width() * done.max(0.03)), 0, t.accent);
     }
 
+    // Everything else is more urgent.
+    let news = if queued == 0 && said(state).is_none() && problem(state).is_none() { update(&state.update) } else { None };
     // The total is always there, and whatever there is to say gets the rest of the line.
     let line = one_line(ui, Layout::right_to_left(Align::Center), |ui| {
         let (priced, total) = state.total();
@@ -31,9 +34,24 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.scope(|ui| {
                 // Room for the link after a long text.
-                ui.set_max_width(ui.available_width() - if state.removal.is_some() { 45.0 } else { 0.0 });
-                status(state, queued).show(ui, state);
+                let link = if state.removal.is_some() {
+                    45.0
+                } else if news.is_some() {
+                    80.0
+                } else {
+                    0.0
+                };
+                ui.set_max_width(ui.available_width() - link);
+                match &news {
+                    Some((line, ..)) => drop(note(ui, line, t.text)),
+                    None => drop(status(state, queued).show(ui, state)),
+                }
             });
+            if let Some((_, Some((word, hint, action)))) = news {
+                if link(ui, word).on_hover_text(hint).clicked() {
+                    actions.push(action);
+                }
+            }
             // Something else may have been said since then, so the hint tells what the link is about.
             if state.removal.as_ref().is_some_and(|removal| link(ui, "Undo").on_hover_text(&removal.text).clicked()) {
                 actions.push(Action::Undo);
@@ -53,7 +71,7 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
                 actions.push(Action::Clear);
             }
             if button(ui, Some(Icon::Paste), "Paste", Tone::Plain, true)
-                .on_hover_text("Add a waystone or a tablet copied in the game with Ctrl+C")
+                .on_hover_text("Add an item copied in the game with Ctrl+C")
                 .clicked()
             {
                 actions.push(Action::Paste);
@@ -75,6 +93,26 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         });
     });
     line
+}
+
+/// What to click, a hint, and what it does.
+type Offer = (&'static str, &'static str, Action);
+
+/// What is said about a newer version, and what the player can do.
+fn update(update: &Update) -> Option<(String, Option<Offer>)> {
+    let offer = |word, release: &Release| match &release.setup {
+        Some(_) => {
+            (word, "Loads the new version, closes the program and starts it again.\nThe settings and the list stay.", Action::Update)
+        }
+        None => ("See it", "Opens its page in the browser", Action::Open(release.page.clone())),
+    };
+    match update {
+        Update::None => None,
+        Update::Ready(release) => Some((format!("Version {} is out", release.version), Some(offer("Update", release)))),
+        Update::Loading(release) => Some((format!("Loading version {}…", release.version), None)),
+        Update::Loaded(_) => Some(("Starting the setup…".into(), None)),
+        Update::Failed(release, why) => Some((format!("The update has failed: {why}"), Some(offer("Try again", release)))),
+    }
 }
 
 /// A line that keeps its height whatever is written on it, so the panel does not jump. Returns its place.

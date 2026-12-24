@@ -5,3 +5,6 @@
 settings.json
 settings.json.tmp
 settings.damaged.json
+list.json
+list.json.tmp
+list.damaged.json

@@ -103,6 +103,7 @@ fn tables() -> &'static Tables {
 /// Reads the table ahead. It takes a few milliseconds, and otherwise the panel would wait for them.
 pub fn preload() {
     tables();
+    super::good::preload();
 }
 
 fn form(stat: usize, kind: &str, text: &str) -> (String, Form) {

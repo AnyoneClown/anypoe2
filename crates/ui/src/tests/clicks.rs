@@ -170,7 +170,7 @@ fn a_double_click_is_one_click_however_long_a_frame_takes() {
 }
 
 #[test]
-fn closing_a_full_list_needs_two_clicks() {
+fn closing_a_list_that_cannot_be_saved_needs_two_clicks() {
     let mut screen = Screen::with_stones(Settings::default());
     let cross = pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
     let click = |screen: &mut Screen| {
@@ -180,7 +180,7 @@ fn closing_a_full_list_needs_two_clicks() {
                 .frame(vec![Event::PointerMoved(cross), Event::PointerButton { pos: cross, button, pressed, modifiers: Modifiers::NONE }]);
         }
     };
-    let warning = "Click again to close the program and lose 3 waystones";
+    let warning = "The list cannot be saved. Click again to lose 3 waystones";
     click(&mut screen);
     click(&mut screen);
     assert!(!screen.is_closed, "a double click is one click");
@@ -201,6 +201,10 @@ fn closing_a_full_list_needs_two_clicks() {
     let mut screen = Screen::new(Settings::default());
     click(&mut screen);
     assert!(screen.is_closed);
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.app.shared.save_list_with(|_| Ok(()));
+    click(&mut screen);
+    assert!(screen.is_closed, "they are there the next time");
 }
 
 #[test]
