@@ -3,63 +3,92 @@
 
 use super::save;
 use app::State;
+use eframe::egui::ColorImage;
 use marks::{Area, Card, Container, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Tab, Tabs, Tip, Tone, Worth};
 use paint::{draw_card, draw_loose, draw_stamps, draw_tip, Picture};
 use settings::{StashTab, ThemeName};
 use std::time::Instant;
 
 /// The prices over an inventory or a tab of the stash. The one in the game belongs to Grinding Gear Games, so this one is
-/// only a plain grid with stones.
+/// only a plain grid. The items have their real pictures when the folder of `orbs` has them, and `Waystone.png` for the
+/// waystones; otherwise there are plain stones.
 pub(super) fn cells(output: &str, height: i32, kind: StashTab) {
     let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, Tab::new(kind, false));
     let container = if kind == StashTab::Off { Container::Inventory } else { Container::Stash };
     let grid = layout.grid(container).unwrap();
     let whole = grid.whole();
     let price = |amount: &str, currency: &str, tone| {
-        // Some of them have a modifier the player has marked.
+        // Some of the waystones have a modifier the player has marked.
         let danger = matches!(amount, "85" | "2" | "…" | "18");
         (Label { amount: amount.into(), currency: currency.into(), tone, danger }, false)
     };
+    let waystone = "Waystone";
     let stones = [
-        ((0, 0), (price("3", "divine", Tone::Sure).0, true)),
-        ((1, 0), price("85", "exalted", Tone::Sure)),
-        ((2, 0), price("120", "exalted", Tone::Sure)),
-        ((0, 1), price("35", "chaos", Tone::Sure)),
-        ((1, 1), price("~12", "exalted", Tone::Unsure)),
-        ((2, 1), price("1", "divine", Tone::Sure)),
-        ((0, 2), price("…", "", Tone::Waiting)),
-        ((1, 2), price("?", "", Tone::Unknown)),
-        ((2, 2), price("~150", "chaos", Tone::Unsure)),
-        ((3, 0), price("6", "exalted", Tone::Sure)),
-        ((4, 0), price("2", "divine", Tone::Sure)),
-        ((5, 0), price("48", "exalted", Tone::Sure)),
-        ((3, 1), price("18", "chaos", Tone::Sure)),
-        ((4, 1), price("90", "exalted", Tone::Sure)),
-        ((5, 1), price("…", "", Tone::Waiting)),
+        ((0, 0), waystone, (price("3", "divine", Tone::Sure).0, true)),
+        ((1, 0), waystone, price("85", "exalted", Tone::Sure)),
+        ((2, 0), waystone, price("120", "exalted", Tone::Sure)),
+        ((0, 1), "Breach Tablet", price("35", "chaos", Tone::Sure)),
+        ((1, 1), "Overseer Tablet", price("~12", "exalted", Tone::Unsure)),
+        ((2, 1), "Visions of Paradise", price("1", "divine", Tone::Sure)),
+        ((0, 2), waystone, price("…", "", Tone::Waiting)),
+        ((1, 2), "Temple Tablet", price("?", "", Tone::Unknown)),
+        ((2, 2), "Abyss Tablet", price("~150", "chaos", Tone::Unsure)),
+        ((3, 0), waystone, price("6", "exalted", Tone::Sure)),
+        ((4, 0), waystone, price("2", "divine", Tone::Sure)),
+        ((5, 0), waystone, price("48", "exalted", Tone::Sure)),
+        ((3, 1), waystone, price("18", "chaos", Tone::Sure)),
+        ((4, 1), "Ritual Tablet", price("90", "exalted", Tone::Sure)),
+        ((5, 1), waystone, price("…", "", Tone::Waiting)),
     ];
     let mut colors = vec![[0x12u8, 0x10, 0x0f]; (whole.width * whole.height) as usize];
     let (columns, rows) = grid.size();
     for cell in (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row))) {
         let a = grid.place(cell);
-        let stone = stones.iter().any(|(c, _)| *c == cell);
+        let item = stones.iter().find(|(c, ..)| *c == cell).map(|(_, name, _)| *name);
+        let image = item.and_then(pictures::picture).map(|image| resized(&image, a.width, a.height));
         for (x, y) in (1..a.height).flat_map(|y| (1..a.width).map(move |x| (x, y))) {
             // A leaning oval with the light from above.
             let (u, v) = (x as f32 / a.width as f32 * 2.0 - 1.0, y as f32 / a.height as f32 * 2.0 - 1.0);
             let far = ((u * 1.45 + v * 0.3).powi(2) + (v * 1.15).powi(2)).sqrt();
             let light = (1.25 - v * 0.6 - u * 0.4 - far * 0.5).clamp(0.3, 1.6);
-            let color = if stone && far < 0.92 { [96.0, 84.0, 74.0].map(|c| (c * light) as u8) } else { [0x1c, 0x19, 0x17] };
+            let empty = [0x1c, 0x19, 0x17];
+            let color = match &image {
+                Some(image) => over(&empty, image[(y * a.width + x) as usize]),
+                None if item.is_some() && far < 0.92 => [96.0, 84.0, 74.0].map(|c| (c * light) as u8),
+                None => empty,
+            };
             colors[((a.top + y) * whole.width + a.left + x) as usize] = color;
         }
     }
-    let stamps: Vec<Stamp> = stones.into_iter().map(|(cell, (label, taken))| Stamp { area: grid.place(cell), label, taken }).collect();
+    let stamps: Vec<Stamp> = stones.into_iter().map(|(cell, _, (label, taken))| Stamp { area: grid.place(cell), label, taken }).collect();
     let picture = draw_stamps(whole.width, whole.height, &stamps, ThemeName::Ember);
-    let over = |(below, pixel): (&[u8; 3], &u32)| {
-        let left = 255 - (pixel >> 24);
-        let mix = |i: usize| (below[i] as u32 * left / 255 + (pixel >> (16 - 8 * i) & 0xff)).min(255) as u8;
-        [mix(0), mix(1), mix(2), 255]
+    let shown = |(below, pixel): (&[u8; 3], &u32)| {
+        let [r, g, b] = over(below, *pixel);
+        [r, g, b, 255]
     };
-    let bytes: Vec<u8> = colors.iter().zip(&picture.pixels).flat_map(over).collect();
+    let bytes: Vec<u8> = colors.iter().zip(&picture.pixels).flat_map(shown).collect();
     save(output, whole.width as u32, whole.height as u32, &bytes);
+}
+
+/// What is seen when a pixel is drawn over this colour.
+fn over(below: &[u8; 3], pixel: u32) -> [u8; 3] {
+    let left = 255 - (pixel >> 24);
+    std::array::from_fn(|c| (below[c] as u32 * left / 255 + (pixel >> (16 - 8 * c) & 0xff)).min(255) as u8)
+}
+
+/// A picture of an item in the size of its cell.
+fn resized(image: &ColorImage, width: i32, height: i32) -> Vec<u32> {
+    let [wide, high] = image.size;
+    let pixel = |i: i32| {
+        // The average of four points is good enough here.
+        let parts = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| {
+            let part = |at: i32, d: f32, side: i32, size: usize| ((at as f32 + d) / side as f32 * size as f32) as usize;
+            image.pixels[part(i / width, dy, height, high) * wide + part(i % width, dx, width, wide)].to_array()
+        });
+        let [r, g, b, a] = std::array::from_fn(|c| parts.iter().map(|part| part[c] as u32).sum::<u32>() / 4);
+        a << 24 | r << 16 | g << 8 | b
+    };
+    (0..width * height).map(pixel).collect()
 }
 
 /// What stands beside the cursor: the card of a stack in every state, and the plate for everything else.
@@ -177,8 +206,7 @@ pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
             let (x, y) = (left + i % picture.width, top + i / picture.width);
             if (0..width).contains(&x) && (0..shown).contains(&y) {
                 let below = &mut colors[(y * width + x) as usize];
-                let left = 255 - (pixel >> 24);
-                *below = std::array::from_fn(|c| (below[c] as u32 * left / 255 + (pixel >> (16 - 8 * c) & 0xff)).min(255) as u8);
+                *below = over(below, *pixel);
             }
         }
     };
@@ -190,17 +218,7 @@ pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
     let others = free.into_iter().copied().zip(others);
     for ((x, y), name) in priced.iter().copied().chain(others) {
         let Some(image) = pictures::picture(name) else { continue };
-        let [wide, high] = image.size;
-        let pixel = |i: i32| {
-            // The average of four points is good enough here.
-            let parts = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| {
-                let part = |at: i32, d: f32, size: usize| ((at as f32 + d) / side as f32 * size as f32) as usize;
-                image.pixels[part(i / side, dy, high) * wide + part(i % side, dx, wide)].to_array()
-            });
-            let [r, g, b, a] = std::array::from_fn(|c| parts.iter().map(|part| part[c] as u32).sum::<u32>() / 4);
-            a << 24 | r << 16 | g << 8 | b
-        };
-        let item = Picture { width: side, height: side, margin: 0, pixels: (0..side * side).map(pixel).collect() };
+        let item = Picture { width: side, height: side, margin: 0, pixels: resized(&image, side, side) };
         put(&item, x - side / 2, y - side / 2 - whole.top);
     }
     put(&prices, 0, 0);

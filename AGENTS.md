@@ -1,6 +1,16 @@
 # Working on Waystone Pricer
 
-It prices the waystones and tablets of Path of Exile 2 from similar listings on the trade site, and currency from what was exchanged in the game, in a panel over it. `README.md` tells what it does for a player. This file is for whoever changes the code, a person or an agent, and above all for several of them at the same time.
+It prices the waystones and tablets of Path of Exile 2 from similar listings on the trade site, and currency from what was exchanged in the game, in a panel over it. `README.md` presents it, and `docs/guide.md` tells a player how everything in it works. This file is for whoever changes the code, a person or an agent, and above all for several of them at the same time.
+
+## Building
+
+You need Rust 1.88 or newer. The `msvc` toolchain also needs the Visual Studio C++ Build Tools, and the `gnu` one needs nothing else. This puts `waystone-pricer.exe` into the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+`tools\setup-exe.ps1` also builds the setup, and needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) for it. A release is made by GitHub when a tag with the version of `Cargo.toml` is pushed, such as `v0.5.0`.
 
 ## The map
 
@@ -103,4 +113,4 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 - Tests are named like the sentences they prove: `a_removed_waystone_comes_back`. They need no network, no window and no game, and never wait for longer than a moment.
 - No new dependency without asking.
 - A commit has one line, `Waystone Pricer: what is different for the player or the developer`, and no other names in it. Commit and push only when the owner asks.
-- `README.md` is for players. Change it together with what it describes.
+- `README.md` presents the program to somebody who has never seen it, so it stays short: no details, no exceptions, nothing about the code. What a player needs to know is in `docs/guide.md`, and that is changed together with what it describes. What a developer needs to know is here.
