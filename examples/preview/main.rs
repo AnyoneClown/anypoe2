@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
+//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regex-form`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
 //! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
 //! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
@@ -21,7 +21,7 @@ use eframe::egui::{self, Event, PointerButton, Pos2};
 use items::{fill, fill_shop, STONES, TABLETS};
 use network::network;
 use pictures::{set_pictures, stop_waiting};
-use settings::{Choice, Settings, StashTab, ThemeName};
+use settings::{Choice, SavedRegex, Settings, StashTab, ThemeName};
 use stacks::fill_stacks;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -81,6 +81,14 @@ fn save(path: &str, width: u32, height: u32, rgba: &[u8]) {
     encoder.write_header().unwrap().write_image_data(rgba).unwrap();
 }
 
+/// Texts for the search field of the stash, as players write them. The last one has no name.
+const REGEXES: [(&str, &str); 4] = [
+    ("Safe waystones", r#""!mage p|imum p|with t" "tier 1[56]""#),
+    ("Rarity from 40%", r#""item r.*([4-9]\d|\d\d\d)%" "!corrupted""#),
+    ("Breach tablets to sell", r#""breach tablet" "y of h|of wom""#),
+    ("", r#""chaining|eater of worlds""#),
+];
+
 fn main() -> eframe::Result {
     stop_waiting(); // for those that are not given here
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -102,6 +110,9 @@ fn main() -> eframe::Result {
         settings.proxies.push("socks5://198.51.100.14:1080".into());
     }
     settings.warn_mods.insert("Players are periodically Cursed with Elemental Weakness".into());
+    if mode.starts_with("regex") {
+        settings.regexes = REGEXES.iter().filter_map(|(name, text)| SavedRegex::new(name, text)).collect();
+    }
     let scale = settings.scale as f32 / 100.0;
     if let Some(folder) = options.iter().find_map(|o| o.strip_prefix("orbs=")) {
         let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
@@ -196,6 +207,12 @@ fn main() -> eframe::Result {
         }
         if is_shop {
             app.open_shop(mode == "sales");
+        }
+        if mode == "regexes" {
+            app.open_regexes();
+        }
+        if mode == "regex-form" {
+            app.edit_regex(Some(0));
         }
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
             app.open_settings(tab - 1);

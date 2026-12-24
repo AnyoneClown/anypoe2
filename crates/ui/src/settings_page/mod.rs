@@ -115,8 +115,8 @@ impl SettingsPage {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if link(ui, "Reset to defaults")
                         .on_hover_text(
-                            "Everything except the league, the account, the proxies and the modifiers you marked. \
-                             The panel goes back to its usual place too.",
+                            "Everything except the league, the account, the proxies, the modifiers you marked and the regexes \
+                             you saved. The panel goes back to its usual place too.",
                         )
                         .clicked()
                     {
@@ -175,6 +175,7 @@ impl SettingsPage {
             own_connection: current.own_connection,
             free_position: current.free_position,
             details_open: current.details_open,
+            regexes: current.regexes.clone(),
             ..self.draft.clone()
         };
         if let Some(place) = self.reset_from {

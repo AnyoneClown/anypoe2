@@ -4,7 +4,7 @@ use super::{App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
 use app::{count, State, Update};
 use eframe::egui;
 use item::{Limits, Measure};
-use settings::Settings;
+use settings::{SavedRegex, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 use update::Release;
@@ -47,6 +47,15 @@ pub(super) enum Action {
     CloseShop,
     /// Look at what the player has for sale.
     CheckShop,
+    OpenRegexes,
+    CloseRegexes,
+    CopyRegex(String),
+    /// Opens the form for the one at this place, or for a new one.
+    EditRegex(Option<usize>),
+    /// Puts it at this place, or after the others.
+    KeepRegex(Option<usize>, SavedRegex),
+    ForgetRegex(usize),
+    CloseRegexForm,
     /// This listing, gone at this check, was not sold.
     ForgetSale(String, i64),
     /// Where they were left.
@@ -88,6 +97,12 @@ impl App {
             | Action::ForgetModifier(_)
             | Action::OpenShop
             | Action::CloseShop
+            | Action::OpenRegexes
+            | Action::CloseRegexes
+            | Action::EditRegex(_)
+            | Action::KeepRegex(..)
+            | Action::ForgetRegex(_)
+            | Action::CloseRegexForm
             | Action::ForgetSale(..)
             | Action::CloseProgram => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
@@ -148,6 +163,15 @@ impl App {
                     state.notify("The clipboard is busy, try again")
                 }
             }
+            Action::CopyRegex(text) => {
+                let done = self.desktop().copy(&text);
+                let mut state = self.shared.lock();
+                if done {
+                    state.tell("Copied, now paste it into the search field of the stash")
+                } else {
+                    state.notify("The clipboard is busy, try again")
+                }
+            }
             Action::Paste => {
                 let text = self.desktop().copied(Duration::from_millis(100));
                 let mut state = self.shared.lock();
@@ -192,6 +216,28 @@ impl App {
             Action::ForgetModifier(measure) => self.change_settings(|s| s.forget_modifier(measure)),
             Action::OpenShop => self.open_shop(false),
             Action::CloseShop => self.shop = None,
+            Action::OpenRegexes => self.open_regexes(),
+            Action::CloseRegexes => self.regexes = None,
+            Action::EditRegex(at) => {
+                self.edit_regex(at);
+                self.desktop().set_editing(true);
+            }
+            Action::KeepRegex(at, regex) => {
+                self.change_settings(|s| match at.and_then(|at| s.regexes.get_mut(at)) {
+                    Some(old) => *old = regex,
+                    None => s.regexes.push(regex),
+                });
+                self.close_regex_form();
+            }
+            Action::ForgetRegex(at) => {
+                self.change_settings(|s| {
+                    if at < s.regexes.len() {
+                        s.regexes.remove(at);
+                    }
+                });
+                self.close_regex_form();
+            }
+            Action::CloseRegexForm => self.close_regex_form(),
             Action::CheckShop => self.shared.lock().check_shop(),
             Action::ForgetSale(id, at) => self.shared.lock().forget_sale(&id, at),
             Action::Arrange => self.shared.lock().arrange(),
@@ -238,6 +284,14 @@ impl App {
             Action::Undo => self.shared.lock().undo(),
         }
         self.shared.changed();
+    }
+
+    /// The game gets the keyboard back.
+    fn close_regex_form(&mut self) {
+        if let Some(page) = &mut self.regexes {
+            page.close_form();
+        }
+        self.desktop().set_editing(false);
     }
 
     /// This click changes what the next one does if it is no farther away than that, and a double click

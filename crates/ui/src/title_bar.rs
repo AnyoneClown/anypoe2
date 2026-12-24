@@ -6,7 +6,18 @@ use super::{orbs, Action, TITLE_HEIGHT};
 use app::State;
 use eframe::egui::{pos2, vec2, Align, Align2, Layout, Rect, Sense, Ui, UiBuilder};
 
-pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, actions: &mut Vec<Action>) {
+/// What is below the title.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    List,
+    Shop,
+    Regexes,
+    /// One of them is being written, and the settings would take its place.
+    RegexForm,
+    Settings,
+}
+
+pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Action>) {
     let t = theme();
     let bar = ui.max_rect();
     let drag = ui.interact(bar, ui.id().with("drag"), Sense::drag());
@@ -22,26 +33,29 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, a
     ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let size = vec2(34.0, TITLE_HEIGHT);
-        let hint = match (in_settings, in_shop) {
-            (true, _) => "Close the settings without saving",
-            (_, true) => "Back to the list",
-            _ => "Close the program",
+        let hint = match page {
+            Page::Settings => "Close the settings without saving",
+            Page::RegexForm => "Close the form without saving",
+            Page::Shop | Page::Regexes => "Back to the list",
+            Page::List => "Close the program",
         };
         if icon_button(ui, Icon::Close, size, hint).clicked() {
-            actions.push(match (in_settings, in_shop) {
-                (true, _) => Action::CloseSettings { save: false },
-                (_, true) => Action::CloseShop,
-                _ => Action::CloseProgram,
+            actions.push(match page {
+                Page::Settings => Action::CloseSettings { save: false },
+                Page::Shop => Action::CloseShop,
+                Page::Regexes => Action::CloseRegexes,
+                Page::RegexForm => Action::CloseRegexForm,
+                Page::List => Action::CloseProgram,
             });
         }
         let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
         if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
             actions.push(Action::Minimize);
         }
-        if !in_settings && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
+        if !matches!(page, Page::Settings | Page::RegexForm) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
         }
-        if !in_settings && !in_shop && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
+        if page == Page::List && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
             actions.push(Action::OpenShop);
         }
         right = ui.min_rect().left();

@@ -37,7 +37,7 @@ pub trait Desktop {
     }
     /// Gives the window the look and the place these settings ask for.
     fn apply_settings(&self, _: &Settings) {}
-    /// The settings are open: the panel takes the keyboard and stays where it is.
+    /// The settings or a form are open: the panel takes the keyboard and stays where it is.
     fn set_editing(&self, _: bool) {}
     /// The settings in the state are new, and the hotkeys may be too.
     fn settings_changed(&self) {}

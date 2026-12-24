@@ -142,7 +142,7 @@ impl Input {
                 self.show_panel();
                 // Beside the cursor the price itself says more.
                 if panel::is_editing() && placed == Placed::Over {
-                    self.say("Close the settings to see more", point);
+                    self.say("Save or cancel in the panel to see more", point);
                 }
             }
             Reply::Panel => self.show_panel(),

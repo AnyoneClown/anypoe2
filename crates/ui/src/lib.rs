@@ -1,4 +1,5 @@
-//! The panel: a list of items, the details of the selected one, the shop of the player, and the settings.
+//! The panel: a list of items, the details of the selected one, the shop of the player, the texts for the search field
+//! of the stash, and the settings.
 //!
 //! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
 //! state is no longer locked. Each part of the panel has a file or a folder of its own.
@@ -10,6 +11,7 @@ mod format;
 mod list;
 mod orbs;
 mod proxies;
+mod regex_page;
 mod settings_page;
 mod shop_page;
 #[cfg(test)]
@@ -21,13 +23,14 @@ mod widgets;
 use actions::Action;
 use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
 use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
+use regex_page::RegexPage;
 use settings::ThemeName;
 use settings_page::SettingsPage;
 use shop_page::ShopPage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::theme;
-use title_bar::title_bar;
+use title_bar::{title_bar, Page};
 use widgets::stroke;
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
@@ -49,6 +52,8 @@ pub struct App {
     settings_tab: usize,
     /// Open instead of the list. The settings are shown over it.
     shop: Option<ShopPage>,
+    /// The same. Only one of the two is open.
+    regexes: Option<RegexPage>,
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
@@ -92,6 +97,7 @@ impl App {
             settings: None,
             settings_tab: 0,
             shop: None,
+            regexes: None,
             details: Default::default(),
             look: None,
             shown: 0,
@@ -114,6 +120,17 @@ impl App {
     /// Opens the shop, or the sales in it. For the preview example.
     pub fn open_shop(&mut self, with_sales: bool) {
         self.shop = Some(if with_sales { ShopPage::with_sales() } else { ShopPage::default() });
+    }
+
+    /// Opens the texts for the search field of the stash. For the preview example.
+    pub fn open_regexes(&mut self) {
+        self.regexes = Some(RegexPage::default());
+    }
+
+    /// Opens the form for the one at this place, or for a new one. For the preview example.
+    pub fn edit_regex(&mut self, at: Option<usize>) {
+        let state = self.shared.lock();
+        self.regexes.get_or_insert_default().edit(&state, at);
     }
 
     /// Shows the modifiers of the selected item. For the preview example.
@@ -141,7 +158,8 @@ impl App {
         }
         let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
         let mut texts = names.chain([state.settings.league.as_str()]);
-        self.has_system_fonts = texts.any(theme::needs_system_fonts);
+        self.has_system_fonts =
+            texts.any(theme::needs_system_fonts) || self.regexes.as_ref().is_some_and(|page| page.needs_system_fonts(state));
         self.has_system_fonts
     }
 }
@@ -221,19 +239,32 @@ impl App {
 
     fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
         let t = theme();
-        // They are below the list, so a press in the game leaves the shop.
-        if std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
-            self.shop = None;
+        let has_form = self.regexes.as_ref().is_some_and(RegexPage::has_form);
+        // They are below the list, so a press in the game leaves the other pages. What is being written is not lost: then it
+        // waits until the form is closed.
+        if !has_form && std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
+            (self.shop, self.regexes) = (None, None);
         }
+        let page = match (&self.settings, &self.shop, &self.regexes) {
+            (Some(_), ..) => Page::Settings,
+            (_, Some(_), _) => Page::Shop,
+            _ if has_form => Page::RegexForm,
+            (.., Some(_)) => Page::Regexes,
+            _ => Page::List,
+        };
         let chrome = Frame::new().fill(t.chrome);
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
-            title_bar(ui, state, self.settings.is_some(), self.shop.is_some(), actions);
+            title_bar(ui, state, page, actions);
         });
         if let Some(page) = &mut self.settings {
             self.line = page.show(context, state, actions);
             return;
         }
         if let Some(page) = &mut self.shop {
+            self.line = page.show(context, state, actions);
+            return;
+        }
+        if let Some(page) = &mut self.regexes {
             self.line = page.show(context, state, actions);
             return;
         }

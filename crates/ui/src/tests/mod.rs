@@ -13,6 +13,7 @@ mod list;
 mod looks;
 mod notices;
 mod proxies;
+mod regexes;
 mod settings_page;
 mod shop;
 mod tablets;

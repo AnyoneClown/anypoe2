@@ -28,6 +28,7 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 - **Knows what currency really sells for.** Over 600 things from the currency exchange are priced by what players gave for them, not by what they ask.
 - **Checks your shop.** It tells what is too cheap, too dear or not selling, and keeps a list of what is gone.
 - **Warns about dangerous waystones.** Mark a modifier once, and every waystone with it gets a sign.
+- **Keeps your stash regex.** Save the ones you use under a name, and copy any of them with one click.
 - **Reads all ten languages** of the game client.
 
 ## Getting started

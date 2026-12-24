@@ -53,6 +53,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | adding, removing, undoing and sorting items | `app/src/state.rs`, `entry.rs` |
 | what is kept until the next start: the list, the shop and the sales | `app/src/saved.rs`, and `trade/src/limits.rs` for the names of the values in it |
 | the check of the shop | `app/src/worker/shop.rs`; what is said about a price and what counts as sold: `app/src/shop.rs`; its page: `ui/src/shop_page.rs` |
+| the regexes the player keeps for the search field of the stash | `settings/src/regex.rs`; their page and its form: `ui/src/regex_page.rs` |
 | looking for a newer version, and bringing it | `update/src/`, `app/src/updates.rs`; the setup: `tools/setup.iss`; the release: `.github/workflows/release.yml` |
 | the list, the footer, the title | `ui/src/list.rs`, `footer.rs`, `title_bar.rs` |
 | the details of the selected item | `ui/src/details/` |

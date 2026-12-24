@@ -190,7 +190,7 @@ pub(super) fn show() {
 }
 
 /// Puts the panel in its place over the game, unless it is there already. It must not jump away from under
-/// the mouse, so this waits while the settings are open or the player is moving it. A hidden one has no place.
+/// the mouse, so this waits while the settings or a form are open and while the player is moving it. A hidden one has no place.
 pub(super) fn stand(game: &RECT) {
     if is_editing() || !is_visible() || dragging().is_some() {
         return;

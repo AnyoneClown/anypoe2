@@ -65,6 +65,10 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         if button(ui, Some(Icon::Sort), "Sort", Tone::Plain, state.entries.len() > 1).on_hover_text(hint).clicked() {
             actions.push(Action::Arrange);
         }
+        let hint = "The texts you have saved for the search field of the stash";
+        if button(ui, Some(Icon::Search), "Regex", Tone::Plain, true).on_hover_text(hint).clicked() {
+            actions.push(Action::OpenRegexes);
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let any = !state.entries.is_empty();
             if button(ui, Some(Icon::Trash), "Clear", Tone::Danger, any).clicked() {

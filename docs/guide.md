@@ -8,6 +8,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
 - [Currency, omens and runes](#currency-omens-and-runes)
 - [My shop](#my-shop)
+- [Regex for the stash](#regex-for-the-stash)
 - [Proxies](#proxies)
 - [Where the price comes from](#where-the-price-comes-from): [how sure it is](#how-sure-it-is), [what matters on a tablet](#what-matters-on-a-tablet)
 - [Settings](#settings)
@@ -127,6 +128,18 @@ Checking takes only the searches that your list does not need: ten items take ab
 In the game, press the hotkey on one item of a tab of your shop. Everything else in this tab that is too cheap or too dear gets a frame with its new price too, so you can go through the tab and change them. A frame goes away when you confirm the new price with Enter or take the item out. This works for an hour after a check, because later things may lie somewhere else. If no other frames appear, nothing in the tab needs another price, two of your tabs have the same name, or you have moved the item since the check.
 
 **Sales** collects what was for sale at one check and is gone at the next one. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
+
+## Regex for the stash
+
+<img src="regex.png" width="300" alt="Three saved texts with their names, and one without">
+
+**Regex** below the list keeps the texts you use in the search field of the stash, so you do not have to look for them every time.
+
+- **New** opens a form. Paste or write the text, give it a name if you want one, and press Enter or **Save**.
+- A click on a saved one copies it. Then click the search field of the stash in the game and press Ctrl+V.
+- The pencil changes one or deletes it.
+
+The game takes up to 250 characters, and the form counts them. The program changes nothing in the text, except that several lines become one. Everything is kept in `settings.json`, and **Reset to defaults** leaves it alone.
 
 ## Proxies
 

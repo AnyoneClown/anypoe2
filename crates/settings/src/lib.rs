@@ -4,10 +4,12 @@ mod choices;
 mod command;
 pub mod file;
 pub mod hotkey;
+mod regex;
 mod storage;
 
 pub use choices::*;
 pub use command::Command;
+pub use regex::{SavedRegex, LONGEST_REGEX};
 
 use item::{Item, Measure, PropDef, Role, PROPS};
 use net::Connection;
@@ -88,6 +90,8 @@ pub struct Settings {
     pub inventory_key: String,
     /// Modifiers to warn about, with `#` in place of the numbers.
     pub warn_mods: BTreeSet<String>,
+    /// For the search field of the stash, in the order the player has added them.
+    pub regexes: Vec<SavedRegex>,
 
     // ---- hotkeys ----
     /// Add the item under the cursor.
@@ -141,6 +145,7 @@ impl Default for Settings {
             listed_in_shop: true,
             inventory_key: "I".into(),
             warn_mods: BTreeSet::new(),
+            regexes: Vec::new(),
             hotkey_add: "Ctrl+Q".into(),
             hotkey_total: "Ctrl+Shift+E".into(),
             hotkey_toggle: "Ctrl+Shift+Q".into(),
@@ -188,6 +193,7 @@ impl Settings {
             opacity: other.opacity,
             free_position: other.free_position,
             details_open: other.details_open,
+            regexes: other.regexes.clone(),
             ..self.clone()
         };
         same == *other
