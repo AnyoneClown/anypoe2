@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 item.workspace = true
+journal.workspace = true
 net.workspace = true
 pictures.workspace = true
 pricing.workspace = true

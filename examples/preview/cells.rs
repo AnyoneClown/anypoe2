@@ -194,10 +194,13 @@ pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
     let cards = cards.chain(totals.iter().map(|total| draw_total(total, height, theme)));
     let mut pictures: Vec<Picture> = cards.chain(labels.iter().map(|label| draw_tip(label, height / 36, theme))).collect();
 
-    // Two columns over something that is neither black nor plain.
     let third = pictures.split_off(8);
     let second = pictures.split_off(4);
-    let columns = [pictures, second, third];
+    columns(output, height, &[pictures, second, third]);
+}
+
+/// The pictures in these columns, over something that is neither black nor plain.
+pub(super) fn columns(output: &str, height: i32, columns: &[Vec<Picture>]) {
     let gap = height / 90;
     let wide = columns.iter().flatten().map(|p| p.width).max().unwrap() + gap;
     let high = columns.iter().map(|c| c.iter().map(|p| p.height + gap).sum::<i32>()).max().unwrap() + gap;
@@ -209,7 +212,7 @@ pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
             [light as u8, (light * 0.86) as u8, (light * 0.72) as u8, 255]
         })
         .collect();
-    for (column, pictures) in (0..).zip(&columns) {
+    for (column, pictures) in (0..).zip(columns) {
         let mut top = gap;
         for picture in pictures {
             for (i, pixel) in (0..).zip(&picture.pixels) {

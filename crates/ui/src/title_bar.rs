@@ -6,7 +6,16 @@ use super::{orbs, Action, TITLE_HEIGHT};
 use app::State;
 use eframe::egui::{pos2, vec2, Align, Align2, Layout, Rect, Sense, Ui, UiBuilder};
 
-pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, actions: &mut Vec<Action>) {
+/// What is below the title.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    List,
+    Shop,
+    Maps,
+    Settings,
+}
+
+pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Action>) {
     let t = theme();
     let bar = ui.max_rect();
     let drag = ui.interact(bar, ui.id().with("drag"), Sense::drag());
@@ -21,27 +30,33 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, a
     let mut right = bar.right();
     ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let size = vec2(34.0, TITLE_HEIGHT);
-        let hint = match (in_settings, in_shop) {
-            (true, _) => "Close the settings without saving",
-            (_, true) => "Back to the list",
-            _ => "Close the program",
+        // The league needs the rest.
+        let size = vec2(29.0, TITLE_HEIGHT);
+        let hint = match page {
+            Page::Settings => "Close the settings without saving",
+            Page::Shop | Page::Maps => "Back to the list",
+            Page::List => "Close the program",
         };
         if icon_button(ui, Icon::Close, size, hint).clicked() {
-            actions.push(match (in_settings, in_shop) {
-                (true, _) => Action::CloseSettings { save: false },
-                (_, true) => Action::CloseShop,
-                _ => Action::CloseProgram,
+            actions.push(match page {
+                Page::Settings => Action::CloseSettings { save: false },
+                Page::Shop => Action::CloseShop,
+                Page::Maps => Action::CloseMaps,
+                Page::List => Action::CloseProgram,
             });
         }
         let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
         if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
             actions.push(Action::Minimize);
         }
-        if !in_settings && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
+        if page != Page::Settings && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
         }
-        if !in_settings && !in_shop && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
+        let hint = "My maps: how long they take, and how the experience grows";
+        if page == Page::List && icon_button(ui, Icon::Clock, size, hint).clicked() {
+            actions.push(Action::OpenMaps);
+        }
+        if page == Page::List && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
             actions.push(Action::OpenShop);
         }
         right = ui.min_rect().left();
@@ -72,7 +87,7 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, a
     let painter = ui.painter();
     logo(painter, pos2(bar.left() + 20.0, y), 10.0);
     let league = if state.settings.league.is_empty() { "Waystone Pricer" } else { &state.settings.league };
-    let galley = elided(painter, league, semibold(14.0), t.text, right - bar.left() - 50.0);
+    let galley = elided(painter, league, semibold(14.0), t.text, right - bar.left() - 46.0);
     let cut = galley.elided;
     let name = put(painter, pos2(bar.left() + 36.0, y), Align2::LEFT_CENTER, galley);
     if cut {

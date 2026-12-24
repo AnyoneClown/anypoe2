@@ -21,6 +21,7 @@ impl Input {
             self.kept.keep(self.window, self.options.restore_clipboard);
         }
         self.tip.hide(); // it was about the previous press
+        self.stop_looking();
         self.adds_up = false;
         self.dismissed = false;
         self.was_hidden = self.prices.marks.is_hidden();

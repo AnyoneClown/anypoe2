@@ -1,0 +1,10 @@
+[package]
+name = "journal"
+description = "What the player has done: the maps from the log of the game, and the experience from the words over its bar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false

@@ -1,4 +1,4 @@
-//! Starts everything: the window, the thread that reads the keys, and the one that prices the items.
+//! Starts everything: the window, the threads that read the keys and the log of the game, and the one that prices the items.
 
 #![windows_subsystem = "windows"]
 
@@ -82,9 +82,11 @@ fn run() -> ExitCode {
             let input = shared.clone();
             let keeper = shared.clone();
             let updates = shared.clone();
+            let maps = shared.clone();
             start("hotkeys", move || win::run_input(input));
             start("list", move || app::run_keeper(keeper));
             start("updates", move || app::run_updates(updates));
+            start("maps", move || app::run_maps(maps, win::game_log, win::wall_clock_ahead));
             start("prices", move || app::run_worker(shared));
             Ok(Box::new(app))
         }),

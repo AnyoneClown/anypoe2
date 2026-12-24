@@ -11,18 +11,18 @@ use trade::currency_names;
 
 const WIDTH: f32 = 320.0;
 const HEIGHT: f32 = 122.0;
-const TOTAL_HEIGHT: f32 = 162.0;
+pub(crate) const TOTAL_HEIGHT: f32 = 162.0;
 const ROUND: f32 = 8.0;
 /// How far the shadow reaches.
 const SHADOW: f32 = 16.0;
 /// The last line, with how sure the price is.
 const STRIP: f32 = 28.0;
 const TILE: f32 = 64.0;
-const SIDE: f32 = 12.0;
+pub(crate) const SIDE: f32 = 12.0;
 /// In a small window the letters would be too small to read, so there the card does not shrink any more.
 const SMALLEST: f32 = 0.9;
 
-fn size_of(game_height: i32) -> f32 {
+pub(crate) fn size_of(game_height: i32) -> f32 {
     (game_height as f32 / 1440.0).max(SMALLEST)
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn plate(width: i32, height: i32, s: f32, t: &Theme) -> (Picture, [f3
 }
 
 /// Writes in the middle of this height and returns where the text ends.
-fn line(picture: &mut Picture, weight: Weight, size: f32, (x, middle): (f32, f32), text: &str, ink: Color32) -> f32 {
+pub(crate) fn line(picture: &mut Picture, weight: Weight, size: f32, (x, middle): (f32, f32), text: &str, ink: Color32) -> f32 {
     write(picture, weight, text, size, (x, (middle + size * 0.355).round()), ink)
 }
 
@@ -91,7 +91,7 @@ fn elided(weight: Weight, size: f32, text: &str, room: f32) -> String {
 }
 
 /// The same height, but the text ends here.
-fn line_to(picture: &mut Picture, size: f32, (end, middle): (f32, f32), text: &str, ink: Color32) {
+pub(crate) fn line_to(picture: &mut Picture, size: f32, (end, middle): (f32, f32), text: &str, ink: Color32) {
     line(picture, Weight::Regular, size, (end - width(Weight::Regular, size, text), middle), text, ink);
 }
 
@@ -100,7 +100,7 @@ fn unit(currency: &str) -> &str {
 }
 
 /// An empty card of this height, the space inside its edge, and where its last line begins.
-fn blank(height: f32, s: f32, t: &Theme) -> (Picture, [f32; 4], f32) {
+pub(crate) fn blank(height: f32, s: f32, t: &Theme) -> (Picture, [f32; 4], f32) {
     let (mut picture, inside) = plate((WIDTH * s).round() as i32, (height * s).round() as i32, s, t);
     let strip = (inside[3] - (STRIP - 1.0) * s).round();
     rounded(&mut picture, inside, ROUND * s - 1.0, strip, t.chrome);

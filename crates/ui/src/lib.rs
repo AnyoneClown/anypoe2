@@ -1,4 +1,4 @@
-//! The panel: a list of items, the details of the selected one, the shop of the player, and the settings.
+//! The panel: a list of items, the details of the selected one, the shop of the player, their maps, and the settings.
 //!
 //! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
 //! state is no longer locked. Each part of the panel has a file or a folder of its own.
@@ -8,6 +8,7 @@ mod details;
 mod footer;
 mod format;
 mod list;
+mod maps_page;
 mod orbs;
 mod proxies;
 mod settings_page;
@@ -21,13 +22,14 @@ mod widgets;
 use actions::Action;
 use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
 use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
+use maps_page::MapsPage;
 use settings::ThemeName;
 use settings_page::SettingsPage;
 use shop_page::ShopPage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::theme;
-use title_bar::title_bar;
+use title_bar::{title_bar, Page};
 use widgets::stroke;
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
@@ -49,6 +51,8 @@ pub struct App {
     settings_tab: usize,
     /// Open instead of the list. The settings are shown over it.
     shop: Option<ShopPage>,
+    /// The same. Only one of the two is open.
+    maps: Option<MapsPage>,
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
@@ -92,6 +96,7 @@ impl App {
             settings: None,
             settings_tab: 0,
             shop: None,
+            maps: None,
             details: Default::default(),
             look: None,
             shown: 0,
@@ -114,6 +119,11 @@ impl App {
     /// Opens the shop, or the sales in it. For the preview example.
     pub fn open_shop(&mut self, with_sales: bool) {
         self.shop = Some(if with_sales { ShopPage::with_sales() } else { ShopPage::default() });
+    }
+
+    /// Opens the maps of this session, or those of the last days. For the preview example.
+    pub fn open_maps(&mut self, with_days: bool) {
+        self.maps = Some(if with_days { MapsPage::with_days() } else { MapsPage::default() });
     }
 
     /// Shows the modifiers of the selected item. For the preview example.
@@ -141,7 +151,8 @@ impl App {
         }
         let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
         let mut texts = names.chain([state.settings.league.as_str()]);
-        self.has_system_fonts = texts.any(theme::needs_system_fonts);
+        let has_maps = self.maps.is_some() && state.maps.played.runs.iter().any(|run| theme::needs_system_fonts(&run.name));
+        self.has_system_fonts = has_maps || texts.any(theme::needs_system_fonts);
         self.has_system_fonts
     }
 }
@@ -201,7 +212,8 @@ impl App {
             if let Update::Loaded(release, setup) = &state.update {
                 actions.push(Action::Install(release.clone(), setup.clone()));
             }
-            schedule_repaint(context, &state, self.settings.is_some());
+            let has_clock = self.settings.is_some() || self.maps.is_some() && state.maps.is_running();
+            schedule_repaint(context, &state, has_clock, self.maps.is_some());
         }
         if needs_fonts {
             must_be_unlocked();
@@ -221,19 +233,29 @@ impl App {
 
     fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
         let t = theme();
-        // They are below the list, so a press in the game leaves the shop.
+        // They are below the list, so a press in the game leaves the other pages.
         if std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
-            self.shop = None;
+            (self.shop, self.maps) = (None, None);
         }
+        let page = match (&self.settings, &self.shop, &self.maps) {
+            (Some(_), ..) => Page::Settings,
+            (_, Some(_), _) => Page::Shop,
+            (.., Some(_)) => Page::Maps,
+            _ => Page::List,
+        };
         let chrome = Frame::new().fill(t.chrome);
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
-            title_bar(ui, state, self.settings.is_some(), self.shop.is_some(), actions);
+            title_bar(ui, state, page, actions);
         });
         if let Some(page) = &mut self.settings {
             self.line = page.show(context, state, actions);
             return;
         }
         if let Some(page) = &mut self.shop {
+            self.line = page.show(context, state, actions);
+            return;
+        }
+        if let Some(page) = &mut self.maps {
             self.line = page.show(context, state, actions);
             return;
         }
@@ -293,13 +315,13 @@ fn expire_notices(context: &egui::Context, state: &mut LockedState) {
     }
 }
 
-fn schedule_repaint(context: &egui::Context, state: &State, in_settings: bool) {
+fn schedule_repaint(context: &egui::Context, state: &State, has_clock: bool, has_maps: bool) {
     let ahead = |until: Option<Instant>| until.is_some_and(|until| until > Instant::now());
-    // The Proxies tab and the hint of the footer count down too.
-    if in_settings || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
+    // The clock of the map, the Proxies tab and the hint of the footer change every second.
+    if has_clock || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
         context.request_repaint_after(Duration::from_secs(1));
-    } else if !state.entries.is_empty() || state.shop.checked_at.is_some() {
-        context.request_repaint_after(Duration::from_secs(60)); // the ages of prices and listings
+    } else if !state.entries.is_empty() || state.shop.checked_at.is_some() || has_maps {
+        context.request_repaint_after(Duration::from_secs(60)); // the ages of prices, listings, looks and maps
     }
 }
 

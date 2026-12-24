@@ -71,6 +71,7 @@ name = "app"
 version = "0.6.1"
 dependencies = [
  "item",
+ "journal",
  "net",
  "pictures",
  "pricing",
@@ -1023,6 +1024,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "journal"
+version = "0.6.1"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1112,6 +1117,7 @@ version = "0.6.1"
 dependencies = [
  "app",
  "item",
+ "journal",
  "pricing",
  "settings",
  "trade",
@@ -2289,6 +2295,7 @@ dependencies = [
  "app",
  "eframe",
  "item",
+ "journal",
  "net",
  "paint",
  "pictures",
@@ -2579,6 +2586,7 @@ dependencies = [
  "app",
  "eframe",
  "item",
+ "journal",
  "marks",
  "net",
  "paint",
@@ -2651,6 +2659,7 @@ version = "0.6.1"
 dependencies = [
  "app",
  "item",
+ "journal",
  "marks",
  "paint",
  "pictures",

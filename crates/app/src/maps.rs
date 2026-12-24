@@ -1,0 +1,208 @@
+//! The maps the player has played, and how the experience has grown with them.
+//!
+//! A thread of its own reads the log of the game from the last days, and then whatever the game adds to it. The experience
+//! is not in the log: it comes from the presses of the player on the experience bar.
+
+use super::Shared;
+use journal::{Experience, Follower, Gain, Look, Played, Run};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::Duration;
+use trade::unix_now;
+
+const EVERY: Duration = Duration::from_secs(1);
+/// What is older is of no use any more: another league, another character.
+const DAYS: i64 = 30 * 86_400;
+/// A few weeks of looking after every map or two.
+const LOOKS: usize = 300;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Log {
+    /// The game has not been seen yet, and only it tells where its log is.
+    #[default]
+    Unknown,
+    Read,
+    /// It cannot be read, and why.
+    Failed(String),
+}
+
+#[derive(Default)]
+pub struct Maps {
+    pub log: Log,
+    pub played: Arc<Played>,
+    /// The experience at every press on its bar, from the first to the last one.
+    pub looks: Vec<Look>,
+    /// Where the log was the last time, so that the maps are there without the game too.
+    pub(super) path: Option<PathBuf>,
+    /// How many seconds the clock on the wall is ahead of that of the world. The log knows only the first one.
+    pub ahead: i64,
+}
+
+impl Maps {
+    /// What the clock on the wall shows.
+    pub fn now(&self) -> i64 {
+        unix_now() + self.ahead
+    }
+
+    /// The runs since the player has sat down to play, or none after a long break.
+    pub fn session(&self) -> &[Run] {
+        if self.played.is_over(self.now()) {
+            return &[];
+        }
+        self.played.session()
+    }
+
+    /// The player is in the last map, even if its clock stands still for the moment.
+    pub fn is_inside(&self) -> bool {
+        self.played.is_inside
+    }
+
+    /// The clock of the last map runs.
+    pub fn is_running(&self) -> bool {
+        self.played.inside_since.is_some()
+    }
+
+    /// Since the last look before the maps played last.
+    pub fn gain(&self) -> Option<Gain> {
+        Gain::of(&self.looks, &self.played)
+    }
+
+    /// Since this moment.
+    pub fn gain_since(&self, moment: i64) -> Option<Gain> {
+        Gain::since(&self.looks, &self.played, moment)
+    }
+
+    /// The player has looked at the experience.
+    pub fn look(&mut self, at: i64, experience: Experience) {
+        // After the clock has been put back this would be earlier than the last one, and nothing would be right any more.
+        self.looks.retain(|look| look.at <= at);
+        self.looks.push(Look { at, experience });
+        let old = self.looks.len().saturating_sub(LOOKS);
+        self.looks.drain(..old);
+    }
+}
+
+/// Follows the log for as long as the program is open. `find` tells where the log of the running game is, and `ahead` how far
+/// the clock on the wall is ahead of that of the world.
+pub fn run_maps(shared: Arc<Shared>, find: impl Fn() -> Option<PathBuf>, ahead: impl Fn() -> i64) {
+    let mut follower = None;
+    loop {
+        follow(&shared, &mut follower, find(), ahead());
+        sleep(EVERY);
+    }
+}
+
+fn follow(shared: &Shared, follower: &mut Option<Follower>, found: Option<PathBuf>, ahead: i64) {
+    // Reading the log for the first time takes a moment, and somebody may look at the experience in the meantime.
+    let has_moved = shared.lock().maps.ahead != ahead;
+    if has_moved {
+        shared.lock().maps.ahead = ahead;
+    }
+    let is_running = found.is_some();
+    let path = found.or_else(|| shared.lock().maps.path.clone());
+    let news = match &path {
+        None => Ok(false),
+        Some(path) => read(follower, path, unix_now() + ahead - DAYS, is_running),
+    };
+    let log = match &news {
+        _ if path.is_none() => Log::Unknown,
+        Ok(_) => Log::Read,
+        Err(error) => Log::Failed(error.to_string()),
+    };
+    let played = news.unwrap_or_default().then(|| follower.as_ref().map(|follower| Arc::new(follower.played().clone()))).flatten();
+    {
+        let mut state = shared.lock();
+        let maps = &state.maps;
+        if played.is_none() && maps.log == log && maps.path == path && !has_moved {
+            return;
+        }
+        let maps = &mut state.maps;
+        (maps.log, maps.path) = (log, path);
+        if let Some(played) = played {
+            maps.played = played;
+        }
+    }
+    shared.show();
+}
+
+/// Tells whether anything is different now.
+fn read(follower: &mut Option<Follower>, path: &PathBuf, since: i64, is_running: bool) -> io::Result<bool> {
+    let is_new = follower.as_ref().is_none_or(|follower| follower.path() != path);
+    if is_new {
+        *follower = Some(Follower::new(path, since)?);
+    }
+    let Some(follower) = follower else { return Ok(false) };
+    let mut has_changed = is_new || follower.read_on()?;
+    if !is_running && follower.played().is_inside {
+        has_changed |= follower.stop();
+    }
+    Ok(has_changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const LINES: &str = "2026/12/24 20:00:00 5 a [INFO Client 5] Generating level 80 area \"MapAugury\" with seed 1\r\n\
+                         2026/12/24 20:00:00 5 a [INFO Client 5] [LOADING SCREEN] (Augury) Duration = 1 seconds\r\n\
+                         2026/12/24 20:03:00 5 a [INFO Client 5] nothing of interest\r\n";
+
+    fn experience(points: u64) -> Experience {
+        Experience::new(points).unwrap()
+    }
+
+    #[test]
+    fn the_log_is_known_after_the_game_has_been_closed_too() {
+        let folder = std::env::temp_dir().join(format!("waystone-maps-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Client.txt");
+        let (shared, mut follower) = (Shared::default(), None);
+        let mut step = |found: Option<&PathBuf>| {
+            let before = shared.revision();
+            follow(&shared, &mut follower, found.cloned(), 7200);
+            shared.revision() != before
+        };
+        assert!(step(None) && !step(None), "only the clock is new, and only once");
+        let look = || {
+            let maps = &shared.lock().maps;
+            (maps.log.clone(), maps.ahead, maps.is_inside())
+        };
+        assert_eq!(look(), (Log::Unknown, 7200, false));
+
+        assert!(step(Some(&path)));
+        assert!(matches!(look().0, Log::Failed(_)), "there is no such file yet");
+        fs::write(&path, LINES).unwrap();
+        assert!(step(Some(&path)) && !step(Some(&path)), "whoever changes the state has the prices drawn again");
+        assert_eq!(look(), (Log::Read, 7200, true));
+
+        // The game has been closed in the map, and nothing in the log tells it.
+        assert!(step(None) && !step(None));
+        let maps = &shared.lock().maps;
+        assert_eq!((maps.is_inside(), maps.played.runs[0].seconds, &maps.path), (false, 180, &Some(path)));
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_session_is_empty_after_a_long_break() {
+        let mut maps = Maps::default();
+        let run = |ago: i64| Run { started: maps.now() - ago - 100, ended: maps.now() - ago, is_map: true, ..Run::default() };
+        let runs = vec![run(9000), run(300), run(100)];
+        maps.played = Arc::new(Played { runs: runs.clone(), ..Played::default() });
+        assert_eq!(maps.session(), &runs[1..]);
+        maps.ahead = 7200;
+        assert!(maps.session().is_empty());
+    }
+
+    #[test]
+    fn looks_are_in_order_and_not_too_many() {
+        let mut maps = Maps::default();
+        (0..400).for_each(|i| maps.look(i, experience(i as u64)));
+        assert_eq!((maps.looks.len(), maps.looks[0].at, maps.looks[299].at), (300, 100, 399));
+        maps.look(200, experience(7));
+        assert_eq!(maps.looks.len(), 102, "the clock has been put back");
+        assert!(maps.looks.is_sorted_by_key(|look| look.at));
+    }
+}

@@ -30,6 +30,21 @@ fn a_place_chosen_by_dragging_is_kept_until_everything_is_reset() {
 }
 
 #[test]
+fn the_clock_over_the_game_is_reset_too() {
+    let place = Some([300, 200]);
+    let mut screen = Screen::with_stones(Settings { clock: true, clock_place: place, ..Settings::default() });
+    screen.open_settings("Panel");
+    screen.click("Compact list");
+    screen.click("Save");
+    assert_eq!(screen.state().settings.clock_place, place);
+    screen.open_settings("Panel");
+    screen.click("Reset to defaults");
+    screen.click("Save");
+    let saved = screen.state().settings.clone();
+    assert_eq!((saved.clock, saved.clock_place), (false, None));
+}
+
+#[test]
 fn defaults_come_back_except_what_is_personal() {
     let warn_mods = std::collections::BTreeSet::from(["Monsters are #% Armoured".to_string()]);
     let personal = Settings { league: "Standard".into(), account: "Me".into(), warn_mods, details_open: true, ..Default::default() };

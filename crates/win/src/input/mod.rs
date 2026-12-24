@@ -6,14 +6,17 @@
 mod copy;
 mod hotkeys;
 mod keys;
+mod maps;
 
 use super::clipboard::KeptText;
+use super::clock::ClockWindow;
 use super::game::{client_rect, cursor, find_game, game_is_active};
 use super::prices::{mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
 use super::{panel, wide};
 use app::{Added, Shared};
 use hotkeys::read_hotkeys;
+use maps::Looking;
 use marks::{Copying, Point, Tabs, Tip};
 use settings::hotkey::{key_code, Hotkey};
 use settings::Command;
@@ -33,10 +36,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const MSG_SETTINGS: u32 = WM_APP + 1;
 const MSG_FOREGROUND: u32 = WM_APP + 2;
 const MSG_CHANGED: u32 = WM_APP + 3;
+const MSG_LOOKED: u32 = WM_APP + 4;
 const TIMER_TICK: usize = 1;
 const TIMER_COPY: usize = 2;
 const TIMER_PRICES: usize = 3;
 const TIMER_TIP: usize = 4;
+const TIMER_CLOCK: usize = 5;
 /// The change of the active window arrives as an event, and this is only a safety net. It also notices
 /// that the game has got another size.
 const TICK_MS: u32 = 1000;
@@ -44,6 +49,8 @@ const TICK_MS: u32 = 1000;
 const PRICES_MS: u32 = 30;
 /// How often the answer beside the cursor looks whether it is time to go.
 const TIP_MS: u32 = 100;
+/// How often the clock looks whether there is a new second. It must not miss one.
+const CLOCK_MS: u32 = 200;
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
 /// The input thread has been told about a change, and has not looked at it yet.
@@ -92,6 +99,11 @@ struct Input {
     following: bool,
     /// The answer to the last press, where no price over the item can be one.
     tip: TipWindow,
+    /// The experience, while it is still being read.
+    looking: Option<Looking>,
+    /// The clock of the map, and whether its timer is running.
+    clock: ClockWindow,
+    has_clock: bool,
     /// The player knows already that the chosen kind of the stash tab is wrong,
     warned_about_tab: bool,
     /// and that another program has taken the main hotkey.
@@ -135,6 +147,9 @@ pub fn run_input(shared: Arc<Shared>) {
             prices: Prices::new(),
             following: false,
             tip: TipWindow::new(),
+            looking: None,
+            clock: ClockWindow::new(),
+            has_clock: false,
             warned_about_tab: false,
             warned_about_hotkey: false,
         };
@@ -152,6 +167,7 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_TIMER, TIMER_TICK) => input.on_foreground(),
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
+                (WM_TIMER, TIMER_CLOCK) => input.update_clock(game_is_active()),
                 (WM_INPUT, _) => {
                     input.on_mouse(message.lParam, (message.pt.x, message.pt.y));
                     DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
@@ -159,6 +175,7 @@ pub fn run_input(shared: Arc<Shared>) {
                 (MSG_FOREGROUND, _) => input.on_foreground(),
                 (MSG_SETTINGS, _) => input.read_settings(),
                 (MSG_CHANGED, _) => input.on_change(),
+                (MSG_LOOKED, result) => input.on_looked(result),
                 _ => drop(DispatchMessageW(&message)),
             }));
             if handled.is_err() {
@@ -178,6 +195,7 @@ impl Input {
     fn start_over(&mut self) {
         self.copying = Copying::default();
         self.adds_up = false;
+        self.looking = None;
         self.prices.marks.clear();
         self.tip.hide();
         self.shared.lock().notify("Something went wrong. Press the hotkey on the item again");
@@ -201,6 +219,7 @@ impl Input {
             self.prices.marks.clear();
         }
         self.update_prices(game_is_active());
+        self.update_clock(game_is_active());
         self.update_hotkeys(game_is_active());
     }
 
@@ -233,6 +252,7 @@ impl Input {
         self.follow_panel();
         self.update_prices(active);
         self.update_tip();
+        self.update_clock(active);
         let mut state = self.shared.lock();
         if state.game_found != found {
             state.game_found = found;
@@ -249,6 +269,7 @@ impl Input {
             self.prices.update(&self.shared);
         }
         self.update_tip();
+        self.update_clock(game_is_active());
     }
 
     // ---------- answers beside the cursor ----------

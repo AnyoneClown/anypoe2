@@ -12,6 +12,7 @@ doctest = false
 [dependencies]
 app.workspace = true
 item.workspace = true
+journal.workspace = true
 pricing.workspace = true
 settings.workspace = true
 

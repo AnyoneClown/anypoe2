@@ -8,6 +8,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
 - [Currency, omens and runes](#currency-omens-and-runes)
 - [My shop](#my-shop)
+- [My maps](#my-maps): [experience](#experience), [the clock](#the-clock)
 - [Proxies](#proxies)
 - [Where the price comes from](#where-the-price-comes-from): [how sure it is](#how-sure-it-is), [what matters on a tablet](#what-matters-on-a-tablet)
 - [Settings](#settings)
@@ -47,7 +48,7 @@ If the game runs as administrator, start this program as administrator too.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
 - On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
 - On the **Modifiers** tab of a tablet, those [nobody pays for](#what-matters-on-a-tablet) are marked **left out**. Click one to add it to the search for every tablet, or click another one to leave it out as well. The **Search** tab of the settings lists what you have changed and takes it back.
-- The list and its prices are still there after a restart. They are kept in `list.json` next to the program.
+- The list and its prices are still there after a restart. They are kept in `list.json` next to the program, together with your shop and the experience you have looked at.
 - Drag the panel by its title to move it. It always reaches down to the lower edge of the game, so it gets shorter when you drag it down. Drop it near its usual place beside the inventory, and it goes back there.
 
 In the table of listings, IR is Item Rarity, PS is Pack Size, MR is Monster Rarity, ME is Monster Effectiveness and DC is Waystone Drop Chance. The columns of a tablet are its uses and its modifiers: point at a column to see its name, and at a line to see everything that tablet has.
@@ -84,7 +85,7 @@ The shop of the merchant who sells your items opens in the place of the stash, b
 
 ### When they hide and come back
 
-The program never looks at the screen, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed:
+The program does not look at the screen for this, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed:
 
 - **I** and Escape hide the prices. **I**, the next item you price, or Ctrl+click on one that has a price shows those in the inventory again. If you open the inventory with another key, set it on the **Panel** tab.
 - A click above the cells of the stash or the shop, or on the list of the tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced items, and all its prices return. Only an item with modifiers tells which tab it is: plain ones and unique tablets often read the same. This takes no new search while the price is fresh. An item you have clicked or changed in the meantime has to be priced again.
@@ -127,6 +128,29 @@ Checking takes only the searches that your list does not need: ten items take ab
 In the game, press the hotkey on one item of a tab of your shop. Everything else in this tab that is too cheap or too dear gets a frame with its new price too, so you can go through the tab and change them. A frame goes away when you confirm the new price with Enter or take the item out. This works for an hour after a check, because later things may lie somewhere else. If no other frames appear, nothing in the tab needs another price, two of your tabs have the same name, or you have moved the item since the check.
 
 **Sales** collects what was for sale at one check and is gone at the next one. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
+
+## My maps
+
+<img src="maps.png" width="300" alt="The maps of a session: how many, how long they took, and how the experience has grown"> <img src="maps-days.png" width="300" alt="How long the maps of every area level take, how often one ends with a death, and the sessions of the last days">
+
+The stopwatch at the top of the panel opens your maps. They are counted from `Client.txt`, the log that the game writes itself, so there is nothing to start or to stop, and those you have played before you installed the program are there too. Start the game once, and the program knows where the log is.
+
+- **This session** begins with the first map after a break of two hours. It has a bar for every map, red for one with a death, and the dashed line is your usual time: half of your maps were quicker, and half were slower. Point at a bar or a row to know more.
+- **30 days** tells how long the maps of every area level take you and in how many of them you have died, so you can see which waystones are worth it. A plain waystone of tier 15 has the level 79, and an irradiated map is one level higher.
+
+The log does not tell when a map is finished. So the time is that **in the map**: it goes on until you leave, stands still in the hideout and when nobody has touched the keyboard for a quarter of an hour, and continues when you come back to the same map. Towers, the hardest bosses and other special places are in the list, but not in the number of maps and the usual time.
+
+### Experience
+
+<img src="experience.png" width="736" alt="The card with the experience gained since the last look, and the clock with the time in the map">
+
+The game tells your experience only over its bar, at the lower edge of the screen. Hold the cursor on the bar until the numbers appear and press **Ctrl+Q**. The first time, the program remembers them. Do it again after a few maps, and a card tells how much of the level you have gained since then, how much one map brings, and about how many maps and how much time the next level takes. The same is on the page with the maps, for the whole session.
+
+For this, and for nothing else, the program looks at the screen: it takes one picture of these numbers for your key press, reads it on your computer and forgets it. The game must be in **Windowed Fullscreen**. The smaller the game is, the harder the numbers are to read: in 1080p it often takes more than one try. What cannot be read, or does not agree with itself, is never guessed.
+
+### The clock
+
+**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you, and it gets dim and stands still while you are outside. Clicks go through it to the game. The button below the page with the maps switches it as well, and it comes back where it was.
 
 ## Proxies
 
@@ -208,7 +232,7 @@ This is what players wanted in December 2026: the prices on trade were compared 
 | Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker items are accepted and how weak, comparing 8-modifier waystones and corrupted items only with their own kind, comparing the uses of tablets, the values too small to matter, the modifiers you have marked |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
 | Panel | three themes, size, opacity, compact list, prices over the items and the kinds of your stash tabs |
-| Hotkeys | add an item, the total of the inventory, show or hide, open the trade site, clear the list, restoring the clipboard |
+| Hotkeys | add an item, the total of the inventory, show or hide, the clock of the map, open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
 They are stored in `settings.json` next to the program. If this file or `list.json` is damaged, the program starts without it, says so and keeps it as `settings.damaged.json` or `list.damaged.json`. At the top of every tab are the version of the program and a link to this guide.
@@ -222,4 +246,5 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
 - There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press. That is why the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
+- The [maps](#my-maps) are counted in every language, but deaths only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

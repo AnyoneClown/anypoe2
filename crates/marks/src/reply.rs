@@ -3,6 +3,7 @@
 use super::card::Card;
 use super::label::Label;
 use super::layout::{apart, Area};
+use super::progress::Progress;
 use super::total::Total;
 use super::tracker::{Placed, SAME_CELL};
 use app::{Before, State};
@@ -15,8 +16,8 @@ const WAIT_TIME: Duration = Duration::from_secs(10);
 /// A card has more to read. It goes sooner when the cursor leaves the item whose price stays over it.
 const READ_CARD: Duration = Duration::from_millis(4000);
 const LOOK_AT_CARD: Duration = Duration::from_secs(20);
-/// The sum of the inventory has the most to read.
-const READ_TOTAL: Duration = Duration::from_secs(8);
+/// The sum of the inventory and the experience have the most to read.
+const READ_MUCH: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply {
@@ -48,6 +49,8 @@ pub enum Hint {
     Card(Card),
     /// For all that is in the inventory.
     Total(Total),
+    /// For the experience.
+    Progress(Progress),
 }
 
 /// A short answer beside the place where the hotkey was pressed. It goes away by itself.
@@ -67,11 +70,18 @@ enum About {
     Price(u64, bool),
     /// What these items are worth together, and whether all their prices have been shown already.
     Total(Vec<u64>, bool),
+    /// How the experience has grown.
+    Progress,
 }
 
 impl Tip {
     pub fn words(point: (i32, i32), text: &str, now: Instant) -> Self {
         Self { point, is_marked: false, about: About::Words(Label::words(text)), ends: now + READ_TIME }
+    }
+
+    /// Something is being looked for, and the answer comes to the same place.
+    pub fn waiting(point: (i32, i32), now: Instant) -> Self {
+        Self { ends: now + WAIT_TIME, ..Self::words(point, "…", now) }
     }
 
     /// `is_marked`: the price is over the item too.
@@ -82,6 +92,11 @@ impl Tip {
     /// What these items are worth together. While some are still being priced, it waits for them.
     pub fn total(point: (i32, i32), items: Vec<u64>, now: Instant) -> Self {
         Self { point, is_marked: false, about: About::Total(items, false), ends: now + LOOK_AT_CARD }
+    }
+
+    /// How the experience has grown until the last look at it.
+    pub fn progress(point: (i32, i32), now: Instant) -> Self {
+        Self { point, is_marked: false, about: About::Progress, ends: now + READ_MUCH }
     }
 
     /// The cursor has gone to something else, and the price is still over the item.
@@ -117,10 +132,11 @@ impl Tip {
             About::Total(items, was_shown) => {
                 let total = Total::of(items, state)?;
                 if total.waiting == 0 && !std::mem::replace(was_shown, true) {
-                    self.ends = now + READ_TOTAL;
+                    self.ends = now + READ_MUCH;
                 }
                 Hint::Total(total)
             }
+            About::Progress => Hint::Progress(Progress::of(&state.maps)?),
         };
         (now < self.ends).then_some(hint)
     }
@@ -167,6 +183,7 @@ mod tests {
                 Headline::Waiting => Some("…".into()),
                 Headline::Words(words) => Some(words.into()),
             },
+            Hint::Progress(progress) => Some(progress.headline),
         }
     }
 
@@ -193,6 +210,17 @@ mod tests {
         state.entries[1].status = Status::Working;
         let mut tip = Tip::total((5, 6), vec![1, 2], start);
         assert!(amount(&mut tip, &state, at(19)).is_some() && amount(&mut tip, &state, at(20)).is_none());
+    }
+
+    #[test]
+    fn the_experience_stays_long_enough_to_read_all_of_it() {
+        let (mut state, start) = (State::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        assert_eq!(amount(&mut Tip::progress((5, 6), start), &state, start), None, "nobody has looked at it yet");
+        state.maps.look(7, journal::Experience::new(2_958_905_000).unwrap());
+        let mut tip = Tip::progress((5, 6), start);
+        assert_eq!(amount(&mut tip, &state, at(7)).as_deref(), Some("35.2%"));
+        assert_eq!(amount(&mut tip, &state, at(8)), None);
     }
 
     #[test]

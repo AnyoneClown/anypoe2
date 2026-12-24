@@ -2,7 +2,8 @@
 //! them does.
 
 use super::Input;
-use crate::game::{cursor, game_is_active};
+use crate::experience::is_on_bar;
+use crate::game::{cursor, game_area, game_is_active};
 use crate::{open_url, panel};
 use marks::Tip;
 use settings::hotkey::Hotkey;
@@ -61,12 +62,16 @@ impl Input {
             return;
         }
         match command {
-            Command::Add => self.copy_item(),
+            Command::Add => match game_area().filter(|game| is_on_bar(*game, cursor())) {
+                Some(game) => self.look_at_experience(game),
+                None => self.copy_item(),
+            },
             Command::Total => self.add_up_inventory(),
             Command::Toggle => {
                 if panel::is_visible() {
                     panel::minimize();
                     self.tip.hide();
+                    self.stop_looking();
                     self.dismissed = true;
                     self.prices.marks.set_hidden(true);
                     self.update_prices(true);
@@ -87,6 +92,7 @@ impl Input {
                 self.shared.lock().clear();
                 self.shared.changed();
             }
+            Command::Clock => self.switch_clock(),
         }
         self.prices.forget_keys(); // neither the hotkey nor Ctrl+C was meant for the inventory
     }
@@ -94,6 +100,7 @@ impl Input {
     /// Tells beside the cursor what the waystones and tablets in the inventory are worth together. It presses nothing in the
     /// game, so it knows only those that have been copied there.
     pub(super) fn add_up_inventory(&mut self) {
+        self.stop_looking();
         self.adds_up = self.copying.is_waiting(); // the item copied last belongs to it too
         if self.adds_up {
             return;

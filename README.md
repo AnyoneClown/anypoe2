@@ -27,6 +27,7 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 - **Compares what players pay for.** Tablets are compared by the modifiers that matter and waystones by their properties. Bait is left out, and you see how sure a price is.
 - **Knows what currency really sells for.** Over 600 things from the currency exchange are priced by what players gave for them, not by what they ask.
 - **Checks your shop.** It tells what is too cheap, too dear or not selling, and keeps a list of what is gone.
+- **Counts your maps.** You see how long they take, which level goes best, and how many are left to your next level.
 - **Warns about dangerous waystones.** Mark a modifier once, and every waystone with it gets a sign.
 - **Reads all ten languages** of the game client.
 
@@ -38,11 +39,11 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> hides and shows everything. When there is a newer version, the panel offers it.
 
-The [guide](docs/guide.md) tells the rest: [the panel](docs/guide.md#the-panel), [prices over the items](docs/guide.md#prices-over-the-items), [your shop](docs/guide.md#my-shop), [where a price comes from](docs/guide.md#where-the-price-comes-from), [settings](docs/guide.md#settings) and [limitations](docs/guide.md#limitations).
+The [guide](docs/guide.md) tells the rest: [the panel](docs/guide.md#the-panel), [prices over the items](docs/guide.md#prices-over-the-items), [your shop](docs/guide.md#my-shop), [your maps](docs/guide.md#my-maps), [where a price comes from](docs/guide.md#where-the-price-comes-from), [settings](docs/guide.md#settings) and [limitations](docs/guide.md#limitations).
 
 ## Fair play
 
-One key press is one action in the game, as the rules of Grinding Gear Games ask. The program reads the text that the game copies, and never the screen. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
+One key press is one action in the game, as the rules of Grinding Gear Games ask. The program reads the text that the game copies and the log that it writes. It looks at the screen only when you ask for your experience: one small picture for one key press. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
 
 This is a fan project, not affiliated with or endorsed by Grinding Gear Games.
 

@@ -38,6 +38,9 @@ const GUIDE: &str = "https://github.com/AnyoneClown/anypoe2/blob/main/docs/guide
 const TABS: [(Tab, &str); 5] =
     [(Tab::Search, "Search"), (Tab::Pricing, "Pricing"), (Tab::Panel, "Panel"), (Tab::Hotkeys, "Hotkeys"), (Tab::Proxies, "Proxies")];
 
+/// Where something is over the game, if the player has put it somewhere.
+type Place = Option<[i32; 2]>;
+
 pub(super) struct SettingsPage {
     pub(super) draft: Settings,
     /// The settings when the page was opened.
@@ -51,9 +54,9 @@ pub(super) struct SettingsPage {
     /// Whether a field had the focus in the previous frame: egui takes it away on Escape before the
     /// page is drawn.
     had_focus: bool,
-    /// Where the panel was when everything was reset. It goes back to its usual place, unless it has
-    /// been moved since then.
-    reset_from: Option<Option<[i32; 2]>>,
+    /// Where the panel was when everything was reset, and whether the clock of the map was over the game and where. They go
+    /// back to their usual places, unless they have been moved since then.
+    reset_from: Option<(Place, (bool, Place))>,
 }
 
 impl SettingsPage {
@@ -175,11 +178,16 @@ impl SettingsPage {
             own_connection: current.own_connection,
             free_position: current.free_position,
             details_open: current.details_open,
+            clock: current.clock,
+            clock_place: current.clock_place,
             ..self.draft.clone()
         };
-        if let Some(place) = self.reset_from {
+        if let Some((place, clock)) = self.reset_from {
             settings.compare_by = Settings::default().compare_by;
             settings.free_position = current.free_position.filter(|now| Some(*now) != place);
+            if (current.clock, current.clock_place) == clock {
+                (settings.clock, settings.clock_place) = Default::default();
+            }
         }
         if self.draft.league == self.opened.league || self.draft.league.trim().is_empty() {
             settings.league = current.league.clone();
@@ -195,7 +203,7 @@ impl SettingsPage {
         self.draft.account = old.account;
         self.refused = None;
         self.capture = None;
-        self.reset_from = Some(state.settings.free_position);
+        self.reset_from = Some((state.settings.free_position, (state.settings.clock, state.settings.clock_place)));
     }
 
     /// Why the settings cannot be saved.

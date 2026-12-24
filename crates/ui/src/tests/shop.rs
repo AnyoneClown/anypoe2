@@ -5,8 +5,8 @@ use app::Check;
 use trade::Offer;
 
 /// These signs in the title have no words.
-const SHOP: Pos2 = Pos2::new(341.0, 17.0);
-const SETTINGS: Pos2 = Pos2::new(375.0, 17.0);
+const SHOP: Pos2 = Pos2::new(329.0, 17.0);
+const SETTINGS: Pos2 = Pos2::new(387.0, 17.0);
 
 fn offer(name: &str, amount: f64) -> Offer {
     Offer { id: name.into(), text: stone(name), amount, currency: "exalted".into(), listed_at: Some(unix_now() - 7200), spot: None }

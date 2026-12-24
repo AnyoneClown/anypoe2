@@ -45,6 +45,10 @@ pub(super) enum Action {
     Install(Release, PathBuf),
     OpenShop,
     CloseShop,
+    OpenMaps,
+    CloseMaps,
+    /// Show the time in the map over the game, or hide it.
+    SwitchClock,
     /// Look at what the player has for sale.
     CheckShop,
     /// This listing, gone at this check, was not sold.
@@ -88,6 +92,8 @@ impl App {
             | Action::ForgetModifier(_)
             | Action::OpenShop
             | Action::CloseShop
+            | Action::OpenMaps
+            | Action::CloseMaps
             | Action::ForgetSale(..)
             | Action::CloseProgram => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
@@ -192,6 +198,9 @@ impl App {
             Action::ForgetModifier(measure) => self.change_settings(|s| s.forget_modifier(measure)),
             Action::OpenShop => self.open_shop(false),
             Action::CloseShop => self.shop = None,
+            Action::OpenMaps => self.open_maps(false),
+            Action::CloseMaps => self.maps = None,
+            Action::SwitchClock => self.change_settings(|s| s.clock = !s.clock),
             Action::CheckShop => self.shared.lock().check_shop(),
             Action::ForgetSale(id, at) => self.shared.lock().forget_sale(&id, at),
             Action::Arrange => self.shared.lock().arrange(),

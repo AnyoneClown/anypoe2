@@ -86,6 +86,11 @@ pub struct Settings {
     pub listed_in_shop: bool,
     /// The key that opens the inventory in the game.
     pub inventory_key: String,
+    /// The time in the map is shown over the game.
+    pub clock: bool,
+    /// Where its middle is, counted from the left top corner of the game in thousandths of its height. `None`: where it is
+    /// the least in the way.
+    pub clock_place: Option<[i32; 2]>,
     /// Modifiers to warn about, with `#` in place of the numbers.
     pub warn_mods: BTreeSet<String>,
 
@@ -100,6 +105,8 @@ pub struct Settings {
     pub hotkey_trade: String,
     /// Clear the list. Empty: off.
     pub hotkey_clear: String,
+    /// Show the time in the map where the cursor is, or hide it. Empty: off.
+    pub hotkey_clock: String,
     /// Put the previous clipboard text back after an item has been read.
     pub restore_clipboard: bool,
 }
@@ -140,12 +147,15 @@ impl Default for Settings {
             tablet_folder: false,
             listed_in_shop: true,
             inventory_key: "I".into(),
+            clock: false,
+            clock_place: None,
             warn_mods: BTreeSet::new(),
             hotkey_add: "Ctrl+Q".into(),
             hotkey_total: "Ctrl+Shift+E".into(),
             hotkey_toggle: "Ctrl+Shift+Q".into(),
             hotkey_trade: String::new(),
             hotkey_clear: String::new(),
+            hotkey_clock: "Ctrl+Shift+T".into(),
             restore_clipboard: false,
         }
     }
@@ -188,6 +198,8 @@ impl Settings {
             opacity: other.opacity,
             free_position: other.free_position,
             details_open: other.details_open,
+            clock: other.clock,
+            clock_place: other.clock_place,
             ..self.clone()
         };
         same == *other
