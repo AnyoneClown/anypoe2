@@ -88,6 +88,17 @@ impl Routes {
         all.working().map(|route| route.gate(Kind::Search).free(now)).sum()
     }
 
+    /// From when on the limits for at least so many seconds have room for this many searches, from all addresses
+    /// together. `None`: they have it now, or nobody knows better than [`Self::reserve`] what to wait for.
+    pub fn room_at(&self, seconds: u32, searches: usize) -> Option<Instant> {
+        let all = self.lock();
+        let now = all.now();
+        let gates = all.working().map(|route| route.gate(Kind::Search));
+        let mut room: Vec<f64> = gates.flat_map(|gate| gate.room(now, seconds as f64, searches)).collect();
+        room.sort_by(f64::total_cmp);
+        room.get(searches - 1).filter(|at| **at > now).map(|at| all.instant(*at))
+    }
+
     /// Reads something that has no limit. The user's own connection comes first: it is faster, and
     /// proxies are often paid for by the megabyte.
     pub fn read(&self, server: Server, request: &dyn Fn(&Address) -> Result<Response, ureq::Error>) -> Result<String, TradeError> {

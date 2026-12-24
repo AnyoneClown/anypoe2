@@ -20,6 +20,7 @@ fn main() {
         game::stash(&shared, count);
     }
     game::large_inventory();
+    game::currency_tab();
     panel::pages();
     panel::start();
 }

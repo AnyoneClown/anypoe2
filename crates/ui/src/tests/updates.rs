@@ -27,11 +27,45 @@ fn a_newer_version_is_told_when_there_is_nothing_else_to_say() {
 }
 
 #[test]
+fn a_long_reason_leaves_room_for_the_link() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().clear();
+    screen.state().forget_removed();
+    let why = "the server has closed the connection before it had sent all of the file";
+    screen.state().update = Update::Failed(release(), why.into());
+    screen.wait();
+    let place = |start: &str| screen.texts.iter().find(|(text, _)| text.starts_with(start)).unwrap().1;
+    let (text, link) = (place("The update has failed"), place("See it"));
+    assert!(text.right() < link.left() && text.height() < 20.0, "{text} {link}");
+    screen.hover(text.center());
+    assert!(screen.sees(&format!("The update has failed: {why}")));
+}
+
+#[test]
 fn a_loaded_setup_is_started_once_and_closes_the_program() {
     let mut screen = Screen::new(Settings::default());
-    screen.state().update = Update::Loaded("setup.exe".into());
+    screen.state().update = Update::Loaded(release(), "setup.exe".into());
     screen.wait();
     assert_eq!(screen.state().update, Update::None);
     assert_eq!(screen.asked.0.lock().unwrap().iter().filter(|asked| *asked == "start setup.exe").count(), 1);
     assert!(screen.is_closed);
+}
+
+#[test]
+fn a_setup_that_does_not_start_is_offered_again() {
+    let mut screen = Screen::new(Settings::default());
+    screen.app.desktop = Box::new(()); // nothing can be started there
+    screen.state().update = Update::Loaded(release(), "setup.exe".into());
+    screen.wait();
+    assert_eq!(screen.state().update, Update::Failed(release(), "the setup could not be started".into()));
+    assert!(!screen.is_closed && screen.sees("The update has failed: the setup could not be started"));
+}
+
+#[test]
+fn an_update_does_not_lose_a_list_that_cannot_be_saved() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().update = Update::Loaded(release(), "setup.exe".into());
+    screen.wait();
+    assert_eq!(screen.state().update, Update::Failed(release(), "the list cannot be saved".into()));
+    assert!(!screen.is_closed && !screen.asked().contains(&"start setup.exe".to_string()));
 }

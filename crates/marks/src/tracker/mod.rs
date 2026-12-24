@@ -2,22 +2,26 @@
 //!
 //! What is known, and what can be seen because of it, is here. Three things change it, and each has a
 //! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`). The tab of the
-//! currency has no cells that are known, so it is in a file of its own (`loose`).
+//! currency has no cells that are known, so it is in a file of its own (`loose`), and so is what trade tells about
+//! the cells of the shop (`shop`).
 
 mod copied;
 mod keys;
 mod loose;
+mod shop;
 mod tabs;
 #[cfg(test)]
 mod tests;
 
 use self::loose::Loose;
 pub(super) use self::loose::SAME_CELL;
+use self::shop::Shelf;
 use super::board::{Board, Mark, Place};
 use super::label::{Label, Stamp};
 use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Target};
 use super::window::Trail;
 use app::State;
+use item::Class;
 use std::time::{Duration, Instant};
 
 /// How long the price stays after its item has been clicked: it is needed for the price dialog.
@@ -75,8 +79,12 @@ pub struct Marks {
     board: Board,
     /// The prices in the tab of the currency.
     loose: Vec<Loose>,
+    /// Where the game was when they were copied.
+    game: Area,
     /// The last clicked cell of the inventory. Its item has probably left it.
     taken: Option<(Cell, Instant)>,
+    /// What lies in the open tab of the shop, although it was not copied.
+    shelf: Shelf,
     /// The inventory is open, as far as is known.
     open: bool,
     stash: Stash,
@@ -124,6 +132,14 @@ impl Marks {
         self.board.marks.iter().any(|m| Some(m.place) == place && (m.cell, m.item.id) == (cell, id))
     }
 
+    /// The waystones and tablets that have been priced in the inventory, whether it is open or not. The one that was
+    /// clicked last has probably left it.
+    pub fn inventory(&self) -> Vec<u64> {
+        let taken = self.taken.map(|(cell, _)| cell);
+        let is_there = |m: &&Mark| m.place == Place::Inventory && !m.removed && Some(m.cell) != taken;
+        self.board.marks.iter().filter(is_there).filter(|m| m.item.class != Class::Good).map(|m| m.item.id).collect()
+    }
+
     pub fn set_hidden(&mut self, hidden: bool) {
         self.hidden = hidden;
     }
@@ -140,7 +156,7 @@ impl Marks {
 
     /// Something here ends by itself after a while, even if nothing happens.
     pub fn is_waiting(&self) -> bool {
-        self.taken.is_some() || self.dialog.is_some()
+        self.taken.is_some() || self.dialog.is_some() || self.stash.page().is_some_and(|page| self.shelf.shows(page))
     }
 
     /// Drops the marks nobody needs any more.
@@ -151,6 +167,7 @@ impl Marks {
         self.dialog = self.dialog.filter(|at| now.duration_since(*at) < TAKEN_TIME);
         self.board.tidy(state);
         self.tidy_loose(state);
+        self.tidy_shelf(state);
     }
 
     /// What can be seen in this grid now, as far as is known.
@@ -171,6 +188,10 @@ impl Marks {
             let taken = container == Container::Inventory && self.taken.is_some_and(|(cell, _)| cell == mark.cell);
             Some(Stamp { area: grid.place(mark.cell), label: Label::of(entry, state), taken })
         };
-        self.board.marks.iter().filter(|m| Some(m.place) == place).filter_map(stamp).collect()
+        let mut stamps: Vec<Stamp> = self.board.marks.iter().filter(|m| Some(m.place) == place).filter_map(stamp).collect();
+        if let Some(Place::Page(page)) = place {
+            stamps.extend(self.shelf_stamps(state, page, grid));
+        }
+        stamps
     }
 }

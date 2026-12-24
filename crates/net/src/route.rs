@@ -50,8 +50,9 @@ fn agent(proxy: Option<ureq::Proxy>) -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(if proxy.is_some() { 20 } else { 30 })))
         .timeout_connect(Some(Duration::from_secs(10)))
         // A new connection takes longer than the answer itself, so all that were used together are kept, and for
-        // as long as a player may look at an item. Trade closes a silent one only after two minutes.
-        .max_idle_age(Duration::from_secs(60))
+        // as long as a player may look at an item. With proxies every search goes to another one, so each of them is
+        // silent for a while. Trade closes a silent one only after two minutes, and this ends well before that.
+        .max_idle_age(Duration::from_secs(100))
         .max_idle_connections_per_host(8)
         .http_status_as_error(false)
         .user_agent(concat!("WaystonePricer/", env!("CARGO_PKG_VERSION")))

@@ -226,7 +226,13 @@ impl Rules for Waystone {
     }
 
     fn target(&self, item: &Item) -> Target {
-        let rarity = if item.rarity == Rarity::Normal { "normal" } else { "nonunique" };
+        let rarity = match item.rarity {
+            Rarity::Normal => "normal",
+            // Its properties are not known yet, and a rare one gets more of them.
+            Rarity::Magic if item.unidentified => "magic",
+            Rarity::Rare if item.unidentified => "rare",
+            _ => "nonunique",
+        };
         let eight_mods = item.mods.is_some_and(|m| m >= 8);
         Target { category: "map.waystone", tier: Some(self.tier), base: None, unique: None, rarity, eight_mods }
     }

@@ -106,15 +106,16 @@ impl Tile<'_> {
             response.on_hover_text(format!("This {noun} has no {}", measure.label()));
             return limit;
         }
-        // Clicks on the ends of the lower half move the limit, clicks anywhere else switch it.
-        let end = |x: f32| Rect::from_center_size(pos2(x, middle.y), vec2(24.0, 22.0));
-        let (less, more) = (end(rect.left() + 13.0), end(rect.right() - 13.0));
+        // Clicks on the ends of the lower half move the limit, clicks anywhere else switch it. The ends reach the edges
+        // of the tile, so that a click that just misses the sign does not switch the limit off.
+        let half = rect.with_min_y(rect.bottom() - TILE / 2.0);
+        let (less, more) = (half.with_max_x(rect.left() + 28.0), half.with_min_x(rect.right() - 28.0));
         let pointer = response.hover_pos();
         let is_over = |r: Rect| pointer.is_some_and(|pos| r.contains(pos));
         let has_ends = limit.is_some() && !measure.is_flag();
         if has_ends {
-            for (area, kind) in [(less, Icon::Minus), (more, Icon::Plus)] {
-                icon(p, kind, area.center(), 4.0, if is_over(area) { t.text } else { t.faint });
+            for (area, kind, x) in [(less, Icon::Minus, rect.left() + 13.0), (more, Icon::Plus, rect.right() - 13.0)] {
+                icon(p, kind, pos2(x, middle.y), 4.0, if is_over(area) { t.text } else { t.faint });
             }
         }
         let next = match limit {

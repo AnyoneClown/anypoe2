@@ -43,7 +43,7 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
                 };
                 ui.set_max_width(ui.available_width() - link);
                 match &news {
-                    Some((line, ..)) => drop(note(ui, line, t.text)),
+                    Some((text, ..)) => drop(Line::of(text.clone(), t.text).show(ui, state)),
                     None => drop(status(state, queued).show(ui, state)),
                 }
             });
@@ -110,7 +110,7 @@ fn update(update: &Update) -> Option<(String, Option<Offer>)> {
         Update::None => None,
         Update::Ready(release) => Some((format!("Version {} is out", release.version), Some(offer("Update", release)))),
         Update::Loading(release) => Some((format!("Loading version {}…", release.version), None)),
-        Update::Loaded(_) => Some(("Starting the setup…".into(), None)),
+        Update::Loaded(..) => Some(("Starting the setup…".into(), None)),
         Update::Failed(release, why) => Some((format!("The update has failed: {why}"), Some(offer("Try again", release)))),
     }
 }
@@ -137,6 +137,11 @@ pub struct Line {
 }
 
 impl Line {
+    /// Only this text. If it is cut, all of it is in the hint.
+    pub fn of(text: String, color: Color32) -> Self {
+        Self { more: vec![text.clone()], text, color, is_problem: false, with_limits: false }
+    }
+
     pub fn show(&self, ui: &mut Ui, state: &State) -> Response {
         if self.is_problem {
             let (rect, _) = ui.allocate_exact_size(vec2(13.0, 16.0), Sense::hover());
@@ -160,10 +165,9 @@ impl Line {
 
 /// The last thing that was said, for as long as it is worth reading.
 pub fn said(state: &State) -> Option<Line> {
-    let t = theme();
-    let notices = [(&state.notice, t.warn), (&state.removal, t.text)];
-    let (notice, color) = notices.into_iter().filter_map(|(notice, color)| Some((notice.as_ref()?, color))).max_by_key(|(n, _)| n.at)?;
-    Some(Line { text: notice.text.clone(), color, more: vec![notice.text.clone()], is_problem: false, with_limits: false })
+    let notice = [&state.notice, &state.removal].into_iter().flatten().max_by_key(|notice| notice.at)?;
+    let color = if notice.is_warning { theme().warn } else { theme().text };
+    Some(Line::of(notice.text.clone(), color))
 }
 
 /// What does not work until it is fixed, the most important first.
@@ -171,7 +175,7 @@ pub fn problem(state: &State) -> Option<Line> {
     let connection = [state.network.problem(), state.trade_problem.as_deref()];
     let with_limits = connection.iter().any(Option::is_some);
     let all = [state.game_problem.as_deref()].into_iter().chain(connection).chain([state.hotkey_problem.as_deref()]);
-    let more: Vec<String> = all.flatten().map(capitalized).collect();
+    let more: Vec<String> = all.flatten().map(format::capitalized).collect();
     Some(Line { text: brief(more.first()?).into(), color: theme().warn, more, is_problem: true, with_limits })
 }
 
@@ -219,11 +223,6 @@ fn brief(problem: &str) -> &str {
     &problem[..end.unwrap_or(problem.len())]
 }
 
-fn capitalized(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,7 +237,18 @@ mod tests {
             ("trade answered 503", "Trade answered 503"),
             ("", ""),
         ] {
-            assert_eq!(brief(&capitalized(problem)), short);
+            assert_eq!(brief(&format::capitalized(problem)), short);
         }
+    }
+
+    #[test]
+    fn only_a_warning_has_the_color_of_one() {
+        // Another test may be changing the theme right now.
+        let is_yellow = |state: &State| crate::theme::THEMES.iter().any(|t| t.warn == said(state).unwrap().color);
+        let mut state = State::default();
+        state.tell("Copied ~b/o 35 chaos");
+        assert!(!is_yellow(&state));
+        state.notify("The clipboard is busy, try again");
+        assert!(is_yellow(&state));
     }
 }

@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 
 // ---------- buttons ----------
 
-fn focus_ring(ui: &Ui, rect: Rect, response: &Response) {
+pub(crate) fn focus_ring(ui: &Ui, rect: Rect, response: &Response) {
     if response.has_focus() {
         ui.painter().rect_stroke(rect.expand(1.0), ROUND, stroke(1.5, theme().accent), StrokeKind::Outside);
     }
@@ -132,8 +132,10 @@ pub(crate) fn slider(ui: &mut Ui, value: &mut i32, range: RangeInclusive<i32>, s
     let t = theme();
     let (min, max) = (*range.start(), *range.end());
     let width = ui.available_width();
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click_and_drag());
+    let (rect, place) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.center().y - 2.0), pos2(rect.right() - 74.0, rect.center().y + 2.0));
+    // A click on the number is not a click on the end of the track.
+    let mut response = ui.interact(rect.with_max_x(track.right() + 10.0), place.id.with("track"), Sense::click_and_drag());
     let before = *value;
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
         let part = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
@@ -168,17 +170,23 @@ pub(crate) fn choice<T: Choice>(ui: &mut Ui, id: &str, value: &mut T, width: f32
 /// A hotkey drawn as key caps: `[Ctrl] + [Q]`.
 pub(crate) fn key_caps(ui: &mut Ui, hotkey: &str) {
     let t = theme();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        for (i, key) in hotkey.split('+').enumerate() {
-            if i > 0 {
-                ui.label(egui::RichText::new("+").size(12.0).color(t.faint));
-            }
-            let galley = ui.painter().layout_no_wrap(key.trim().to_string(), semibold(12.5), t.text);
-            let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + 14.0).max(24.0), 24.0), Sense::hover());
-            ui.painter().rect_filled(rect, 5, t.line);
-            ui.painter().rect(rect.with_max_y(rect.bottom() - 2.5), 5, t.surface, stroke(1.0, t.line), StrokeKind::Inside);
-            put(ui.painter(), rect.center() - vec2(0.0, 1.0), Align2::CENTER_CENTER, galley);
+    let keys: Vec<_> = hotkey.split('+').map(|key| ui.painter().layout_no_wrap(key.trim().to_string(), semibold(12.5), t.text)).collect();
+    let width = |key: &egui::Galley| (key.size().x + 14.0).max(24.0);
+    // Between two keys there is a plus with some space on both sides.
+    const GAP: f32 = 17.0;
+    let whole = keys.iter().map(|key| width(key)).sum::<f32>() + GAP * (keys.len() - 1) as f32;
+    // All of them are one thing, so they stand where the layout wants it, also at the right.
+    let (area, _) = ui.allocate_exact_size(vec2(whole, 24.0), Sense::hover());
+    let mut x = area.left();
+    for (i, key) in keys.into_iter().enumerate() {
+        if i > 0 {
+            ui.painter().text(pos2(x + GAP / 2.0, area.center().y), Align2::CENTER_CENTER, "+", regular(12.0), t.faint);
+            x += GAP;
         }
-    });
+        let rect = Rect::from_min_size(pos2(x, area.top()), vec2(width(&key), area.height()));
+        x = rect.right();
+        ui.painter().rect_filled(rect, 5, t.line);
+        ui.painter().rect(rect.with_max_y(rect.bottom() - 2.5), 5, t.surface, stroke(1.0, t.line), StrokeKind::Inside);
+        put(ui.painter(), rect.center() - vec2(0.0, 1.0), Align2::CENTER_CENTER, key);
+    }
 }

@@ -92,6 +92,8 @@ pub struct Settings {
     // ---- hotkeys ----
     /// Add the item under the cursor.
     pub hotkey_add: String,
+    /// Add up the prices in the inventory. Empty: off.
+    pub hotkey_total: String,
     /// Show or hide the panel.
     pub hotkey_toggle: String,
     /// Open the selected item's search on the trade site. Empty: off.
@@ -140,6 +142,7 @@ impl Default for Settings {
             inventory_key: "I".into(),
             warn_mods: BTreeSet::new(),
             hotkey_add: "Ctrl+Q".into(),
+            hotkey_total: "Ctrl+Shift+E".into(),
             hotkey_toggle: "Ctrl+Shift+Q".into(),
             hotkey_trade: String::new(),
             hotkey_clear: String::new(),

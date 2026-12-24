@@ -9,10 +9,16 @@ pub fn is_private_league(name: &str) -> bool {
     number.is_some_and(|(_, digits)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The saved league is not among these any more.
+pub(super) fn is_over(state: &State, leagues: &[String]) -> bool {
+    let saved = &state.settings.league;
+    !saved.is_empty() && !leagues.contains(saved) && !is_private_league(saved)
+}
+
 /// Keeps the saved league while it exists. Returns whether another one was chosen.
 pub(super) fn choose_league(state: &mut State, leagues: Vec<String>) -> bool {
     let saved = state.settings.league.clone();
-    let keep = leagues.contains(&saved) || is_private_league(&saved);
+    let keep = !saved.is_empty() && !is_over(state, &leagues);
     let permanent = ["Standard", "Hardcore", "HC ", "SSF", "Ruthless"];
     let current = leagues.iter().find(|l| !permanent.iter().any(|word| l.contains(word))).unwrap_or(&leagues[0]).clone();
     state.leagues = leagues;

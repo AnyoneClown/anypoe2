@@ -4,9 +4,11 @@
 use super::Input;
 use crate::game::{cursor, game_is_active};
 use crate::{open_url, panel};
+use marks::Tip;
 use settings::hotkey::Hotkey;
 use settings::{Command, Settings};
 use std::ptr::null_mut;
+use std::time::Instant;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
 
 /// The hotkey of every command. `None` for one that cannot be used.
@@ -60,6 +62,7 @@ impl Input {
         }
         match command {
             Command::Add => self.copy_item(),
+            Command::Total => self.add_up_inventory(),
             Command::Toggle => {
                 if panel::is_visible() {
                     panel::minimize();
@@ -86,6 +89,25 @@ impl Input {
             }
         }
         self.prices.forget_keys(); // neither the hotkey nor Ctrl+C was meant for the inventory
+    }
+
+    /// Tells beside the cursor what the waystones and tablets in the inventory are worth together. It presses nothing in the
+    /// game, so it knows only those that have been copied there.
+    pub(super) fn add_up_inventory(&mut self) {
+        self.adds_up = self.copying.is_waiting(); // the item copied last belongs to it too
+        if self.adds_up {
+            return;
+        }
+        let items = self.prices.marks.inventory();
+        if !items.is_empty() {
+            return self.show_tip(Tip::total(cursor(), items, Instant::now()));
+        }
+        let words = match self.options.hotkeys[Command::Add as usize] {
+            _ if !self.options.price_marks => "Turn on the prices over the items first".into(),
+            Some(key) => format!("Press {key} on the items in the inventory first"),
+            None => "Nothing in the inventory has been priced".into(),
+        };
+        self.say(&words, cursor());
     }
 
     pub(super) fn show_panel(&mut self) {

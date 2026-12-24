@@ -105,6 +105,30 @@ fn removed_stones_can_be_brought_back() {
     assert_eq!(s.selected, Some(6));
 }
 
+/// The last searches are for what the player has just copied or picked out.
+#[test]
+fn what_is_only_priced_again_can_wait() {
+    let can_wait = |s: &State| s.entries.iter().map(|e| e.can_wait).collect::<Vec<_>>();
+    let mut s = State::default();
+    assert!(s.add(&text("A")) && s.add(&text("B")) && s.add(&text("C")));
+    s.entries.iter_mut().for_each(|e| e.status = Status::Failed("trade answered 400".into()));
+    assert!(s.add(&text("C")));
+    s.reprice();
+    assert_eq!(can_wait(&s), [false, true, true]);
+    s.clear();
+    s.undo();
+    assert_eq!(can_wait(&s), [false, true, true], "as if nothing had happened");
+    s.add(&text("A"));
+    s.search_again(2, None);
+    assert_eq!(can_wait(&s), [false, false, false]);
+
+    let mut next = State::default();
+    assert!(next.restore(&s.snapshot().to_json()));
+    assert_eq!(can_wait(&next), [true, true, true], "nobody has asked for them since the start");
+    s.apply_settings(Settings { league: "Other".into(), ..Settings::default() });
+    assert_eq!(can_wait(&s), [true, true, true]);
+}
+
 fn tablet(base: &str, uses: u32) -> String {
     format!(
         "Item Class: Tablet\nRarity: Normal\n{base}\n--------\nItem Level: 80\n--------\nAdds something to a Map\n{uses} uses remaining\n"

@@ -284,6 +284,13 @@ impl Screen {
         (0..20).for_each(|_| self.frame(Vec::new()));
     }
 
+    /// Turns the mouse wheel over this place, by so many points.
+    fn scroll(&mut self, pos: Pos2, points: f32) {
+        let (unit, delta, modifiers) = (egui::MouseWheelUnit::Point, vec2(0.0, points), Modifiers::NONE);
+        self.frame(vec![Event::PointerMoved(pos), Event::MouseWheel { unit, delta, modifiers }]);
+        (0..20).for_each(|_| self.frame(Vec::new()));
+    }
+
     /// The second click comes 0.2 seconds after the first one, and by then the panel has been drawn anew.
     fn quick_clicks(&mut self, places: [Pos2; 2]) {
         for pos in places {

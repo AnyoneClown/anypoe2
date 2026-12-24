@@ -13,6 +13,7 @@ impl Marks {
         self.doubtful.clear();
         self.trail.clear();
         self.loose.clear();
+        self.shelf.close();
         // The shop stays where it is. What was put in the stash goes there only when the player says
         // that the shop is where listed items lie.
         let home = |mark: &Mark, was: Tab| {

@@ -8,10 +8,11 @@ use super::shop::{Sale, Shop, Ware};
 use super::State;
 use item::Limits;
 use pricing::{Conditions, Found, PriceResult, Stack};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use trade::{Listing, Offer, Rates};
 
@@ -29,14 +30,21 @@ pub(super) struct Snapshot {
 /// What was for sale at the last check, and what was sold before it. `T` is an item: with shared listings or as it is
 /// in the file.
 #[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, bound(deserialize = "T: Default + Deserialize<'de>"))]
 struct KeptShop<T> {
     account: String,
     league: String,
     checked_at: Option<i64>,
     more: u64,
+    #[serde(deserialize_with = "one_by_one")]
     wares: Vec<(Offer, T)>,
+    #[serde(deserialize_with = "one_by_one")]
     sales: Vec<KeptSale>,
+}
+
+/// What cannot be read does not take the others with it.
+fn one_by_one<'de, D: Deserializer<'de>, T: Deserialize<'de>>(file: D) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<Value>::deserialize(file)?.into_iter().filter_map(|value| T::deserialize(value).ok()).collect())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,19 +84,25 @@ impl KeptShop<Value> {
     /// What another player sells, or in another league, is not shown any more. The sales are kept all the same.
     fn into_shop(self, state: &State) -> Shop {
         let sale = |sale: KeptSale| {
-            Some(Sale { item: item::parse(&sale.offer.text)?, offer: sale.offer, league: sale.league, ex: sale.ex, between: sale.between })
+            let item = in_any_case(|| item::parse(&sale.offer.text))?;
+            Some(Sale { item, offer: sale.offer, league: sale.league, ex: sale.ex, between: sale.between })
         };
         let mut shop = Shop { sales: self.sales.into_iter().filter_map(sale).collect(), ..Shop::default() };
         if self.account == state.settings.account.trim() && self.league == state.settings.league {
             let ware = |(offer, kept): (Offer, Value)| {
                 let kept = serde_json::from_value::<Kept<Listing>>(kept).ok()?;
-                Some(Ware { offer, entry: kept.into_entry(state, true)? })
+                Some(Ware { offer, entry: in_any_case(|| kept.into_entry(state, true))? })
             };
             shop.wares = self.wares.into_iter().filter_map(ware).collect();
             (shop.account, shop.league, shop.checked_at, shop.more) = (self.account, self.league, self.checked_at, self.more);
         }
         shop
     }
+}
+
+/// The program has to start whatever is in the file, so an item that this version makes a mistake about is left out too.
+fn in_any_case<T>(read: impl FnOnce() -> Option<T>) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(read)).ok().flatten()
 }
 
 /// One item. `L` is a listing: a shared one while it is written, and a new one when it is read.
@@ -205,7 +219,7 @@ impl Kept<Listing> {
 #[serde(default)]
 struct File {
     league: String,
-    rates: BTreeMap<String, f64>,
+    rates: BTreeMap<String, Value>,
     selected: Option<u64>,
     order: Vec<u64>,
     /// Read one by one, so that one that cannot be read does not take the others with it.
@@ -226,7 +240,7 @@ impl Snapshot {
     }
 
     pub(super) fn to_json(&self) -> String {
-        let rates = self.rates.iter().flat_map(Rates::known).map(|(name, rate)| (name.to_string(), rate));
+        let rates = self.rates.iter().flat_map(Rates::known).map(|(name, rate)| (name.to_string(), rate.into()));
         let file = File {
             league: self.league.clone(),
             rates: rates.collect(),
@@ -243,12 +257,20 @@ impl Snapshot {
 /// rows, or `None` when the text is damaged.
 pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
     let file: File = serde_json::from_str(text).ok()?;
+    // The settings are gone, and without these two the prices and the shop would go too.
+    if state.settings.league.is_empty() {
+        state.settings.league = file.league.clone();
+        // It is empty too as long as trade has not told any, and then the account is what the player has written.
+        if state.settings.account.trim().is_empty() {
+            state.settings.account = file.shop.account.clone();
+        }
+    }
     let is_same_league = file.league == state.settings.league;
     if is_same_league && !file.rates.is_empty() {
-        state.rates = Some(Rates::from_known(file.rates.iter().map(|(name, rate)| (name.as_str(), *rate))));
+        state.rates = Some(Rates::from_known(file.rates.iter().filter_map(|(name, rate)| Some((name.as_str(), rate.as_f64()?)))));
     }
     let kept = file.items.into_iter().filter_map(|item| serde_json::from_value::<Kept<Listing>>(item).ok());
-    let mut entries: Vec<Entry> = kept.filter_map(|kept| kept.into_entry(state, is_same_league)).collect();
+    let mut entries: Vec<Entry> = kept.filter_map(|kept| in_any_case(|| kept.into_entry(state, is_same_league))).collect();
     entries.sort_by_key(|entry| Reverse(entry.id));
     entries.dedup_by_key(|entry| entry.id);
     state.entries = entries;
@@ -361,13 +383,64 @@ mod tests {
 
     #[test]
     fn one_damaged_item_does_not_take_the_others_with_it() {
-        let mut file: Value = serde_json::from_str(&list().snapshot().to_json()).unwrap();
+        let mut state = list();
+        let offer = |id: &str| Offer { id: id.into(), text: text(id), amount: 5.0, currency: "chaos".into(), listed_at: None, spot: None };
+        state.show_shop(["A", "B", "C", "D"].map(offer).to_vec(), unix_now() - DAY);
+        state.show_shop(["A", "B"].map(offer).to_vec(), unix_now());
+        let mut file: Value = serde_json::from_str(&state.snapshot().to_json()).unwrap();
         file["items"][0]["id"] = "three".into();
         file["items"][1]["text"] = "not a waystone".into();
         file["order"] = serde_json::json!([9, 1, 1]);
+        file["shop"]["wares"][0][0]["amount"] = "five".into();
+        file["shop"]["sales"][0]["between"] = "today".into();
+        file["rates"]["divine"] = "many".into();
         let mut state = State::default();
         assert!(state.restore(&file.to_string()));
         assert_eq!((state.entries.len(), state.shown().len(), state.selected), (1, 1, None));
+        assert_eq!((state.shop.wares.len(), state.shop.sales.len()), (1, 1));
+        assert_eq!((state.rates.unwrap().get("divine"), state.rates.unwrap().get("chaos")), (None, rates().get("chaos")));
         assert!(!State::default().restore("{\"items\": [") && State::default().restore("{}"));
+    }
+
+    #[test]
+    fn the_prices_and_the_shop_stay_when_the_settings_are_lost() {
+        let mut state = list();
+        (state.settings.league, state.settings.account) = ("Runes".into(), "Me#1".into());
+        let offer = Offer { id: "A".into(), text: text("A"), amount: 5.0, currency: "chaos".into(), listed_at: None, spot: None };
+        state.show_shop(vec![offer], unix_now());
+        let file = state.snapshot().to_json();
+        let mut state = State::default();
+        assert!(state.restore(&file));
+        assert_eq!((state.settings.league.as_str(), state.settings.account.as_str()), ("Runes", "Me#1"));
+        assert!(state.rates.is_some() && state.shop.wares.len() == 1);
+        // Whoever has chosen another league keeps it.
+        let mut state = State::default();
+        state.settings.league = "Standard".into();
+        assert!(state.restore(&file));
+        assert_eq!((state.settings.league.as_str(), state.settings.account.as_str(), state.shop.wares.len()), ("Standard", "", 0));
+    }
+
+    #[test]
+    fn an_account_written_before_any_league_was_known_stays() {
+        let settings = Settings { account: "Me#1".into(), ..Settings::default() };
+        let mut state = State::default();
+        for league in ["", "Runes"] {
+            state.settings.league = league.into();
+            let next = restarted(&state, settings.clone());
+            assert_eq!((next.settings.league.as_str(), next.settings.account.as_str()), (league, "Me#1"));
+        }
+    }
+
+    // An optimised build does not notice that this number is too small to count with.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_item_with_a_mistake_in_it_does_not_keep_the_program_from_starting() {
+        let mut state = list();
+        state.entries[0].custom = Some(Vec::new()); // no listing is worse than that
+        let mut file: Value = serde_json::from_str(&state.snapshot().to_json()).unwrap();
+        file["items"][0]["price"]["listings"][0]["indexed"] = i64::MIN.into();
+        let mut state = State::default();
+        assert!(state.restore(&file.to_string()));
+        assert_eq!(state.entries.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 1]);
     }
 }

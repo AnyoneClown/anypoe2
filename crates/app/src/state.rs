@@ -17,11 +17,13 @@ use trade::{Offer, Rates};
 pub struct Notice {
     pub text: String,
     pub at: Instant,
+    /// Something has not worked, or not as the player expects it.
+    pub is_warning: bool,
 }
 
 impl Notice {
     fn new(text: String) -> Option<Self> {
-        Some(Self { text, at: Instant::now() })
+        Some(Self { text, at: Instant::now(), is_warning: false })
     }
 }
 
@@ -54,6 +56,8 @@ pub struct State {
     pub selected: Option<u64>,
     /// Grows whenever the player picks or adds an item: only then the list may scroll to it.
     pub picks: u64,
+    /// Grows whenever the player asks for the details of the selected item, also when they are open already.
+    pub details_asked: u64,
     /// What the player has for sale, and what they have sold.
     pub shop: Shop,
     pub settings: Settings,
@@ -82,7 +86,13 @@ pub struct State {
 }
 
 impl State {
+    /// Warns about something.
     pub fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Notice::new(text.into()).map(|notice| Notice { is_warning: true, ..notice });
+    }
+
+    /// Says that something has been done.
+    pub fn tell(&mut self, text: impl Into<String>) {
         self.notice = Notice::new(text.into());
     }
 
@@ -113,7 +123,8 @@ impl State {
         (self.entries.iter_mut().chain(self.shop.wares.iter_mut().map(|ware| &mut ware.entry)), &self.settings)
     }
 
-    pub(super) fn is_for_sale(&self, id: u64) -> bool {
+    /// It is in the shop, and not in the list.
+    pub fn is_for_sale(&self, id: u64) -> bool {
         place(&self.entries, id).is_none()
     }
 
@@ -150,7 +161,7 @@ impl State {
     }
 
     /// Adds an item and selects it. The same item is not added twice, but its price is refreshed
-    /// if it is no longer current. `None`: the text is neither a waystone nor a tablet.
+    /// if it is no longer current. `None`: the text is nothing that can be priced.
     pub fn take(&mut self, text: &str) -> Option<Added> {
         let item = item::parse(text)?;
         let known = self.entries.iter_mut().find(|e| e.item.identity == item.identity);
@@ -158,8 +169,8 @@ impl State {
             let added = Added { id: known.id, before: if known.is_answer_seen() { Before::Answered } else { Before::Waiting } };
             (known.item, known.text) = (item, text.into()); // the price note may have changed
             known.check_conditions(&self.settings);
-            if known.needs_search() {
-                known.queue();
+            if known.needs_search() || known.is_queued() && known.can_wait {
+                known.queue(); // from now on the player waits for it
             }
             added
         } else {
@@ -179,21 +190,19 @@ impl State {
 
     /// Prices one item again, with search limits chosen by hand if there are any.
     pub fn search_again(&mut self, id: u64, custom: Option<Limits>) {
-        if let Some(place) = place(&self.entries, id) {
-            let entry = &mut self.entries[place];
-            if entry.custom != custom {
-                entry.custom = custom;
-                entry.left_out.clear();
-                entry.check_conditions(&self.settings);
-            }
-            entry.queue();
+        let Some((entry, settings, _)) = self.entry(id) else { return };
+        if entry.custom != custom {
+            entry.custom = custom;
+            entry.left_out.clear();
+            entry.check_conditions(settings);
         }
+        entry.queue();
     }
 
     /// Queues the items whose price is old, outdated or was not found.
     pub fn reprice(&mut self) {
         for entry in self.entries.iter_mut().filter(|e| e.needs_search()) {
-            entry.queue();
+            entry.queue_again();
         }
     }
 
@@ -214,7 +223,7 @@ impl State {
             self.rates = None;
             for entry in self.entries.iter_mut().chain(&mut self.removed) {
                 entry.forget_result();
-                entry.queue();
+                entry.queue_again();
             }
             return;
         }
@@ -229,7 +238,7 @@ impl State {
             // Without the rates close listings looked useless, so weaker items were searched for.
             // The close ones are usually still in the cache.
             let loosened = |e: &&mut Entry| e.status == Status::Done && e.result.as_ref().is_some_and(|r| r.stage > 0);
-            self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()).filter(loosened).for_each(Entry::queue);
+            self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()).filter(loosened).for_each(Entry::queue_again);
         }
         self.rates = Some(rates);
         self.estimate_again();
@@ -310,7 +319,8 @@ impl State {
                 continue; // added again in the meantime
             }
             if entry.is_queued() {
-                entry.queue();
+                let queue = if entry.can_wait { Entry::queue_again } else { Entry::queue };
+                queue(&mut entry);
             }
             self.entries.push(entry);
         }
@@ -353,6 +363,7 @@ impl State {
     pub fn restore(&mut self, saved: &str) -> bool {
         let Some(order) = saved::restore(self, saved) else { return false };
         self.next_id = order.iter().copied().max().unwrap_or(0);
+        self.entries.iter_mut().for_each(|entry| entry.can_wait = true);
         for entry in self.shop.entries() {
             self.next_id += 1;
             entry.id = self.next_id;

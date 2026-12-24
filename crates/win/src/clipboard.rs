@@ -12,6 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow
 const CF_UNICODETEXT: u32 = 13;
 /// Password managers mark what they copy with these, so that it is not stored anywhere.
 const PRIVATE_FORMATS: [&str; 2] = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
+/// These hold a number that tells whether Windows may keep the text or send it to other devices, and 0 means no.
+const PERMISSIONS: [&str; 2] = ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
 
 struct Opened;
 
@@ -23,13 +25,34 @@ impl Opened {
     fn new(window: HWND, patience: Duration) -> Option<Self> {
         app::must_be_unlocked();
         let deadline = Instant::now() + patience;
+        let mut pauses = [1, 2, 4].into_iter(); // most programs are done with it at once
         while unsafe { OpenClipboard(window) } == 0 {
             if Instant::now() >= deadline {
                 return None;
             }
-            sleep(Duration::from_millis(10));
+            sleep(Duration::from_millis(pauses.next().unwrap_or(10)));
         }
         Some(Self)
+    }
+
+    /// Everything that is there in this format, or nothing.
+    fn data<T: Copy>(&self, format: u32) -> Vec<T> {
+        unsafe {
+            let handle = GetClipboardData(format);
+            let data: *const T = if handle.is_null() { null() } else { GlobalLock(handle).cast() };
+            if data.is_null() {
+                return Vec::new();
+            }
+            let all = std::slice::from_raw_parts(data, GlobalSize(handle) / size_of::<T>()).to_vec();
+            GlobalUnlock(handle);
+            all
+        }
+    }
+
+    fn text(&self) -> String {
+        let units: Vec<u16> = self.data(CF_UNICODETEXT);
+        let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+        String::from_utf16_lossy(&units[..end])
     }
 }
 
@@ -41,19 +64,7 @@ impl Drop for Opened {
 
 /// `None` when the clipboard is busy; an empty string when there is no text on it.
 pub fn read(window: HWND, patience: Duration) -> Option<String> {
-    let _opened = Opened::new(window, patience)?;
-    unsafe {
-        let handle = GetClipboardData(CF_UNICODETEXT);
-        let data = if handle.is_null() { null_mut() } else { GlobalLock(handle) as *const u16 as *mut u16 };
-        if data.is_null() {
-            return Some(String::new());
-        }
-        let units = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
-        let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
-        let text = String::from_utf16_lossy(&units[..end]);
-        GlobalUnlock(handle);
-        Some(text)
-    }
+    Some(Opened::new(window, patience)?.text())
 }
 
 /// The window a text is written with. The clipboard belongs to it, and whoever empties the clipboard next, which
@@ -94,12 +105,11 @@ pub fn write(text: &str) -> bool {
 /// The text to put back later. Nothing when it is private: written back without its mark, a
 /// password would end up in the clipboard history.
 fn read_unless_private(window: HWND) -> Option<String> {
-    let is_private =
-        PRIVATE_FORMATS.iter().any(|name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(wide(name).as_ptr())) != 0 });
-    if is_private {
-        return None;
-    }
-    read(window, Duration::from_millis(50)).filter(|text| !text.is_empty())
+    let opened = Opened::new(window, Duration::from_millis(50))?;
+    let format = |name: &str| unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) };
+    let is_private = PRIVATE_FORMATS.iter().any(|name| unsafe { IsClipboardFormatAvailable(format(name)) != 0 })
+        || PERMISSIONS.iter().any(|name| opened.data::<u32>(format(name)).first() == Some(&0));
+    (!is_private).then(|| opened.text()).filter(|text| !text.is_empty())
 }
 
 /// Grows with every change of the clipboard.
@@ -136,5 +146,35 @@ impl KeptText {
         if write(&text) {
             self.own_change = sequence();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It empties the clipboard: `cargo test -p win -- --ignored stored`.
+    #[test]
+    #[ignore = "changes the clipboard"]
+    fn text_that_may_not_be_stored_is_not_kept() {
+        let writer = Writer::new();
+        let kept = |name: &str, number: u32| {
+            assert!(write("a text"));
+            unsafe {
+                let _opened = Opened::new(writer.0, Duration::from_secs(1)).unwrap();
+                let memory = GlobalAlloc(GMEM_MOVEABLE, 4);
+                *(GlobalLock(memory) as *mut u32) = number;
+                GlobalUnlock(memory);
+                assert!(!SetClipboardData(RegisterClipboardFormatW(wide(name).as_ptr()), memory).is_null());
+            }
+            read_unless_private(writer.0)
+        };
+        for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+            assert_eq!(kept(name, 0), None, "{name}");
+            assert_eq!(kept(name, 1).as_deref(), Some("a text"), "{name}");
+        }
+        assert_eq!(kept(PRIVATE_FORMATS[0], 1), None);
+        assert_eq!(kept("HTML Format", 0).as_deref(), Some("a text"), "it says nothing about this");
+        assert!(write(""));
     }
 }

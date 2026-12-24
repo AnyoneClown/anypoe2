@@ -35,7 +35,7 @@ pub(super) fn exchanged(ui: &mut Ui, entry: &Entry, result: &PriceResult, stack:
 fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, stack: &Stack, state: &State, actions: &mut Vec<Action>) {
     let t = theme();
     let card = card(ui, CARD);
-    let (left, right, line) = (card.left() + 14.0, card.right() - 14.0, card.bottom() - STRIP);
+    let (left, right, line) = (card.left() + 12.0, card.right() - 12.0, card.bottom() - STRIP);
     ui.painter().hline(card.x_range().shrink(1.0), line, stroke(1.0, t.line.gamma_multiply(0.6)));
     let (first, second) = (card.top() + 31.0, card.top() + 67.0);
     let rates = state.rates.unwrap_or_default();
@@ -95,6 +95,9 @@ fn offers(ui: &mut Ui, stack: &Stack, state: &State) {
     p.text(pos2(left, y), Align2::LEFT_CENTER, all, regular(12.0), t.faint);
     if is_stack {
         p.text(pos2(each, y), Align2::LEFT_CENTER, "One", regular(12.0), t.faint);
+    }
+    if best.is_some() {
+        p.text(pos2(less, y), Align2::LEFT_CENTER, "Difference", regular(12.0), t.faint);
     }
     p.text(pos2(right, y), Align2::RIGHT_CENTER, "Exchanged", regular(12.0), t.faint);
 

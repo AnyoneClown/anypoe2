@@ -13,7 +13,6 @@ use super::*;
 use crate::testing::{of, waystone, FULL_HD};
 use crate::{Item, Known};
 use item::testing::text;
-use item::Class;
 use settings::StashTab;
 
 fn state(names: &[&str]) -> State {

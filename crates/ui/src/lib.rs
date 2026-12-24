@@ -19,7 +19,7 @@ mod title_bar;
 mod widgets;
 
 use actions::Action;
-use app::{must_be_unlocked, Desktop, LockedState, Notice, Shared, State, Update};
+use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
 use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
 use settings::ThemeName;
 use settings_page::SettingsPage;
@@ -45,6 +45,8 @@ pub struct App {
     shared: Arc<Shared>,
     desktop: Box<dyn Desktop>,
     settings: Option<SettingsPage>,
+    /// The number of the tab the settings were left on.
+    settings_tab: usize,
     /// Open instead of the list. The settings are shown over it.
     shop: Option<ShopPage>,
     details: details::Details,
@@ -52,10 +54,14 @@ pub struct App {
     look: Option<(ThemeName, i32)>,
     /// The list has scrolled to the item of this pick; see `State::picks`.
     shown: u64,
+    /// The last time the player has asked for the details; see `State::details_asked`.
+    asked: u64,
     has_system_fonts: bool,
     /// Closing the program loses the list, so it takes a second click soon after the first. The time
     /// here and below is that of the interface, in seconds.
     close_asked: Option<f64>,
+    /// Nothing brings the proxies back either.
+    removal_asked: Option<f64>,
     /// The last click whose double click would do something else.
     guarded: Option<Guarded>,
     /// A click that came in the same frame as another one, and everything after it.
@@ -84,12 +90,15 @@ impl App {
             shared,
             desktop: Box::new(desktop),
             settings: None,
+            settings_tab: 0,
             shop: None,
             details: Default::default(),
             look: None,
             shown: 0,
+            asked: 0,
             has_system_fonts: false,
             close_asked: None,
+            removal_asked: None,
             guarded: None,
             waiting: Vec::new(),
             line: Rect::NOTHING,
@@ -189,8 +198,8 @@ impl App {
                 expire_notices(context, &mut state);
             }
             self.draw(context, &state, &mut actions);
-            if let Update::Loaded(setup) = &state.update {
-                actions.push(Action::Install(setup.clone()));
+            if let Update::Loaded(release, setup) = &state.update {
+                actions.push(Action::Install(release.clone(), setup.clone()));
             }
             schedule_repaint(context, &state, self.settings.is_some());
         }
@@ -212,6 +221,10 @@ impl App {
 
     fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
         let t = theme();
+        // They are below the list, so a press in the game leaves the shop.
+        if std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
+            self.shop = None;
+        }
         let chrome = Frame::new().fill(t.chrome);
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
             title_bar(ui, state, self.settings.is_some(), self.shop.is_some(), actions);
@@ -230,13 +243,7 @@ impl App {
         self.line = footer.show(context, |ui| footer::footer(ui, state, actions)).inner;
 
         if let Some(entry) = state.selected().filter(|_| state.settings.details_open) {
-            let height = details::Details::height(context.content_rect().height());
-            let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
-            egui::TopBottomPanel::bottom("details").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
-                let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
-                ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
-                self.details.show(ui, entry, state, actions);
-            });
+            show_details(context, &mut self.details, entry, state, actions);
         }
         // Only what the player does may scroll the list.
         let scroll_to = state.selected.filter(|_| self.shown != state.picks);
@@ -251,6 +258,18 @@ impl App {
             }
         });
     }
+}
+
+/// The details below the rows of the list or of the shop.
+fn show_details(context: &egui::Context, details: &mut details::Details, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
+    let t = theme();
+    let height = details::Details::height(context.content_rect().height());
+    let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
+    egui::TopBottomPanel::bottom("details").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
+        let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
+        ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
+        details.show(ui, entry, state, actions);
+    });
 }
 
 /// Notices leave on time even when nothing else redraws the panel. The state is written to only when one of

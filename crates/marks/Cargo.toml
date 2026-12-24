@@ -18,3 +18,4 @@ settings.workspace = true
 [dev-dependencies]
 item = { workspace = true, features = ["testing"] }
 pricing = { workspace = true, features = ["testing"] }
+trade.workspace = true

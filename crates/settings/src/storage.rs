@@ -10,17 +10,19 @@ const FILE: &str = "settings.json";
 
 impl Settings {
     /// A missing file is not an error: the defaults are used. A damaged one is kept as
-    /// `settings.damaged.json`, because the next save would overwrite it.
-    pub fn load() -> Self {
-        file::beside_program(FILE).map_or_else(|_| Self::default(), |path| Self::load_from(&path))
+    /// `settings.damaged.json`, because the next save would overwrite it. The `bool` tells whether it was damaged.
+    pub fn load() -> std::io::Result<(Self, bool)> {
+        Self::load_from(&file::beside_program(FILE)?)
     }
 
-    fn load_from(path: &Path) -> Self {
-        let Some(text) = file::read(path) else { return Self::default() };
-        Self::from_json(&text).unwrap_or_else(|| {
+    fn load_from(path: &Path) -> std::io::Result<(Self, bool)> {
+        let Some(text) = file::read(path)? else { return Ok((Self::default(), false)) };
+        let settings = Self::from_json(&text);
+        let is_damaged = settings.is_none();
+        if is_damaged {
             file::keep_damaged(path);
-            Self::default()
-        })
+        }
+        Ok((settings.unwrap_or_default(), is_damaged))
     }
 
     /// One unknown or mistyped value does not reset the rest.
@@ -60,8 +62,16 @@ impl Settings {
         }
         let default = Self::default();
         for command in Command::ALL {
-            if Hotkey::parse(command.hotkey(&self)).is_err() {
+            let is_off = command.hotkey(&self).is_empty() && !command.is_needed();
+            if !is_off && Hotkey::parse(command.hotkey(&self)).is_err() {
                 command.hotkey_mut(&mut self).clone_from(command.hotkey(&default));
+            }
+        }
+        // A command that is new in this version may come with a key the player has already given to another one.
+        for command in Command::ALL.into_iter().filter(|command| !command.is_needed()) {
+            let key = |command: Command| Hotkey::parse(command.hotkey(&self)).ok();
+            if Command::ALL.into_iter().any(|other| other != command && key(command).is_some() && key(other) == key(command)) {
+                command.hotkey_mut(&mut self).clear();
             }
         }
         if self.tablet_tab == StashTab::Waystones {
@@ -166,6 +176,20 @@ mod tests {
     }
 
     #[test]
+    fn a_new_hotkey_takes_nothing_from_the_old_ones() {
+        let keys = |file: &str| {
+            let s = Settings::from_json(file).unwrap();
+            [s.hotkey_add, s.hotkey_total, s.hotkey_trade]
+        };
+        assert_eq!(keys("{}"), ["Ctrl+Q", "Ctrl+Shift+E", ""], "an older version has not written it");
+        assert_eq!(keys(r#"{"hotkey_total": ""}"#), ["Ctrl+Q", "", ""], "the player has removed it");
+        assert_eq!(keys(r#"{"hotkey_total": "?"}"#), ["Ctrl+Q", "Ctrl+Shift+E", ""]);
+        // The player uses its key for something else already.
+        assert_eq!(keys(r#"{"hotkey_add": "Ctrl+Shift+E"}"#), ["Ctrl+Shift+E", "", ""]);
+        assert_eq!(keys(r#"{"hotkey_trade": "ctrl+shift+e"}"#), ["Ctrl+Q", "", "ctrl+shift+e"]);
+    }
+
+    #[test]
     fn what_is_not_possible_becomes_possible() {
         let file = r#"{"similarity": 5, "sample": 99, "undercut": -3, "scale": 900, "opacity": 5, "compare_by": ["pack", "luck"],
             "hotkey_add": "Ctrl+", "hotkey_toggle": "?", "hotkey_trade": "?", "hotkey_clear": "F4", "inventory_key": "?",
@@ -183,12 +207,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("waystone-settings-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("settings.json");
-        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert_eq!(Settings::load_from(&path).unwrap(), (Settings::default(), false));
         let settings = Settings { undercut: 7, ..Default::default() };
         settings.save_to(&path).unwrap();
-        assert_eq!(Settings::load_from(&path), settings);
+        assert_eq!(Settings::load_from(&path).unwrap(), (settings, false));
         fs::write(&path, "{\"undercut\": 7,").unwrap();
-        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert_eq!(Settings::load_from(&path).unwrap(), (Settings::default(), true), "the player has to be told");
         assert_eq!(fs::read_to_string(folder.join("settings.damaged.json")).unwrap(), "{\"undercut\": 7,");
         fs::remove_dir_all(folder).unwrap();
     }
@@ -208,11 +232,11 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             drop(busy);
         });
-        let read = Settings::load_from(&path);
+        let (read, _) = Settings::load_from(&path).unwrap();
         other.join().unwrap();
         // The league is found out right after the start.
         Settings { league: "Standard".into(), ..read }.save_to(&path).unwrap();
-        assert_eq!(Settings::load_from(&path).proxies, settings.proxies);
+        assert_eq!(Settings::load_from(&path).unwrap().0.proxies, settings.proxies);
     }
 
     #[test]

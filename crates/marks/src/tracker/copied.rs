@@ -134,7 +134,9 @@ impl Marks {
     pub(super) fn put_other(&mut self, container: Container, cell: Cell) {
         match (container, self.stash) {
             (Container::Inventory, _) => self.board.remove(Place::Inventory, cell),
-            (Container::Stash, Stash::Page(page)) if self.board.has(Place::Page(page), cell) => self.change_tab(),
+            (Container::Stash, Stash::Page(page)) if self.board.has(Place::Page(page), cell) || self.shelf.has(page, cell) => {
+                self.change_tab();
+            }
             _ => {}
         }
     }

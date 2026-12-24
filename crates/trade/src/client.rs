@@ -6,7 +6,7 @@ use super::{items, parse_listings, unix_now, Call, Goods, Listing, LoadIcons, Ma
 use net::{encode, judge, reason, receive, Check, Connection, Kind, Network, Response, Routes, Server};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SITE: &str = "https://www.pathofexile.com";
 const LEAGUES: &str = "https://www.pathofexile.com/api/trade2/data/leagues";
@@ -14,9 +14,15 @@ const CURRENCY_EXCHANGE: &str = "https://web.poecdn.com/api/currency-exchange/po
 /// How many past hours of the currency exchange to look through for a missing rate.
 const RATE_HOURS: i64 = 6;
 
+/// While a search or a page of listings hangs, nothing else may be sent from its address. So nobody waits for them as
+/// long as for something large, but long enough for the first days of a league, when trade is slow.
+const LONGEST_ANSWER: Duration = Duration::from_secs(15);
+
 /// An hour of the exchange is several megabytes, and it does not change any more, so none is loaded twice: the rates
 /// and the goods come from the same ones. A day of them is kept.
 const HOURS_KEPT: usize = 24;
+/// An hour that began longer ago than this, in seconds, has been published, even if nothing was exchanged in it.
+const PUBLISHED: i64 = 2 * 3600;
 
 /// What was exchanged in a league during the hour that began at this time.
 type Hour = (String, i64, Rates, Arc<Goods>);
@@ -46,7 +52,8 @@ impl Market for TradeClient {
         let body = query.to_string();
         Ok(Box::new(move || {
             let answer = place.send(|address| {
-                address.agent.post(&url).header("Content-Type", "application/json").header("Accept", "application/json").send(&body)
+                let request = address.agent.post(&url).config().timeout_global(Some(LONGEST_ANSWER)).build();
+                request.header("Content-Type", "application/json").header("Accept", "application/json").send(&body)
             })?;
             let json = parse_json(&answer)?;
             Ok(SearchResult {
@@ -77,6 +84,10 @@ impl Market for TradeClient {
 
     fn free_searches(&self) -> usize {
         self.routes.free_searches()
+    }
+
+    fn room_at(&self, seconds: u32, searches: usize) -> Option<Instant> {
+        self.routes.room_at(seconds, searches)
     }
 
     fn connect(&mut self, connection: &Connection) {
@@ -112,7 +123,10 @@ impl TradeClient {
         let place = self.routes.reserve(Kind::Fetch)?;
         let url = format!("{SITE}/api/trade2/fetch/{}?query={}", ids.join(","), encode(search_id));
         Ok(Box::new(move || {
-            let answer = place.send(|address| address.agent.get(&url).header("Accept", "application/json").call())?;
+            let answer = place.send(|address| {
+                let request = address.agent.get(&url).config().timeout_global(Some(LONGEST_ANSWER)).build();
+                request.header("Accept", "application/json").call()
+            })?;
             Ok(read(&parse_json(&answer)?))
         }))
     }
@@ -129,15 +143,19 @@ fn load_hour(routes: &Routes, hours: &Mutex<Vec<Hour>>, league: &str, hour: i64)
     let (rates, goods) =
         Rates::parse(&body, league).map_err(|_| TradeError::Rejected("the exchange has sent an unreadable hour".into()))?;
     let goods = Arc::new(goods);
-    if goods.is_empty() {
-        return Ok((rates, goods)); // it may not have been published yet
+    keep_hour(&mut hours(), (league.into(), hour, rates, goods.clone()), unix_now());
+    Ok((rates, goods))
+}
+
+fn keep_hour(hours: &mut Vec<Hour>, hour: Hour, now: i64) {
+    let (_, began, _, goods) = &hour;
+    if goods.is_empty() && now - began <= PUBLISHED {
+        return;
     }
-    let mut hours = hours();
     if hours.len() >= HOURS_KEPT {
         hours.remove(0);
     }
-    hours.push((league.into(), hour, rates, goods.clone()));
-    Ok((rates, goods))
+    hours.push(hour);
 }
 
 fn load_rates(load: &dyn Fn(i64) -> Result<(Rates, Arc<Goods>), TradeError>) -> Result<Rates, TradeError> {
@@ -201,5 +219,20 @@ mod tests {
         assert_eq!((answer(200, "{}"), answer(503, "Down for maintenance"), answer(429, "")), (Ok(()), Ok(()), Ok(())));
         assert!(matches!(answer(403, "Just a moment..."), Err(TradeError::Refused(_))));
         assert!(matches!(answer(200, "<html>Sign in to the hotel network"), Err(TradeError::Temporary(_))));
+    }
+
+    /// In a quiet league most hours are empty, and each of them is several megabytes.
+    #[test]
+    fn an_empty_hour_is_loaded_again_only_while_it_may_not_be_published() {
+        let (mut hours, now) = (Vec::new(), 100 * 3600 + 1);
+        for began in [99, 98, 97] {
+            keep_hour(&mut hours, ("L".into(), began * 3600, Rates::default(), Arc::default()), now);
+        }
+        assert_eq!(hours.iter().map(|hour| hour.1 / 3600).collect::<Vec<_>>(), [98, 97]);
+        let goods = Arc::new(Goods::fixed(&[(0, 1.0, 1.0)]));
+        for began in 99..99 + HOURS_KEPT as i64 {
+            keep_hour(&mut hours, ("L".into(), began * 3600, Rates::default(), goods.clone()), now);
+        }
+        assert_eq!((hours.len(), hours[0].1 / 3600), (HOURS_KEPT, 99));
     }
 }

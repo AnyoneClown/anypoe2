@@ -55,7 +55,7 @@ pub fn found(
         spec: steps[stage.min(steps.len() - 1)].clone(),
         url: String::new(),
         total: Some(listings.len() as u64),
-        estimate: estimate(&listings, &own, rates, settings, stage),
+        estimate: estimate(&listings, &own, rates, settings, stage, unix_now()),
         own,
         stage,
         listings,

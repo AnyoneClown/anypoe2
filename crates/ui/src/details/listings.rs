@@ -50,12 +50,12 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
     ui.spacing_mut().item_spacing.y = 0.0;
     ScrollArea::vertical().id_salt(("listings", entry.id)).auto_shrink([false; 2]).show_rows(ui, 24.0, all.len(), |ui, rows| {
         for i in rows {
-            listing(ui, i, &all[i], &measures, state);
+            listing(ui, i, &all[i], &measures, result.found_at, state);
         }
     });
 }
 
-fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], state: &State) {
+fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], found_at: i64, state: &State) {
     let t = theme();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     let p = ui.painter();
@@ -71,7 +71,8 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], st
     let cell = p.with_clip_rect(rect.with_max_x(rect.left() + COLUMNS[0] - 6.0).intersect(p.clip_rect()));
     let drawn = price(&cell, pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, 14.0, &format::number(l.amount), &l.currency, ink);
     if c.outlier {
-        cell.hline(drawn.x_range(), y, stroke(1.0, t.bad));
+        // Not through the picture of the currency, which is 20 points wide.
+        cell.hline(drawn.left()..=drawn.right() - 24.0, y, stroke(1.0, t.bad));
     } else if !matches!(l.currency.as_str(), "exalted" | "divine") {
         cell.text(pos2(drawn.right() + 7.0, y), Align2::LEFT_CENTER, format::value(c.ex, state.rates.as_ref()), regular(11.5), t.faint);
     }
@@ -90,9 +91,9 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], st
             None => drop(p.text(place, Align2::LEFT_CENTER, "–", regular(12.5), ink)),
         }
     }
-    let now = unix_now();
-    let age = l.indexed.map(|at| format::ago(now - at)).unwrap_or_default();
-    let unsold = c.unsold_days(now).filter(|_| !c.outlier);
+    let age = l.indexed.map(|at| format::ago(unix_now() - at)).unwrap_or_default();
+    // Since then nobody has looked whether it is still there.
+    let unsold = c.unsold_days(found_at).filter(|_| !c.outlier);
     let ink = if unsold.is_some() { t.warn } else { t.dim };
     let age = p.text(pos2(rect.right() - 12.0, y), Align2::RIGHT_CENTER, age, regular(12.0), ink);
     let (kind, how) = if l.instant { (Icon::Instant, "Instant buyout") } else { (Icon::Person, "Sold in person") };

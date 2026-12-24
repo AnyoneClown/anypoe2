@@ -63,6 +63,9 @@ const
   // The program holds it for as long as it is open; see already_running in crates\win\src\lib.rs.
   Instance = 'WaystonePricerInstance';
 
+var
+  IsInstalled: Boolean;
+
 function IsClosed(Seconds: Integer): Boolean;
 var
   Tries: Integer;
@@ -82,6 +85,30 @@ begin
   Result := '';
   if not IsClosed(15) then
     Result := 'Waystone Pricer is open. Close it and start the setup again.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    IsInstalled := True;
+end;
+
+// The program has closed itself for the update. When that fails, whatever version is there comes back and says so: the
+// word is known to src\main.rs.
+procedure DeinitializeSetup();
+var
+  Path: String;
+  Code: Integer;
+begin
+  if IsInstalled or not WizardSilent then
+    exit;
+  try
+    Path := ExpandConstant('{app}\{#Program}');
+  except
+    exit; // it has ended before it knew the folder
+  end;
+  if FileExists(Path) then
+    Exec(Path, '--update-failed', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function InitializeUninstall(): Boolean;

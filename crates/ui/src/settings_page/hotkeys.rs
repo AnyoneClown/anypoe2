@@ -3,7 +3,7 @@
 use super::controls::{field, section, switch};
 use super::SettingsPage;
 use crate::theme::theme;
-use crate::widgets::{key_caps, link, note, stroke, ROUND};
+use crate::widgets::{focus_ring, key_caps, link, note, stroke, ROUND};
 use eframe::egui::{vec2, Align, Event, Key, Layout, Sense, StrokeKind, Ui};
 use settings::hotkey::{key_code, Hotkey};
 use settings::Command;
@@ -49,7 +49,7 @@ impl SettingsPage {
             let (rect, response) = ui.allocate_exact_size(vec2(220.0, 34.0), Sense::click());
             let border = if capturing {
                 t.accent
-            } else if response.hovered() || response.has_focus() {
+            } else if response.hovered() {
                 t.faint
             } else {
                 t.line
@@ -64,6 +64,7 @@ impl SettingsPage {
                     key_caps(ui, &text);
                 }
             });
+            focus_ring(ui, rect, &response);
             if response.on_hover_text("Click and press the new key").clicked() {
                 self.capture = (!capturing).then_some(field);
                 self.refused = None;

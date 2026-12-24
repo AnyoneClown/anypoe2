@@ -33,6 +33,7 @@ impl Marks {
         if !Layout::of(game, Tab::GOODS).is_in_tab(point.0, point.1) {
             return Placed::Nowhere;
         }
+        self.follow_game(game);
         if !self.needs_keys() {
             // The keys were not followed until now.
             (self.typing, self.dialog) = (false, None);
@@ -45,6 +46,13 @@ impl Marks {
         self.loose.push(Loose { point, id: item.id });
         (self.open, self.hidden) = (true, false); // the stash opens the inventory too
         Placed::Over
+    }
+
+    /// The points are those of the screen, so other stacks are there once the game has moved or has got another size.
+    pub fn follow_game(&mut self, game: Area) {
+        if std::mem::replace(&mut self.game, game) != game {
+            self.loose.clear();
+        }
     }
 
     /// The tab that is open may have this stack at this point. A normal one may hold waystones and currency together.
@@ -96,7 +104,7 @@ impl Marks {
         self.loose.retain(|loose| state.find(loose.id).is_some() || state.remembers(loose.id));
     }
 
-    /// The part of the screen where these prices are, and all of them.
+    /// The part of the screen where these prices are, no larger than it has to be, and all of them.
     pub fn loose_stamps(&self, state: &State, game: Area) -> (Area, Vec<Stamp>) {
         let (whole, unit) = Layout::of(game, Tab::GOODS).tab_area();
         let (width, height) = ((PLACE.0 * unit).round() as i32, (PLACE.1 * unit).round() as i32);
@@ -107,7 +115,11 @@ impl Marks {
             let label = Label::of(state.find(loose.id)?, state);
             Some(Stamp { area: Area { left, top, width, height }, label, taken: false })
         };
-        let shown = self.loose.iter().filter(|_| !self.hidden);
-        (whole, shown.filter_map(stamp).collect())
+        let mut stamps: Vec<Stamp> = self.loose.iter().filter(|_| !self.hidden).filter_map(stamp).collect();
+        let Area { left, top, width, height } = Area::around(stamps.iter().map(|stamp| stamp.area));
+        for stamp in &mut stamps {
+            (stamp.area.left, stamp.area.top) = (stamp.area.left - left, stamp.area.top - top);
+        }
+        (Area { left: whole.left + left, top: whole.top + top, width, height }, stamps)
     }
 }

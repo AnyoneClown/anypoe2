@@ -5,7 +5,7 @@
 //!
 //! The program must be started with `WAYSTONE_GAME_TITLE="Waystone Pricer Test"`, and anew for every run:
 //! a press on an item it knows already opens the details. If its hotkeys are not the usual ones, name
-//! them: `add=Alt+Shift+W toggle=Ctrl+D`.
+//! them: `add=Alt+Shift+W toggle=Ctrl+D total=Ctrl+E`.
 //!
 //! `--no-keys` only checks that the program has noticed the window, without touching the keyboard
 //! or the clipboard. Keys are sent only while the test window itself is active.
@@ -77,7 +77,7 @@ fn main() {
         let text = args.iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('=')).unwrap_or(usual);
         Hotkey::parse(text).unwrap()
     };
-    let (add, toggle) = (hotkey("add", "Ctrl+Q"), hotkey("toggle", "Ctrl+Shift+Q"));
+    let (add, toggle, total) = (hotkey("add", "Ctrl+Q"), hotkey("toggle", "Ctrl+Shift+Q"), hotkey("total", "Ctrl+Shift+E"));
     let mut checks = Checks { failed: false };
     unsafe {
         let title = wide(TITLE);
@@ -118,7 +118,7 @@ fn main() {
         };
         let mut rect: RECT = zeroed();
         checks.check("the test window is active", game.is_active());
-        checks.check("the hotkeys are on", is_taken(add) && is_taken(toggle));
+        checks.check("the hotkeys are on", is_taken(add) && is_taken(toggle) && is_taken(total));
         checks.check("clicks on the panel do not take the focus", style() & WS_EX_NOACTIVATE != 0);
         checks.check("the panel is above the game", style() & WS_EX_TOPMOST != 0);
         if !no_keys && game.is_active() {
@@ -181,6 +181,14 @@ fn main() {
                 below(panel, prices) && below(prices, hwnd)
             });
             checks.check("clicks go through it", WindowFromPoint(middle) == hwnd);
+            let copies = game.copies;
+            game.press(total);
+            game.run(300);
+            let answer = FindWindowW(null(), wide("Waystone Pricer answer").as_ptr());
+            GetWindowRect(answer, &mut rect);
+            let is_card = IsWindowVisible(answer) != 0 && rect.right - rect.left > 280 && rect.bottom - rect.top > 140;
+            checks.check("the total of the inventory is beside the cursor", is_card);
+            checks.check("and nothing was copied for it", game.copies == copies);
             game.run(4000);
             save_png(&RECT { left: x, top: y, right: x + w, bottom: y + h }, image);
             for (key, name, visible) in
@@ -241,12 +249,20 @@ fn main() {
             checks.check("a step hides it", before && !is_shown(true));
             add_it(&mut game);
             checks.check("a clicked item leaves no price", is_shown(true) && game.click(middle) && !is_shown(true));
-            checks.check("all this without copying anything", game.copies == 11);
+            // Two items lie side by side, and the first one is clicked in a hurry.
+            let next = find(Container::Stash, (4, 2)).1;
+            add_it(&mut game);
+            SetCursorPos(next.x, next.y);
+            game.press(add);
+            game.run(300);
+            let clicked = game.click_and_go(middle, next) && is_shown(true) && game.click(next);
+            checks.check("a click counts where it was made", clicked && !is_shown(true));
+            checks.check("all this without copying anything", game.copies == 13);
         }
 
         DestroyWindow(hwnd);
         game.run(700);
-        checks.check("outside the game the hotkeys are free", !is_taken(add) && !is_taken(toggle));
+        checks.check("outside the game the hotkeys are free", !is_taken(add) && !is_taken(toggle) && !is_taken(total));
     }
     std::process::exit(checks.failed as i32);
 }

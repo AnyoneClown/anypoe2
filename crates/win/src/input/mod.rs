@@ -8,8 +8,8 @@ mod hotkeys;
 mod keys;
 
 use super::clipboard::KeptText;
-use super::game::{client_rect, find_game, game_is_active};
-use super::prices::{is_wheel, Prices};
+use super::game::{client_rect, cursor, find_game, game_is_active};
+use super::prices::{mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
 use super::{panel, wide};
 use app::{Added, Shared};
@@ -17,10 +17,12 @@ use hotkeys::read_hotkeys;
 use marks::{Copying, Point, Tabs, Tip};
 use settings::hotkey::{key_code, Hotkey};
 use settings::Command;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
-use std::time::Instant;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows_sys::Win32::System::DataExchange::AddClipboardFormatListener;
@@ -77,6 +79,8 @@ struct Input {
     copying: Copying,
     /// The last item it has answered with.
     added: Option<Added>,
+    /// The total of the inventory was asked for before the game had answered, and is told after that.
+    adds_up: bool,
     /// What was on the clipboard before the first of them.
     kept: KeptText,
     /// Everything has been hidden since the last press, so nothing that it brings may show itself.
@@ -124,6 +128,7 @@ pub fn run_input(shared: Arc<Shared>) {
             raises_left: 0,
             copying: Copying::default(),
             added: None,
+            adds_up: false,
             kept: KeptText::default(),
             dismissed: false,
             was_hidden: false,
@@ -139,7 +144,8 @@ pub fn run_input(shared: Arc<Shared>) {
 
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            match (message.message, message.wParam) {
+            // Without this thread there are no hotkeys and no prices over the game, so it goes on after a mistake.
+            let handled = catch_unwind(AssertUnwindSafe(|| match (message.message, message.wParam) {
                 (WM_HOTKEY, id) if id < Command::ALL.len() => input.on_hotkey(Command::ALL[id]),
                 (WM_CLIPBOARDUPDATE, _) => input.on_clipboard(),
                 (WM_TIMER, TIMER_COPY) => input.finish_copying(),
@@ -147,13 +153,16 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
                 (WM_INPUT, _) => {
-                    input.on_mouse(message.lParam);
+                    input.on_mouse(message.lParam, (message.pt.x, message.pt.y));
                     DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
                 }
                 (MSG_FOREGROUND, _) => input.on_foreground(),
                 (MSG_SETTINGS, _) => input.read_settings(),
                 (MSG_CHANGED, _) => input.on_change(),
                 _ => drop(DispatchMessageW(&message)),
+            }));
+            if handled.is_err() {
+                input.start_over();
             }
         }
     }
@@ -165,6 +174,17 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
 }
 
 impl Input {
+    /// Nobody knows what is still right after a mistake, so the last press and all the prices are forgotten.
+    fn start_over(&mut self) {
+        self.copying = Copying::default();
+        self.adds_up = false;
+        self.prices.marks.clear();
+        self.tip.hide();
+        self.shared.lock().notify("Something went wrong. Press the hotkey on the item again");
+        self.shared.changed();
+        sleep(Duration::from_secs(1)); // the same may happen again at once
+    }
+
     fn read_settings(&mut self) {
         self.release_hotkeys();
         let state = self.shared.lock();
@@ -273,17 +293,20 @@ impl Input {
         self.prices.listen_to_wheel(self.window, follow);
     }
 
-    fn on_mouse(&mut self, data: LPARAM) {
-        if self.following && is_wheel(data) && game_is_active() {
-            self.prices.on_wheel();
-            self.update_prices(true);
+    /// `point` is where the mouse was then. The timer sees a click too, but later, when the next item may be there.
+    fn on_mouse(&mut self, data: LPARAM, point: Point) {
+        let Some(news) = mouse_news(data).filter(|_| self.following && game_is_active()) else { return };
+        match news {
+            MouseNews::Wheel => self.prices.on_wheel(point),
+            MouseNews::Press(button) => self.prices.follow(point, Some(button)),
         }
+        self.update_prices(true);
     }
 
     fn follow_prices(&mut self) {
         let active = game_is_active();
         if active && self.following {
-            self.prices.follow();
+            self.prices.follow(cursor(), None);
         }
         self.update_prices(active);
     }

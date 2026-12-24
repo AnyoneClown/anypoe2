@@ -8,6 +8,7 @@ use super::Settings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Add,
+    Total,
     Toggle,
     Trade,
     Clear,
@@ -15,12 +16,13 @@ pub enum Command {
 
 impl Command {
     /// In the order of the settings page.
-    pub const ALL: [Self; 4] = [Self::Add, Self::Toggle, Self::Trade, Self::Clear];
+    pub const ALL: [Self; 5] = [Self::Add, Self::Total, Self::Toggle, Self::Trade, Self::Clear];
 
     /// The title and the hint on the settings page.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Add => ("Add an item", "Prices the waystone or the tablet under the cursor"),
+            Self::Add => ("Add an item", "Prices the waystone, tablet or stack of currency under the cursor"),
+            Self::Total => ("Total of the inventory", "What the waystones and tablets you have priced in it are worth together"),
             Self::Toggle => ("Show or hide the panel", "Together with the prices over the items"),
             Self::Trade => ("Open the search on trade", "For the item selected in the list"),
             Self::Clear => ("Clear the list", "It can be undone for a few seconds"),
@@ -35,6 +37,7 @@ impl Command {
     pub fn hotkey(self, settings: &Settings) -> &String {
         match self {
             Self::Add => &settings.hotkey_add,
+            Self::Total => &settings.hotkey_total,
             Self::Toggle => &settings.hotkey_toggle,
             Self::Trade => &settings.hotkey_trade,
             Self::Clear => &settings.hotkey_clear,
@@ -44,6 +47,7 @@ impl Command {
     pub fn hotkey_mut(self, settings: &mut Settings) -> &mut String {
         match self {
             Self::Add => &mut settings.hotkey_add,
+            Self::Total => &mut settings.hotkey_total,
             Self::Toggle => &mut settings.hotkey_toggle,
             Self::Trade => &mut settings.hotkey_trade,
             Self::Clear => &mut settings.hotkey_clear,
@@ -61,7 +65,8 @@ mod tests {
         let mut settings = Settings::default();
         for (number, command) in Command::ALL.into_iter().enumerate() {
             assert_eq!(command as usize, number, "Windows knows it by this number");
-            assert_eq!(Hotkey::parse(command.hotkey(&settings)).is_ok(), command.is_needed(), "{command:?}");
+            let key = command.hotkey(&settings);
+            assert!(Hotkey::parse(key).is_ok() || key.is_empty() && !command.is_needed(), "{command:?}");
             *command.hotkey_mut(&mut settings) = format!("F{}", number + 5);
         }
         for (number, command) in Command::ALL.into_iter().enumerate() {

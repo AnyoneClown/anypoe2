@@ -14,6 +14,7 @@ mod layout;
 mod reply;
 #[cfg(test)]
 mod testing;
+mod total;
 mod tracker;
 mod window;
 
@@ -23,4 +24,5 @@ pub use copying::{Copied, Copying, Outcome, Point};
 pub use label::{Label, Stamp, Tone};
 pub use layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
 pub use reply::{reply, Hint, Reply, Tip};
+pub use total::{Sum, Total};
 pub use tracker::{Marks, Placed, Pressed};

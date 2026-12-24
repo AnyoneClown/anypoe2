@@ -184,6 +184,12 @@ fn closing_a_list_that_cannot_be_saved_needs_two_clicks() {
     click(&mut screen);
     click(&mut screen);
     assert!(!screen.is_closed, "a double click is one click");
+    // The disk was busy, so the second click was seen only after the first one had taken a second.
+    let mut slow = Screen::with_stones(Settings::default());
+    click(&mut slow);
+    slow.time += 1.0;
+    click(&mut slow);
+    assert!(!slow.is_closed, "nobody has read the question yet");
     screen.wait();
     assert!(screen.sees(warning));
     // Too late: this is the first click again.

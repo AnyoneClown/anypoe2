@@ -258,6 +258,21 @@ impl RateGate {
         self.rules.iter().map(free).min().unwrap_or(self.is_quiet() as usize)
     }
 
+    /// When the limits for at least `period` seconds have room for one more request, for two, and so on up to `count`,
+    /// if nothing else is sent in the meantime. A limit that nobody knows of yet is not in the way.
+    pub fn room(&self, now: f64, period: f64, count: usize) -> impl Iterator<Item = f64> + '_ {
+        let start = now.max(self.blocked_until);
+        (0..count).map(move |others| {
+            let free_at = |rule: &Rule| {
+                // One that is on its way counts as if it was counted now.
+                let counted = self.own.iter().map(|own| own.counted.min(now)).chain(rule.foreign.iter().copied());
+                // A limit smaller than that never has more room than when nothing of it is used up.
+                rule.free_at(start, rule.allowed().saturating_sub(others).max(1), counted)
+            };
+            self.rules.iter().filter(|rule| rule.period >= period).map(free_at).fold(start, f64::max)
+        })
+    }
+
     /// `instant` turns seconds into a moment.
     pub fn usage(&self, now: f64, instant: impl Fn(f64) -> Instant) -> Vec<Usage> {
         let ends = |r: &Rule| {

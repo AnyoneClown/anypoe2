@@ -97,7 +97,9 @@ pub fn apply(context: &egui::Context, name: ThemeName) {
         }
         style.spacing.button_padding = vec2(10.0, 5.0);
         style.spacing.item_spacing = vec2(8.0, 6.0);
-        style.spacing.scroll = egui::style::ScrollStyle { bar_width: 6.0, ..egui::style::ScrollStyle::floating() };
+        // The thin bar is there without the mouse too, or a page that ends between two lines would look like all of it.
+        style.spacing.scroll =
+            egui::style::ScrollStyle { bar_width: 6.0, dormant_handle_opacity: 0.3, ..egui::style::ScrollStyle::floating() };
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.35;
         style.animation_time = 0.1;

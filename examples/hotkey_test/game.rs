@@ -74,14 +74,19 @@ impl Game {
 
     /// Clicks only if the click is going to reach the test window.
     pub(super) unsafe fn click(&mut self, at: POINT) -> bool {
-        self.mouse(at, &[(MOUSEEVENTF_LEFTDOWN, 0), (MOUSEEVENTF_LEFTUP, 0)])
+        self.click_and_go(at, at)
+    }
+
+    /// The mouse goes on as soon as the button is down, like that of somebody who is in a hurry.
+    pub(super) unsafe fn click_and_go(&mut self, at: POINT, next: POINT) -> bool {
+        self.mouse(at, &[(MOUSEEVENTF_LEFTDOWN, 0), (MOUSEEVENTF_LEFTUP, 0)], next)
     }
 
     pub(super) unsafe fn wheel(&mut self, at: POINT) -> bool {
-        self.mouse(at, &[(MOUSEEVENTF_WHEEL, WHEEL_DELTA)])
+        self.mouse(at, &[(MOUSEEVENTF_WHEEL, WHEEL_DELTA)], at)
     }
 
-    unsafe fn mouse(&mut self, at: POINT, events: &[(MOUSE_EVENT_FLAGS, u32)]) -> bool {
+    unsafe fn mouse(&mut self, at: POINT, events: &[(MOUSE_EVENT_FLAGS, u32)], next: POINT) -> bool {
         SetCursorPos(at.x, at.y);
         self.run(60);
         let mut cursor = at;
@@ -95,6 +100,7 @@ impl Game {
             input.r#type = INPUT_MOUSE;
             (input.Anonymous.mi.dwFlags, input.Anonymous.mi.mouseData) = (*flags, *data);
             SendInput(1, &input, size_of::<INPUT>() as i32);
+            SetCursorPos(next.x, next.y);
             self.run(60);
         }
         true

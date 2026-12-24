@@ -23,7 +23,7 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 
 ## What it does
 
-- **Prices whole tabs.** Go from item to item without waiting. Several are priced at the same time, and each keeps its price over it while you put them up for sale.
+- **Prices whole tabs.** Go from item to item without waiting. Several are priced at the same time, and each keeps its price over it while you put them up for sale. One more key adds up the prices in your inventory.
 - **Compares what players pay for.** Tablets are compared by the modifiers that matter and waystones by their properties. Bait is left out, and you see how sure a price is.
 - **Knows what currency really sells for.** Over 600 things from the currency exchange are priced by what players gave for them, not by what they ask.
 - **Checks your shop.** It tells what is too cheap, too dear or not selling, and keeps a list of what is gone.

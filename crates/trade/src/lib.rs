@@ -15,7 +15,7 @@ pub use currencies::currency_names;
 pub use goods::{Goods, Traded};
 pub use listings::parse_listings;
 pub use net::TradeError;
-pub use offers::{offers_of, Offer};
+pub use offers::{offers_of, Offer, Spot};
 pub use rates::Rates;
 
 use item::{Limits, Measure};
@@ -92,6 +92,11 @@ pub trait Market {
     /// How many searches could be sent right now, from all addresses together.
     fn free_searches(&self) -> usize {
         usize::MAX
+    }
+    /// From when on the limits for at least so many seconds have room for this many searches, from all addresses
+    /// together. `None`: right now, as far as anybody knows.
+    fn room_at(&self, _seconds: u32, _searches: usize) -> Option<Instant> {
+        None
     }
     /// Sends the requests from these addresses from now on.
     fn connect(&mut self, _: &Connection) {}

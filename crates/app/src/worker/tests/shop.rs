@@ -4,7 +4,7 @@ use super::*;
 use crate::shop::Check;
 
 fn ware(name: &str, amount: f64) -> Offer {
-    Offer { id: format!("id of {name}"), text: text(name), amount, currency: "exalted".into(), listed_at: Some(unix_now()) }
+    Offer { id: format!("id of {name}"), text: text(name), amount, currency: "exalted".into(), listed_at: Some(unix_now()), spot: None }
 }
 
 /// A worker whose player sells these waystones.
@@ -77,11 +77,10 @@ fn the_shop_leaves_a_few_searches_for_the_next_item() {
     let mut w = seller(&["A"]);
     assert!(w.shared.lock().add(&text("Mine")));
     w.drain(); // so it is known how many searches are left
-    w.market.free_searches = Some(3);
+    let until = Instant::now() + Duration::from_secs(100);
+    w.market.long_limits = Some((3, until));
     w.market.wares[0].text = text("A").replace("15", "11");
-    let again = check(&mut w);
-    assert_eq!(w.market.searches.len(), 1);
-    assert!(again.is_some_and(|at| at <= Instant::now() + SPARE_PAUSE), "it looks again soon");
+    assert_eq!((check(&mut w), w.market.searches.len()), (Some(until), 1), "it looks again when there are more");
     let revision = w.shared.revision();
     w.drain();
     assert_eq!(w.shared.revision(), revision, "and draws nothing in the meantime");
@@ -89,9 +88,22 @@ fn the_shop_leaves_a_few_searches_for_the_next_item() {
     assert!(w.shared.lock().add(&text("New").replace("15", "14")));
     w.drain();
     assert_eq!((w.statuses(), w.market.searches.len()), (vec![Status::Done; 2], 2));
-    w.market.free_searches = Some(4);
+    w.market.long_limits = Some((4, until));
     w.drain();
     assert_eq!((wares(&w), w.market.searches.len()), (vec![("A".into(), Some(10.0))], 5));
+}
+
+/// What is missing there comes back in a few seconds.
+#[test]
+fn the_shop_leaves_less_of_the_shortest_limit() {
+    let mut w = seller(&["A"]);
+    assert!(w.shared.lock().add(&text("Mine")));
+    w.drain();
+    w.market.long_limits = Some((4, Instant::now()));
+    for (free, searches) in [(2, 1), (3, 3)] {
+        w.market.free_searches = Some(free);
+        assert_eq!((check(&mut w).is_some(), w.market.searches.len()), (searches == 1, searches));
+    }
 }
 
 #[test]
@@ -146,4 +158,21 @@ fn the_shop_and_the_sales_survive_a_restart() {
     other.settings.league = "Other".into();
     assert!(other.restore(&saved));
     assert_eq!((other.shop.wares.len(), other.shop.sales.len()), (0, 1));
+}
+
+#[test]
+fn a_ware_searched_for_again_waits_for_a_spare_search_too() {
+    let mut w = seller(&["A"]);
+    check(&mut w);
+    let id = w.shared.lock().shop.wares[0].entry.id;
+    let (searches, limits) = (w.market.searches.len(), Some(vec![(Measure::Property(0), 5)]));
+    w.shared.lock().search_again(id, limits.clone());
+    w.market.free_searches = Some(3);
+    w.drain();
+    assert_eq!((w.market.searches.len(), w.shared.lock().shop.wares[0].entry.is_queued()), (searches, true));
+    w.market.free_searches = None;
+    w.drain();
+    let state = w.shared.lock();
+    let entry = &state.shop.wares[0].entry;
+    assert_eq!((w.market.searches.len(), entry.is_queued(), &entry.custom), (searches + 1, false, &limits));
 }

@@ -68,6 +68,22 @@ pub fn range(low: f64, high: f64, rates: Option<&Rates>) -> String {
     }
 }
 
+/// What the listings behind this price ask, in the same currency, so that both can be compared at a glance.
+pub fn range_of(price: &Price, rates: Option<&Rates>) -> String {
+    let Some(rate) = rates.and_then(|rates| rates.get(&price.currency)) else { return range(price.low, price.high, rates) };
+    let [low, high] = [price.low, price.high].map(|ex| match ex / rate {
+        units @ 10.0.. => format!("{units:.0}"),
+        units @ 1.0.. => number(units),
+        units => exact(units),
+    });
+    let unit = currency_names(&price.currency).0;
+    if low == high {
+        format!("{low} {unit}")
+    } else {
+        format!("{low} – {high} {unit}")
+    }
+}
+
 pub fn ago(seconds: i64) -> String {
     match seconds.max(0) / 60 {
         0 => "just now".into(),
@@ -87,6 +103,12 @@ pub fn period(seconds: u32) -> String {
         s if s % 60 == 0 => format!("{} min", s / 60),
         s => format!("{s} s"),
     }
+}
+
+/// The beginning of a sentence. Some reasons are also written in the middle of one.
+pub fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -111,6 +133,13 @@ mod tests {
         assert_eq!(range(3.0, 3.0, None), "3 ex");
         assert_eq!(range(3.0, 12.4, None), "3 – 12 ex");
         assert_eq!(range(290.0, 600.0, Some(&rates)), "290 ex – 2 div");
+        let asked = |low, high, currency: &str, rates| range_of(&Price { low, high, ..price(100.0, currency) }, rates);
+        let known = Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]);
+        assert_eq!(asked(320.0, 400.0, "chaos", Some(&known)), "32 – 40 chaos");
+        assert_eq!(asked(230.0, 300.0, "exalted", Some(&known)), "230 – 300 ex");
+        assert_eq!(asked(6.0, 375.0, "divine", Some(&known)), "0.02 – 1.2 div");
+        assert_eq!(asked(300.0, 300.0, "divine", Some(&known)), "1 div");
+        assert_eq!(asked(320.0, 400.0, "chaos", None), "320 – 400 ex", "nobody knows what it is in chaos");
         assert_eq!((ago(-5), ago(300), ago(7200)), ("just now".into(), "5 min ago".into(), "2 h ago".into()));
         assert_eq!((ago(200_000), countdown(154), countdown(5)), ("2 d ago".into(), "2:34".into(), "0:05".into()));
         assert_eq!((period(10), period(300), period(21600)), ("10 s".into(), "5 min".into(), "6 h".into()));

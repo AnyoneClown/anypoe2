@@ -86,19 +86,19 @@ pub fn empty(ui: &mut Ui, state: &State) {
         ui.add_space(2.0);
         note(ui, "One press adds one waystone, tablet or stack of currency.", t.dim);
         ui.add_space(18.0);
-        for (hotkey, what) in
-            [(&state.settings.hotkey_add, "price the item under the cursor"), (&state.settings.hotkey_toggle, "show or hide this panel")]
-        {
+        let s = &state.settings;
+        let keys = [
+            (&s.hotkey_add, "price the item under the cursor"),
+            (&s.hotkey_total, "add up the prices in the inventory"),
+            (&s.hotkey_toggle, "show or hide this panel"),
+        ];
+        for (hotkey, what) in keys.into_iter().filter(|(hotkey, _)| !hotkey.is_empty()) {
             ui.allocate_ui_with_layout(vec2(380.0, 30.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_size(vec2(380.0, 30.0));
+                // The keys end where the descriptions begin.
                 ui.allocate_ui_with_layout(vec2(140.0, 30.0), Layout::right_to_left(Align::Center), |ui| {
                     ui.set_min_width(140.0);
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        // The keys end where the descriptions begin.
-                        let width = hotkey.split('+').map(|k| (k.trim().len() as f32 * 7.5 + 14.0).max(24.0) + 17.0).sum::<f32>() - 17.0;
-                        ui.add_space((ui.available_width() - width).max(0.0));
-                        key_caps(ui, hotkey);
-                    });
+                    key_caps(ui, hotkey);
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new(what).size(13.5).color(t.dim));
@@ -170,7 +170,7 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
     if let Status::Failed(why) = &entry.status {
         let place = rect.with_min_x(price_left.min(below_left));
         // Senses only hovering, so clicks still go to the row.
-        ui.interact(place, response.id.with("failure"), Sense::hover()).on_hover_text(why);
+        ui.interact(place, response.id.with("failure"), Sense::hover()).on_hover_text(format::capitalized(why));
     }
     let (price_left, below_left) = (price_left.min(right - PRICE_WIDTH), below_left.min(right - RANGE_WIDTH));
 
@@ -277,7 +277,7 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
             let same = format::same(suggested, count, &state.rates.unwrap_or_default());
             (same.map(|same| format!("≈ {same}")).unwrap_or_default(), t.faint)
         }
-        Status::Done => (format::range(suggested.low, suggested.high, state.rates.as_ref()), t.faint),
+        Status::Done => (format::range_of(suggested, state.rates.as_ref()), t.faint),
     };
     let below = p.text(pos2(right, area.bottom() - 9.0), Align2::RIGHT_BOTTOM, text, regular(12.0), color);
     (left, below.left())
@@ -287,8 +287,10 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
     let item = &entry.item;
     let t = theme();
     let p = ui.painter();
-    let values: Vec<(String, String)> = item
-        .measures()
+    let mut measures = item.measures();
+    // The line may be cut, so what the price comes from stands first, and what nobody pays for last.
+    measures.sort_by_cached_key(|(measure, _)| item.role(*measure) as u8);
+    let values: Vec<(String, String)> = measures
         .into_iter()
         .filter_map(|(measure, value)| match measure {
             Measure::Property(_) if value == 0 => None,
@@ -316,5 +318,12 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
     if parts.is_empty() {
         parts.push(("No bonuses", t.faint));
     }
-    put(p, left_bottom, Align2::LEFT_BOTTOM, pieces(p, regular(12.0), &parts, width));
+    let line = pieces(p, regular(12.0), &parts, width);
+    let cut = line.elided;
+    let place = put(p, left_bottom, Align2::LEFT_BOTTOM, line);
+    if cut {
+        // Senses only hovering, so clicks still go to the row.
+        let whole: String = parts.iter().map(|(text, _)| *text).collect();
+        ui.interact(place, ui.id().with("values"), Sense::hover()).on_hover_text(whole.trim_end());
+    }
 }

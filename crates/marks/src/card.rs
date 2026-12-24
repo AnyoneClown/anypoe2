@@ -14,7 +14,7 @@ pub struct Worth {
 }
 
 impl Worth {
-    fn of(price: &Price) -> Self {
+    pub(super) fn of(price: &Price) -> Self {
         Self { amount: price.text(), currency: price.currency.clone() }
     }
 }

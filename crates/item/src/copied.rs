@@ -20,14 +20,22 @@ pub fn copied(item: &Value) -> Option<String> {
     sections.push(all("properties").filter_map(property).collect::<Vec<_>>().join("\n"));
     sections.push(item["ilvl"].as_u64().map(|level| format!("Item Level: {level}")).unwrap_or_default());
     for (key, usual) in [("implicitMods", "Implicit"), ("explicitMods", "Prefix")] {
-        let modifier = |modifier: &Value| {
-            let text = without_links(modifier["description"].as_str()?);
+        // Trade tells every line of a modifier on its own, and other modifiers may stand between them. The game writes them
+        // under one header.
+        let mut modifiers: Vec<(&str, String)> = Vec::new();
+        for modifier in all(key) {
+            let Some(text) = modifier["description"].as_str().map(without_links) else { continue };
             let of = &modifier["mods"][0];
+            let name = of["name"].as_str().unwrap_or_default();
+            if let Some((_, lines)) = modifiers.iter_mut().find(|(known, _)| !name.is_empty() && *known == name) {
+                *lines += &format!("\n{text}");
+                continue;
+            }
             let is_suffix = usual == "Prefix" && of["tier"].as_str().is_some_and(|tier| tier.starts_with('S'));
             let kind = if is_suffix { "Suffix" } else { usual };
-            Some(format!("{{ {kind} Modifier \"{}\" }}\n{text}", of["name"].as_str().unwrap_or_default()))
-        };
-        sections.push(all(key).filter_map(modifier).collect::<Vec<_>>().join("\n"));
+            modifiers.push((name, format!("{{ {kind} Modifier \"{name}\" }}\n{text}")));
+        }
+        sections.push(modifiers.into_iter().map(|(_, lines)| lines).collect::<Vec<_>>().join("\n"));
     }
     if item["identified"] == false {
         sections.push("Unidentified".into());
@@ -67,8 +75,20 @@ mod tests {
         }
         let first = parse(&copied(&stones[0]).unwrap()).unwrap();
         assert_eq!((first.name.as_str(), first.rarity, first.waystone().unwrap().tier), ("Terror Edge", Rarity::Rare, 15));
-        assert_eq!(first.mods, Some(5));
+        assert_eq!(first.mods, Some(4));
         assert_eq!(parse(&copied(&tablets[0]).unwrap()).unwrap().rarity, Rarity::Unique);
+    }
+
+    #[test]
+    fn a_modifier_with_two_lines_is_counted_once() {
+        let stones = rows(include_str!("../../trade/tests/listings.json"));
+        let compass = stones.iter().find(|json| json["name"] == "Anguish Compass").unwrap();
+        let text = copied(compass).unwrap();
+        let item = parse(&text).unwrap();
+        assert_eq!((item.mods, item.mod_lines.len(), item.target().eight_mods), (Some(6), 8, false));
+        // Trade tells the second line of this one after three others.
+        let both = "\"of the Unwavering\" }\nMonsters have 72% increased Ailment Threshold\nMonsters have 67% increased Stun Threshold\n";
+        assert!(text.contains(both), "{text}");
     }
 
     #[test]

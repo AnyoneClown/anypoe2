@@ -45,19 +45,23 @@ fn a_price_hangs_where_its_stack_was_copied() {
     let mut marks = priced();
     assert!(marks.needs_keys() && marks.is_stash_shown(), "the wheel may open another tab");
     marks.tidy(&state, Instant::now());
-    let (whole, stamps) = marks.loose_stamps(&state, FULL_HD);
+    let (area, stamps) = marks.loose_stamps(&state, FULL_HD);
     assert_eq!(stamps.len(), 3);
     for ((x, y), stamp) in POINTS.into_iter().zip(&stamps) {
-        let (left, top) = (whole.left + stamp.area.left, whole.top + stamp.area.top);
+        let (left, top) = (area.left + stamp.area.left, area.top + stamp.area.top);
         assert!((left + stamp.area.width / 2 - x).abs() <= 1, "in the middle of the cell: {left}");
         assert!(top > y && top + stamp.area.height < y + 27, "in the lower part of the cell: {top}");
         assert_eq!(stamp.label.amount, "…");
     }
+    // The window is no larger than they are together.
+    assert_eq!((stamps[0].area.left, stamps[0].area.top), (0, 0));
+    let last = stamps[2].area;
+    assert_eq!((area.width, area.height), (last.left + last.width, last.top + last.height));
     // At the edge of the tab a price is still whole.
     copy(&mut marks, (3, 879), omen(3));
-    let (whole, stamps) = marks.loose_stamps(&state, FULL_HD);
-    let last = stamps.last().unwrap().area;
-    assert!(last.left == 0 && last.top + last.height <= whole.height);
+    let (area, stamps) = marks.loose_stamps(&state, FULL_HD);
+    let (tab, last) = (Layout::of(FULL_HD, Tab::GOODS).tab_area().0, stamps.last().unwrap().area);
+    assert_eq!((area.left + last.left, area.top + last.top + last.height), (tab.left, tab.top + tab.height));
     marks.set_hidden(true);
     assert!(marks.loose_stamps(&state, FULL_HD).1.is_empty());
     marks.set_hidden(false);
@@ -123,6 +127,22 @@ fn whatever_may_show_something_else_takes_the_prices_away() {
     marks.on_click(Target::Search, false, now);
     marks.on_wheel(Target::Nothing, false);
     assert_eq!(hanging(&marks), [1, 2, 3]);
+}
+
+#[test]
+fn a_game_in_another_place_has_none_of_the_old_prices() {
+    for game in [Area { left: 200, top: 100, ..FULL_HD }, Area { width: 2560, height: 1440, ..FULL_HD }] {
+        let mut marks = priced();
+        marks.follow_game(FULL_HD);
+        assert_eq!(hanging(&marks), [1, 2, 3]);
+        marks.follow_game(game);
+        assert!(hanging(&marks).is_empty(), "{game:?}");
+        // The next stack is copied before anybody has looked where the game is.
+        let mut marks = priced();
+        marks.answer_at(game, &tabs(StashTab::Waystones), POINTS[2], omen(4));
+        marks.follow_game(game);
+        assert_eq!(hanging(&marks), [4], "{game:?}");
+    }
 }
 
 #[test]

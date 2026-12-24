@@ -1,11 +1,14 @@
 //! The windows with the prices over the inventory and the stash. They are transparent, take no focus
 //! and let every click through to the game. They belong to the input thread.
 
+#[cfg(test)]
+mod tests;
+
 use super::game::{cursor, game_area};
 use super::layered::Layered;
 use super::panel;
 use app::{Shared, Watched};
-use marks::{Area, Container, Item, Layout, Marks, Placed, Pressed, Stamp, Tab, Tabs, Target};
+use marks::{Area, Container, Item, Layout, Marks, Placed, Point, Pressed, Stamp, Tab, Tabs, Target};
 use paint::{draw_loose, StampPainter};
 use pictures::pictures_version;
 use settings::ThemeName;
@@ -27,7 +30,7 @@ pub(super) struct Prices {
     loose: Sheet,
     keys: Keys,
     tabs: Tabs,
-    /// Windows reports the mouse wheel to this program.
+    /// Windows reports the mouse wheel to this program, and the clicks too.
     hears_wheel: bool,
 }
 
@@ -53,16 +56,21 @@ const WALK: [u16; 5] = [b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, VK_S
 
 impl Keys {
     /// Which of the keys have been pressed since the last call: the inventory key, Escape, Enter, F,
-    /// the left and the right mouse button, `ARROWS` and `WALK`.
-    fn pressed(&mut self) -> [bool; WATCHED] {
+    /// the left and the right mouse button, `ARROWS` and `WALK`. `reported` is a button that Windows has just told about.
+    fn pressed(&mut self, reported: Option<u16>) -> [bool; WATCHED] {
         let mut keys = [0; WATCHED];
         let [left, right] = buttons();
         let single = [self.inventory as u16, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
         for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(WALK)) {
             *slot = key;
         }
-        let state = keys.map(|key| unsafe { GetAsyncKeyState(key as i32) });
-        let down = state.map(|s| s < 0);
+        self.compare(keys, reported, |key| unsafe { GetAsyncKeyState(key as i32) })
+    }
+
+    fn compare(&mut self, keys: [u16; WATCHED], reported: Option<u16>, state: impl Fn(u16) -> i16) -> [bool; WATCHED] {
+        let state = keys.map(state);
+        // The report may come before the state of the button has changed.
+        let down = std::array::from_fn(|i| state[i] < 0 || Some(keys[i]) == reported);
         let before = std::mem::replace(&mut self.down, down);
         // The lowest bit tells about a press shorter than the time between two calls.
         std::array::from_fn(|i| !before[i] && (down[i] || state[i] & 1 != 0))
@@ -108,8 +116,13 @@ impl Prices {
 
     /// What was copied at this place of the screen. Returns whether its price was over it already, and
     /// where it is now.
-    pub fn put(&mut self, point: (i32, i32), item: Item) -> (bool, Placed) {
-        game_area().map_or((false, Placed::Nowhere), |game| self.marks.answer_at(game, &self.tabs, point, item))
+    pub fn put(&mut self, shared: &Shared, point: (i32, i32), item: Item) -> (bool, Placed) {
+        let Some(game) = game_area() else { return (false, Placed::Nowhere) };
+        let answer = self.marks.answer_at(game, &self.tabs, point, item);
+        if let (Item::Known(known), Some(grid)) = (item, Layout::of(game, self.marks.tab()).grid(Container::Stash)) {
+            self.marks.read_shelf(&shared.lock(), known.id, grid);
+        }
+        answer
     }
 
     /// The price of this item is over it, as far as is known.
@@ -119,12 +132,12 @@ impl Prices {
 
     /// What was pressed before now is of no interest.
     pub fn forget_keys(&mut self) {
-        self.keys.pressed();
+        self.keys.pressed(None);
     }
 
-    /// Follows the keys and the mouse. The game must be the active window.
-    pub fn follow(&mut self) {
-        let pressed = self.keys.pressed();
+    /// Follows the keys and the mouse, which is at this point. The game must be the active window.
+    pub fn follow(&mut self, point: Point, reported: Option<u16>) {
+        let pressed = self.keys.pressed(reported);
         if !pressed.contains(&true) {
             return;
         }
@@ -143,55 +156,57 @@ impl Prices {
             walk: walk.contains(&true) && alone,
         });
         if click {
-            self.on_click(ctrl);
+            self.on_click(point, ctrl);
         }
-        if let Some(target) = right_click.then(|| self.under_cursor(self.marks.tab())).flatten() {
-            self.marks.on_shop_click(target, Instant::now());
-            self.on_loose_click(false);
+        if let Some(target) = right_click.then(|| self.under_cursor(point, self.marks.tab())).flatten() {
+            self.marks.on_right_click(target, Instant::now());
+            self.on_loose_click(point, false);
         }
     }
 
-    fn on_click(&mut self, ctrl: bool) {
+    fn on_click(&mut self, point: Point, ctrl: bool) {
         let open = self.marks.tab();
-        let Some(target) = self.under_cursor(open) else { return };
+        let Some(target) = self.under_cursor(point, open) else { return };
         for tab in self.tabs.all().filter(|tab| *tab != open) {
-            if let Some(Target::Cell(Container::Stash, cell)) = self.under_cursor(tab) {
+            if let Some(Target::Cell(Container::Stash, cell)) = self.under_cursor(point, tab) {
                 self.marks.on_unknown_click(tab, cell, ctrl);
             }
         }
-        self.on_loose_click(!ctrl);
+        self.on_loose_click(point, !ctrl);
         self.marks.on_click(target, ctrl, Instant::now());
+        if ctrl && self.tabs.shop {
+            self.marks.on_stored(target);
+        }
     }
 
-    fn on_loose_click(&mut self, is_plain: bool) {
+    fn on_loose_click(&mut self, point: Point, is_plain: bool) {
         if let Some(game) = game_area() {
-            self.marks.on_loose_click(game, cursor(), is_plain);
+            self.marks.on_loose_click(game, point, is_plain);
         }
     }
 
     /// The game has become the active window. If this was done with a click, the game gets it too.
     pub fn on_return(&mut self) {
         if is_held(buttons()[0]) {
-            self.on_click(is_held(VK_CONTROL));
+            self.on_click(cursor(), is_held(VK_CONTROL));
         }
     }
 
-    pub fn on_wheel(&mut self) {
-        if let Some(target) = self.under_cursor(self.marks.tab()) {
+    pub fn on_wheel(&mut self, point: Point) {
+        if let Some(target) = self.under_cursor(point, self.marks.tab()) {
             self.marks.on_wheel(target, is_held(VK_CONTROL));
         }
     }
 
     /// What the cursor points at if this tab is open. `None` over the panel and outside the game.
-    fn under_cursor(&self, tab: Tab) -> Option<Target> {
-        let (x, y) = cursor();
+    fn under_cursor(&self, (x, y): Point, tab: Tab) -> Option<Target> {
         let layout = Some(Layout::of(game_area()?, tab)).filter(|layout| layout.contains(x, y))?;
-        let over_panel = panel::is_visible() && panel::is_under_cursor();
+        let over_panel = panel::is_visible() && panel::is_at((x, y));
         (!over_panel).then(|| layout.target(x, y))
     }
 
-    /// The wheel has no state to look at, so Windows has to report it. It reports every movement of
-    /// the mouse too, so this lasts only while a known tab of the stash is open.
+    /// The wheel has no state to look at, so Windows has to report it, and with it every click at the moment it is
+    /// made. It reports every movement of the mouse too, so this lasts only while a known tab of the stash is open.
     pub fn listen_to_wheel(&mut self, window: HWND, follow: bool) {
         let wanted = follow && self.marks.is_stash_shown();
         if wanted != self.hears_wheel {
@@ -215,6 +230,7 @@ impl Prices {
         let layout = Layout::of(game, self.marks.tab());
         let (inventory, stash, loose, theme) = {
             let state = shared.lock();
+            self.marks.follow_game(game);
             self.marks.tidy(&state, Instant::now());
             self.shown = Some((game, state.revision(), self.marks.revision(), pictures_version()));
             let stamps = |container| layout.grid(container).map(|grid| (grid.whole(), self.marks.stamps(&state, container, grid)));
@@ -234,17 +250,32 @@ impl Prices {
     }
 }
 
-/// Whether this news about the mouse is a turn of its wheel.
-pub(super) fn is_wheel(data: LPARAM) -> bool {
-    unsafe {
+/// What the mouse has done.
+#[derive(Clone, Copy)]
+pub(super) enum MouseNews {
+    Wheel,
+    /// This button was pressed. It is the one on the mouse, whatever it means to Windows.
+    Press(u16),
+}
+
+/// `None` for a movement, which is nearly everything.
+pub(super) fn mouse_news(data: LPARAM) -> Option<MouseNews> {
+    let flags = unsafe {
         let mut input: RAWINPUT = zeroed();
         let mut size = size_of::<RAWINPUT>() as u32;
         let header = size_of::<RAWINPUTHEADER>() as u32;
         let read = GetRawInputData(data as HRAWINPUT, RID_INPUT, (&raw mut input).cast(), &mut size, header);
-        read != u32::MAX
-            && input.header.dwType == RIM_TYPEMOUSE
-            && input.data.mouse.Anonymous.Anonymous.usButtonFlags as u32 & RI_MOUSE_WHEEL != 0
-    }
+        if read == u32::MAX || input.header.dwType != RIM_TYPEMOUSE {
+            return None;
+        }
+        input.data.mouse.Anonymous.Anonymous.usButtonFlags as u32
+    };
+    let all = [
+        (RI_MOUSE_WHEEL, MouseNews::Wheel),
+        (RI_MOUSE_LEFT_BUTTON_DOWN, MouseNews::Press(VK_LBUTTON)),
+        (RI_MOUSE_RIGHT_BUTTON_DOWN, MouseNews::Press(VK_RBUTTON)),
+    ];
+    all.into_iter().find(|(flag, _)| flags & flag != 0).map(|(_, news)| news)
 }
 
 /// A window with prices.
@@ -271,11 +302,15 @@ impl Sheet {
         let wanted = (area, stamps, Some(theme), pictures_version());
         if self.drawn != wanted {
             let (painter, is_loose) = (&mut self.painter, self.is_loose);
-            let draw = |pixels: &mut [u32]| match is_loose {
-                true => draw_loose(pixels, area.width, &wanted.1, theme),
-                false => painter.draw(pixels, area.width, &wanted.1, theme),
+            let draw = |pixels: &mut [u32]| {
+                if is_loose {
+                    draw_loose(pixels, area.width, &wanted.1, theme);
+                    return None;
+                }
+                Some(painter.draw(pixels, area.width, &wanted.1, theme))
             };
-            if !self.window.paint(area, draw) {
+            if !self.window.repaint(area, draw) {
+                self.painter = StampPainter::default(); // the next time it may have to draw on another bitmap
                 self.window.hide();
                 return false;
             }

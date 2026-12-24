@@ -21,6 +21,7 @@ impl Input {
             self.kept.keep(self.window, self.options.restore_clipboard);
         }
         self.tip.hide(); // it was about the previous press
+        self.adds_up = false;
         self.dismissed = false;
         self.was_hidden = self.prices.marks.is_hidden();
         self.copying.press(cursor(), Instant::now());
@@ -79,7 +80,11 @@ impl Input {
         // Nobody waits for an answer in another program, or after having hidden everything.
         if active && !self.dismissed {
             self.answer(point, outcome, was_shown && !self.was_hidden, placed);
+            if self.adds_up {
+                self.add_up_inventory();
+            }
         }
+        self.adds_up = false;
         // An item that was on the clipboard before is not worth restoring.
         self.kept.give_back(|text| item::parse(text).is_none());
     }
@@ -87,7 +92,7 @@ impl Input {
     /// Returns whether its price was over it already, and where it is now.
     fn put(&mut self, point: Point, item: Item) -> (bool, Placed) {
         if self.options.price_marks {
-            self.prices.put(point, item)
+            self.prices.put(&self.shared, point, item)
         } else {
             (false, Placed::Nowhere)
         }

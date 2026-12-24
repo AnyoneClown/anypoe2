@@ -63,3 +63,13 @@ fn after_a_mistake_elsewhere_everything_starts_over() {
     w.drain();
     assert_eq!((w.statuses(), w.market.fetches), (vec![Status::Done], 1));
 }
+
+#[test]
+fn pictures_that_make_a_mistake_are_asked_for_again() {
+    let mut w = worker(vec![], &[]);
+    w.market.icons = true;
+    assert!(matches!(w.next(), Ok(Task::Icons(_))));
+    quietly(|| w.perform(Task::Icons(Box::new(|_| panic!("on purpose")))));
+    let wait = w.drain().unwrap() - Instant::now();
+    assert_eq!(wait.as_secs() + 1, ICON_PAUSES[0]);
+}

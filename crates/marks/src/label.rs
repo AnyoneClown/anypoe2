@@ -2,7 +2,7 @@
 
 use super::Area;
 use app::{Entry, State, Status};
-use pricing::Confidence;
+use pricing::{Confidence, Estimate};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tone {
@@ -24,6 +24,11 @@ pub struct Label {
     pub danger: bool,
 }
 
+/// The price is a guess, or that of weaker items.
+pub(super) fn is_unsure(estimate: &Estimate) -> bool {
+    estimate.from_weaker || matches!(estimate.confidence, Confidence::None | Confidence::Low)
+}
+
 impl Label {
     fn text(text: &str, tone: Tone) -> Self {
         Self { amount: text.into(), tone, ..Self::default() }
@@ -38,7 +43,7 @@ impl Label {
         let priced = entry.result.as_ref().and_then(|r| Some((&r.estimate, r.estimate.price.as_ref()?)));
         let label = match priced {
             Some((estimate, price)) => {
-                let unsure = estimate.from_weaker || matches!(estimate.confidence, Confidence::None | Confidence::Low);
+                let unsure = is_unsure(estimate);
                 Self {
                     amount: format!("{}{}", if unsure { "~" } else { "" }, price.text()),
                     currency: price.currency.clone(),

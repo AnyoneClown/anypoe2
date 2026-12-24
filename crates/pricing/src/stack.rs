@@ -53,7 +53,7 @@ impl Stack {
     }
 
     fn estimate(&self, name: &str, rates: &Rates, settings: &Settings) -> Estimate {
-        let price = self.each(name, rates).map(|each| in_currency(each * self.count as f64, rates, settings));
+        let price = self.each(name, rates).map(|each| Price::exchanged(each * self.count as f64, rates, settings));
         let confidence = match self.traded.amount() {
             _ if price.is_none() => Confidence::None,
             amount if amount >= MANY => Confidence::High,
@@ -64,19 +64,19 @@ impl Stack {
     }
 }
 
-/// So many Exalted Orbs in the currency the player wants. Unlike a listing, an exchange does not need a whole number.
-/// But less than one is hard to imagine.
-fn in_currency(ex: f64, rates: &Rates, settings: &Settings) -> Price {
-    let wanted = match settings.price_currency {
-        PriceCurrency::Auto => "divine",
-        chosen => chosen.id(),
-    };
-    let in_it = rates.get(wanted).map(|rate| ex / rate).filter(|amount| *amount >= 1.0);
-    let (exact, currency) = in_it.map_or((ex, "exalted"), |amount| (amount, wanted));
-    Price { amount: (exact.round() as u32).max(1), exact: Some(exact), currency: currency.into(), ex, low: ex, high: ex }
-}
-
 impl Price {
+    /// So many Exalted Orbs in the currency the player wants. Unlike a listing, an exchange or a sum does not need a whole
+    /// number. But less than one is hard to imagine.
+    pub fn exchanged(ex: f64, rates: &Rates, settings: &Settings) -> Self {
+        let wanted = match settings.price_currency {
+            PriceCurrency::Auto => "divine",
+            chosen => chosen.id(),
+        };
+        let in_it = rates.get(wanted).map(|rate| ex / rate).filter(|amount| *amount >= 1.0);
+        let (exact, currency) = in_it.map_or((ex, "exalted"), |amount| (amount, wanted));
+        Self { amount: (exact.round() as u32).max(1), exact: Some(exact), currency: currency.into(), ex, low: ex, high: ex }
+    }
+
     /// The same in the currency it is not given in: Divine Orbs in Exalted Orbs and the other way round. `None` when that
     /// would be next to nothing.
     pub fn other(&self, rates: &Rates) -> Option<Self> {
@@ -113,7 +113,7 @@ impl PriceResult {
     /// What one thing of the stack is worth, while the price is that of all of them.
     pub fn one(&self, rates: &Rates, settings: &Settings) -> Option<Price> {
         let ((_, stack), all) = (self.stack.as_ref()?, self.estimate.price.as_ref()?);
-        Some(in_currency(all.ex / stack.count.max(1) as f64, rates, settings))
+        Some(Price::exchanged(all.ex / stack.count.max(1) as f64, rates, settings))
     }
 
     pub(super) fn estimate_stack(&mut self, rates: &Rates, settings: &Settings) -> bool {

@@ -15,6 +15,36 @@ fn a_tablet_shows_its_type_and_uses() {
 }
 
 #[test]
+fn the_row_of_a_tablet_begins_with_what_players_pay_for() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let mods = [
+        "Monsters have 13% increased Effectiveness",
+        "Map has 36% increased Magic Monsters",
+        "45% increased Quantity of Hiveblood found in Map",
+        "52% increased Quantity of Wombgifts found in Map",
+    ];
+    let text = |mods: &[&str]| {
+        let mods: String = mods.iter().map(|line| format!("{{ Prefix Modifier }}\n{line}\n")).collect();
+        format!("Item Class: Tablet\nRarity: Rare\nPlanar Challenge\nBreach Tablet\n--------\n7 uses remaining\n--------\n{mods}")
+    };
+    assert!(screen.state().add(&text(&mods)));
+    screen.wait();
+    let whole = "7 uses  Hiveblood 45%  Wombgifts 52%  Effectiveness 13%  Magic Monsters 36%";
+    let place = screen.texts.iter().find(|(text, _)| text.trim_end() == whole).expect("in this order").1.center();
+    assert!(!screen.sees(whole));
+    screen.hover(place);
+    assert!(screen.sees(whole), "the hint tells what the row has no place for");
+    screen.click_at(place);
+    assert!(!screen.sees("Planar Challenge"), "a click on it is a click on the row");
+
+    assert!(screen.state().add(&text(&mods[2..])));
+    screen.wait();
+    let short = "7 uses  Hiveblood 45%  Wombgifts 52%";
+    screen.hover(screen.texts.iter().find(|(text, _)| text.trim_end() == short).unwrap().1.center());
+    assert!(!screen.sees(short), "there is nothing to add");
+}
+
+#[test]
 fn limits_of_a_tablet_are_changed_by_hand() {
     let mut screen = Screen::with_tablet(wanting(&IDLE_MODS));
     let measures = screen.state().entries[0].item.measures();

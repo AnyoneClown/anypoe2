@@ -16,6 +16,9 @@ pub(super) const MAX_ATTEMPTS: usize = 5;
 /// However many addresses there are, trade does not get more requests than this at the same time.
 pub(super) const MOST_AT_ONCE: usize = 8;
 
+/// Once a limit for this many seconds is used up, there may be no room in it for minutes.
+const LONG: u32 = 300;
+
 /// No address is asked again whether it is free sooner than this.
 const MOMENT: Duration = Duration::from_millis(10);
 
@@ -33,6 +36,8 @@ pub(crate) enum Waits {
     Address(Kind),
     /// A search that the items of the list can do without. Only what is for sale waits for one.
     Spare,
+    /// Room in the long limits for every search the next item may need. Only what can wait has to leave it free.
+    Room,
     /// Any of the other items to get an answer: it may be enough for this one too, or make room for its question.
     Others,
 }
@@ -52,12 +57,16 @@ pub(super) struct Queue {
     last_number: u64,
     /// Until when no address may send a request: a search, and a fetch.
     full_until: [Option<Instant>; 2],
+    /// Until when the long limits have no room for what can wait.
+    room_at: Option<Instant>,
     /// The last answer was a good one. Until there is one, a single request at a time is enough to tell
     /// whether trade works.
     works: bool,
     /// Temporary failures in a row, and until when to stay silent because of them.
     failures: usize,
     pub(super) silent_until: Option<Instant>,
+    /// How often the player had picked something by then.
+    picks: u64,
     /// Refused requests in a row. GGG restricts those who keep sending them.
     refusals: usize,
     failed_at: Option<Instant>,
@@ -69,8 +78,9 @@ impl Queue {
         let is_ready = |waits: Waits| match waits {
             Waits::Nothing => true,
             Waits::Answer(_) | Waits::Rates => false,
-            Waits::Address(kind) => self.address_at(kind).is_none_or(|at| at <= now),
+            Waits::Address(kind) => self.address_at(state, kind).is_none_or(|at| at <= now),
             Waits::Spare => spare,
+            Waits::Room => self.room_at.is_none_or(|at| at <= now),
             // The one it has waited for may have been removed, or has to wait itself.
             Waits::Others => self.asked.is_empty(),
         };
@@ -81,15 +91,20 @@ impl Queue {
     }
 
     /// When a request of this kind can be sent, if it is not now.
-    fn address_at(&self, kind: Kind) -> Option<Instant> {
-        self.full_until[kind as usize].max(self.silent_until)
+    fn address_at(&self, state: &State, kind: Kind) -> Option<Instant> {
+        // Whoever presses the key during a long pause may know that the connection is back, so it is tried once more
+        // after the shortest one.
+        let soon = self.failed_at.filter(|_| state.picks != self.picks).map(|at| at + pause(&RETRY_PAUSES, 0));
+        let silent_until = if soon.is_some() { self.silent_until.min(soon) } else { self.silent_until };
+        self.full_until[kind as usize].max(silent_until)
     }
 
-    /// When the first of the items that wait for an address can go on.
+    /// When the first of the items that wait for an address or for room can go on.
     pub(super) fn free_at(&self, state: &State) -> Option<Instant> {
         let queued = state.everything().filter(|e| e.is_queued());
         let at = queued.filter_map(|e| match e.waits {
-            Waits::Address(kind) => self.address_at(kind),
+            Waits::Address(kind) => self.address_at(state, kind),
+            Waits::Room => self.room_at,
             _ => None,
         });
         at.min()
@@ -97,19 +112,18 @@ impl Queue {
 
     /// Other addresses may be free now.
     pub(super) fn look_for_addresses(&mut self) {
-        self.full_until = [None; 2];
+        (self.full_until, self.room_at) = ([None; 2], None);
     }
 
     pub(super) fn forget_failures(&mut self) {
         (self.failures, self.silent_until) = (0, None);
     }
 
-    /// There is nothing to do until `limited_until`. Returns whether the player learns something new from it.
-    pub(super) fn rest(&mut self, state: &mut LockedState, limited_until: Option<Instant>) -> bool {
+    /// There is nothing to do until `limited_until`.
+    pub(super) fn rest(&mut self, state: &mut LockedState, limited_until: Option<Instant>) {
         // As long as something is on its way, the limit is not what everybody waits for.
         let shown = limited_until.filter(|_| self.asked.is_empty());
-        let mut is_new = state.waiting_until != shown;
-        if is_new {
+        if state.waiting_until != shown {
             state.waiting_until = shown;
         }
         if limited_until.is_none() && self.asked.is_empty() && self.failures > 0 {
@@ -117,10 +131,8 @@ impl Queue {
             self.forget_failures();
             if state.trade_problem.is_some() {
                 state.trade_problem = None;
-                is_new = true;
             }
         }
-        is_new
     }
 
     /// Forgets everything, and none of the items is tried again by itself: one of them may be to blame. The
@@ -173,7 +185,7 @@ impl Queue {
         entry.waits = waits;
         entry.so_far = so_far.map(|result| Box::new((*result, entry.conditions_now(settings))));
         match waits {
-            Waits::Address(_) => entry.stop(Status::Pending, settings, &rates),
+            Waits::Address(_) | Waits::Room => entry.stop(Status::Pending, settings, &rates),
             Waits::Others | Waits::Spare => {} // it goes on later, or it has not been started
             _ => entry.set_status(Status::Working),
         }
@@ -186,7 +198,7 @@ impl Queue {
             return Err(Waits::Answer(asked.number));
         }
         let (kind, now) = (question.kind(), Instant::now());
-        if self.address_at(kind).is_some_and(|at| at > now) {
+        if self.address_at(state, kind).is_some_and(|at| at > now) {
             return Err(Waits::Address(kind));
         }
         let most = if self.works { MOST_AT_ONCE } else { 1 };
@@ -194,8 +206,14 @@ impl Queue {
         if self.asked.len() >= most || !is_newest && self.is_spared(state, market, id, &question) {
             return Err(Waits::Others);
         }
-        if kind == Kind::Search && state.is_for_sale(id) && !self.has_spare_search(market) {
+        if kind == Kind::Search && state.is_for_sale(id) && self.spare_at(market).is_some() {
             return Err(Waits::Spare);
+        }
+        if kind == Kind::Search && state.find(id).is_some_and(|entry| entry.can_wait) {
+            self.room_at = market.room_at(LONG, MOST_STEPS);
+            if self.room_at.is_some() {
+                return Err(Waits::Room);
+            }
         }
         let call = question.ask(market).map_err(|until| {
             self.full_until[kind as usize] = Some(until.max(now + MOMENT));
@@ -206,10 +224,12 @@ impl Queue {
         Ok(call)
     }
 
-    /// Whether there is a search left for something the player does not wait for. The next item they copy needs a few
-    /// of them at once. How many there are is known only after an answer, so the first one is sent anyway.
-    pub(super) fn has_spare_search(&self, market: &impl Market) -> bool {
-        !self.works || market.free_searches() >= MOST_STEPS
+    /// From when on there is a search left for what is for sale; `None`: right now. The next item the player copies
+    /// needs a few of them at once, but in the shortest limit two are enough, because there are more in a few seconds.
+    /// How many there are is known only after an answer, so the first one is sent anyway.
+    pub(super) fn spare_at(&self, market: &impl Market) -> Option<Instant> {
+        let room_at = || market.room_at(0, 3).max(market.room_at(60, MOST_STEPS));
+        self.works.then(room_at).flatten()
     }
 
     /// Something waits for such a search.
@@ -238,7 +258,7 @@ impl Queue {
         let Some(place) = self.asked.iter().position(|a| a.number == number) else { return };
         let asked = self.asked.remove(place);
         // Every answer tells how much of the limit is used up.
-        self.full_until[asked.question.kind() as usize] = None;
+        (self.full_until[asked.question.kind() as usize], self.room_at) = (None, None);
         match answer {
             Ok(answer) => {
                 (self.works, self.refusals) = (true, 0);
@@ -271,7 +291,7 @@ impl Queue {
             TradeError::Temporary(text) => {
                 // If the others have worked since then, it is a failure of its own all the same.
                 if is_new || self.failures == 0 {
-                    self.silent_until = Some(now + pause(&RETRY_PAUSES, self.failures));
+                    (self.silent_until, self.picks) = (Some(now + pause(&RETRY_PAUSES, self.failures)), state.picks);
                     self.failures += 1;
                 }
                 problem = Some(text);

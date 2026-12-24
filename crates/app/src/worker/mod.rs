@@ -15,7 +15,7 @@ mod tests;
 pub(super) use goods::valid_until;
 pub(super) use queue::Waits;
 
-use super::leagues::choose_league;
+use super::leagues::{choose_league, is_over};
 use super::shop::Check;
 use super::{LockedState, Shared, State};
 use goods::KnownGoods;
@@ -36,8 +36,8 @@ use trade::{unix_now, Call, Goods, LoadIcons, Market, Rates, TradeClient, TradeE
 /// Pauses after every failed attempt to load the pictures of the currencies and tablets, in seconds.
 const ICON_PAUSES: [u64; 3] = [20, 120, 600];
 const LEAGUE_PAUSES: [u64; 4] = [30, 60, 300, 900];
-/// How often to look whether a search can be spent on what is for sale.
-const SPARE_PAUSE: Duration = Duration::from_secs(2);
+/// How often to look for a new league, or for one that is over, once the list is known.
+const LEAGUES_EVERY: Duration = Duration::from_secs(3600);
 
 /// Works for as long as the program is open, even if there is a mistake in it.
 pub fn run_worker(shared: Arc<Shared>) {
@@ -102,6 +102,8 @@ struct Worker<M> {
     rates: KnownRates,
     goods: KnownGoods,
     shop: ShopCheck,
+    /// Which state everybody who shows it has been told about.
+    shown: u64,
     /// The addresses in use, and whether any of them has worked the last time.
     connection: Connection,
     connected: bool,
@@ -116,6 +118,10 @@ struct Worker<M> {
     /// The list of leagues. The same is true for it.
     leagues: Retry,
     leagues_asked: bool,
+    /// It has come once, so nobody waits for the next one.
+    leagues_known: bool,
+    /// The last one was without the league that is compared in.
+    league_missed: bool,
     settings_changed: bool,
     /// Runs something in a thread of its own; replaced in tests.
     run: Box<dyn Fn(Job)>,
@@ -130,6 +136,7 @@ impl<M: Market> Worker<M> {
             rates: KnownRates::default(),
             goods: KnownGoods::default(),
             shop: ShopCheck::default(),
+            shown: 0,
             connection: Settings::default().connection(),
             connected: true,
             proxies_work: false,
@@ -138,6 +145,8 @@ impl<M: Market> Worker<M> {
             pictured: BTreeSet::new(),
             leagues: Retry::new(&LEAGUE_PAUSES),
             leagues_asked: false,
+            leagues_known: false,
+            league_missed: false,
             settings_changed: false,
             run: Box::new(|job| drop(spawn(job))),
         }
@@ -153,7 +162,8 @@ impl<M: Market> Worker<M> {
     /// Nobody knows what is still right after a mistake, so everything is forgotten. Only the market stays: it
     /// knows how much of the limits is used up.
     fn start_over(&mut self) {
-        (self.rates, self.leagues, self.leagues_asked) = (KnownRates::default(), Retry::new(&LEAGUE_PAUSES), false);
+        (self.rates, self.leagues) = (KnownRates::default(), Retry::new(&LEAGUE_PAUSES));
+        (self.leagues_asked, self.leagues_known, self.league_missed) = (false, false, false);
         (self.icons, self.goods) = (Retry::new(&ICON_PAUSES), KnownGoods::default());
         (self.loads_icons, self.pictured) = (false, BTreeSet::new());
         self.shop = ShopCheck::default();
@@ -198,7 +208,6 @@ impl<M: Market> Worker<M> {
             for news in std::mem::take(&mut state.news) {
                 self.hear(state, news, now);
             }
-            self.shared.show();
         }
         if std::mem::take(&mut self.settings_changed) {
             return Ok(Task::SaveSettings);
@@ -223,7 +232,7 @@ impl<M: Market> Worker<M> {
         let mut wait_until = self.leagues.at.into_iter().chain(next_check).chain(next_icons).min();
         let mut limited_until = None;
         // The saved league may be over, so the list comes first, unless it does not load.
-        if !state.settings.league.is_empty() && (!self.leagues_asked || self.leagues.has_failed()) {
+        if !state.settings.league.is_empty() && (self.leagues_known || !self.leagues_asked || self.leagues.has_failed()) {
             if self.rates.are_due(state, now) {
                 return Ok(Task::Rates(state.settings.league.clone()));
             }
@@ -232,23 +241,19 @@ impl<M: Market> Worker<M> {
                 state.set_rates(rates);
             }
             if self.rates.known(&state.settings.league).is_some() {
-                let revision = state.revision();
-                let hour = self.goods.next(state, now, unix_now());
-                if state.revision() != revision {
-                    self.shared.show();
-                }
-                if let Some(hour) = hour {
+                if let Some(hour) = self.goods.next(state, now, unix_now()) {
                     return Ok(Task::Goods(state.settings.league.clone(), hour));
                 }
             }
-            let spare = self.queue.has_spare_search(&self.market);
-            if let Some(id) = self.queue.next(state, now, spare) {
+            // Only what is for sale needs it.
+            let is_wanted = state.shop.check == Check::Wanted || self.shop.wants_search() || self.queue.waits_for_spare(state);
+            let spare_at = if is_wanted { self.queue.spare_at(&self.market) } else { None };
+            if let Some(id) = self.queue.next(state, now, spare_at.is_none()) {
                 return Ok(Task::Price(id));
             }
-            if let Some((number, request)) = self.shop.next(state, now, spare) {
+            if let Some((number, request)) = self.shop.next(state, now, spare_at.is_none()) {
                 return Ok(Task::Shop(number, request));
             }
-            let looks_again = !spare && (self.shop.wants_search() || self.queue.waits_for_spare(state));
             limited_until = self.queue.free_at(state);
             wait_until = wait_until
                 .into_iter()
@@ -256,10 +261,12 @@ impl<M: Market> Worker<M> {
                 .chain(self.rates.next_try())
                 .chain(self.goods.retry_at.filter(|at| *at > now))
                 .chain(self.shop.retry_at.filter(|at| *at > now))
-                .chain(looks_again.then(|| now + SPARE_PAUSE))
+                .chain(spare_at)
                 .min();
         }
-        if self.queue.rest(state, limited_until) {
+        self.queue.rest(state, limited_until);
+        // Many small steps may have led here, and nobody has to look at each of them.
+        if std::mem::replace(&mut self.shown, state.revision()) != state.revision() {
             self.shared.show();
         }
         Err(wait_until)
@@ -322,7 +329,9 @@ impl<M: Market> Worker<M> {
 
     /// There is a new connection, so what has failed before may work now.
     fn skip_pauses(&mut self, now: Instant) {
-        self.leagues.start_over(now);
+        if !self.leagues_known || self.leagues.has_failed() {
+            self.leagues.start_over(now);
+        }
         self.rates.skip_pause(now);
         self.goods.skip_pause();
     }
@@ -332,7 +341,16 @@ impl<M: Market> Worker<M> {
         let refused = matches!(answer, Err(TradeError::Refused(_)));
         let problem = match answer {
             Ok(leagues) if !leagues.is_empty() => {
+                self.leagues = Retry::new(&LEAGUE_PAUSES);
+                // Another league empties the shop and has everything priced again. One odd answer is no reason for that.
+                self.league_missed = self.leagues_known && !self.league_missed && is_over(state, &leagues);
+                if self.league_missed {
+                    self.leagues.at = Some(now + Duration::from_secs(LEAGUE_PAUSES[0]));
+                    return;
+                }
                 self.settings_changed |= choose_league(state, leagues);
+                self.leagues_known = true;
+                self.leagues.at = Some(now + LEAGUES_EVERY);
                 return;
             }
             Ok(_) => "trade has no leagues right now".into(),
@@ -355,7 +373,8 @@ impl<M: Market> Worker<M> {
             Task::Price(id) => {
                 let request = {
                     let mut state = self.shared.lock();
-                    let rates = self.rates.known(&state.settings.league);
+                    // While they are being loaded for the first time, those of an earlier run of the program will do.
+                    let rates = self.rates.known(&state.settings.league).or(state.rates.filter(Rates::is_complete));
                     self.queue.price(&mut state, &mut self.market, id, rates.as_ref())
                 };
                 if let Some((number, call)) = request {
@@ -400,10 +419,14 @@ impl<M: Market> Worker<M> {
                 self.icons.at = None;
                 let shared = self.shared.clone();
                 (self.run)(Box::new(move || {
-                    let (icons, complete) = load(&|name| pictures::picture(name).is_some());
-                    pictures::keep(icons);
+                    // The panel waits for them, so it must hear of the end in any case.
+                    let complete = catch_unwind(AssertUnwindSafe(|| {
+                        let (icons, complete) = load(&|name| pictures::picture(name).is_some());
+                        pictures::keep(icons);
+                        complete
+                    }));
                     pictures::stop_waiting();
-                    shared.tell(News::Pictures(complete));
+                    shared.tell(News::Pictures(complete.unwrap_or(false)));
                 }));
             }
             Task::CheckProxies => {
@@ -417,6 +440,5 @@ impl<M: Market> Worker<M> {
                 self.shared.tell(News::Network);
             }
         }
-        self.shared.show();
     }
 }

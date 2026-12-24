@@ -2,7 +2,11 @@
 
 use super::*;
 use crate::Tabs;
+use pricing::testing::{priced, rates};
+use pricing::Confidence;
 use settings::Settings;
+use std::time::{SystemTime, UNIX_EPOCH};
+use trade::{Offer, Spot};
 
 #[test]
 fn listed_items_get_their_prices_in_the_shop() {
@@ -140,4 +144,206 @@ fn the_shop_asks_for_prices() {
     assert_eq!(marks.stash, Stash::Closed);
     marks.on_shop_click(Target::Cell(Container::Stash, (0, 0)), now);
     assert!(marks.dialog.is_none(), "a step in the world");
+}
+
+/// A waystone that is for sale: its name, the asked price, the tab of the shop and the cell.
+type Sold = (&'static str, f64, &'static str, Cell);
+
+/// These are for sale since a check so many seconds ago, and each is worth 100 Exalted Orbs. `copied` are in the list.
+fn selling(wares: &[Sold], copied: &[&str], ago: u64) -> State {
+    let mut state = state(copied);
+    state.rates = Some(rates());
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let offer = |(name, amount, tab, cell): &Sold| Offer {
+        id: format!("{tab} {cell:?}"),
+        text: text(name),
+        amount: *amount,
+        currency: "exalted".into(),
+        listed_at: None,
+        spot: Some(Spot { tab: tab.to_string(), cell: *cell }),
+    };
+    state.show_shop(wares.iter().map(offer).collect(), (now - ago) as i64);
+    let settings = state.settings.clone();
+    for ware in &mut state.shop.wares {
+        let (mut result, conditions) = priced(&ware.entry.item, Some(100.0), &settings);
+        result.estimate.confidence = Confidence::High;
+        ware.entry.set_result(result, conditions, &settings);
+    }
+    state
+}
+
+/// Copies an item of the list in this cell of the shop, like the hotkey does.
+fn copy(marks: &mut Marks, state: &State, cell: Cell, id: u64) {
+    marks.put_at(FULL_HD, &Tabs::of(&Settings::default()), middle(Tab::SHOP, cell), listed(id));
+    marks.read_shelf(state, id, Layout::of(FULL_HD, Tab::SHOP).grid(Container::Stash).unwrap());
+}
+
+/// The cells of the shop with a price over them.
+fn priced_cells(marks: &Marks, state: &State) -> Vec<Cell> {
+    let layout = Layout::of(FULL_HD, Tab::SHOP);
+    let grid = layout.grid(Container::Stash).unwrap();
+    let cells = (0..12).flat_map(|column| (0..12).map(move |row| (column, row)));
+    let stamps = marks.stamps(state, Container::Stash, grid);
+    cells.filter(|cell| stamps.iter().any(|stamp| stamp.area == grid.place(*cell))).collect()
+}
+
+const WARES: [Sold; 5] = [
+    ("A", 100.0, "Maps", (0, 0)),
+    ("Cheap", 20.0, "Maps", (3, 1)),
+    ("Dear", 900.0, "Maps", (4, 7)),
+    ("Fine", 110.0, "Maps", (5, 5)),
+    ("Elsewhere", 20.0, "Tablets", (6, 6)),
+];
+
+#[test]
+fn one_item_of_the_shop_shows_every_price_that_should_be_another() {
+    let (state, now) = (selling(&WARES, &["A", "B"], 60), Instant::now());
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (3, 1), (4, 7)]);
+    let layout = Layout::of(FULL_HD, Tab::SHOP);
+    let stamps = marks.stamps(&state, Container::Stash, layout.grid(Container::Stash).unwrap());
+    assert!(stamps[1..].iter().all(|stamp| stamp.label.tone == crate::Tone::Sure && !stamp.label.currency.is_empty()));
+
+    // What has got its price needs no other one, and what was taken is not there.
+    marks.on_shop_click(Target::Cell(Container::Stash, (3, 1)), now);
+    marks.on_keys(ENTER);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (4, 7)]);
+    marks.on_click(Target::Cell(Container::Stash, (4, 7)), true, now);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0)]);
+    // Neither comes back with the tab, whatever was priced in the stash in the meantime.
+    marks.on_keys(ESCAPE);
+    assert_eq!(priced_cells(&marks, &state), []);
+    let tabs = Tabs::of(&Settings::default());
+    marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (3, 3)), Item::Known(waystone(2)));
+    marks.read_shelf(&state, 2, Layout::of(FULL_HD, marks.tab()).grid(Container::Stash).unwrap());
+    marks.on_keys(ESCAPE);
+    copy(&mut marks, &state, (0, 0), 1);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0)]);
+}
+
+#[test]
+fn a_tab_of_the_shop_is_known_only_by_an_item_in_its_cell() {
+    let copied = |wares: &[Sold], cell: Cell, ago: u64| {
+        let state = selling(wares, &["A"], ago);
+        let mut marks = Marks::default();
+        copy(&mut marks, &state, cell, 1);
+        priced_cells(&marks, &state)
+    };
+    assert_eq!(copied(&WARES, (0, 0), 60).len(), 3);
+    assert_eq!(copied(&WARES, (0, 1), 60), [(0, 1)], "it lies somewhere else now");
+    assert_eq!(copied(&WARES, (0, 0), 4000), [(0, 0)], "the check is too old");
+    let twin = [&WARES[..], &[("B", 20.0, "Maps", (3, 1))]].concat();
+    assert_eq!(copied(&twin, (0, 0), 60), [(0, 0)], "two tabs have the same name");
+    let quad = [&WARES[..], &[("B", 20.0, "Maps", (20, 1))]].concat();
+    assert_eq!(copied(&quad, (0, 0), 60), [(0, 0)], "it is no tab of the shop");
+}
+
+#[test]
+fn another_tab_of_the_shop_has_other_prices() {
+    let state = selling(&WARES, &["A", "Elsewhere"], 60);
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.on_click(Target::Tabs, false, Instant::now());
+    assert_eq!(priced_cells(&marks, &state), []);
+    copy(&mut marks, &state, (6, 6), 2);
+    assert_eq!(priced_cells(&marks, &state), [(6, 6)]);
+    marks.on_click(Target::Tabs, false, Instant::now());
+    copy(&mut marks, &state, (0, 0), 1);
+    assert_eq!(priced_cells(&marks, &state).len(), 3);
+    // Something lies where trade has seen something else, so this is not that tab.
+    let point = middle(Tab::SHOP, (5, 5));
+    marks.put_at(FULL_HD, &Tabs::of(&Settings::default()), point, Item::Other);
+    assert_eq!(priced_cells(&marks, &state), []);
+}
+
+#[test]
+fn a_click_in_the_dialog_does_not_change_whose_price_is_written() {
+    let (state, now) = (selling(&WARES, &["A"], 60), Instant::now());
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.on_right_click(Target::Cell(Container::Stash, (3, 1)), now);
+    marks.on_click(Target::Cell(Container::Stash, (8, 8)), false, now);
+    marks.on_keys(ENTER);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (4, 7)]);
+    // After a cancelled one, Enter confirms the price of something else.
+    marks.on_right_click(Target::Cell(Container::Stash, (4, 7)), now);
+    marks.on_keys(ESCAPE);
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.on_click(Target::Cell(Container::Stash, (8, 8)), false, now);
+    marks.on_keys(ENTER);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (4, 7)]);
+}
+
+#[test]
+fn what_was_taken_before_its_tab_was_recognised_gets_no_price() {
+    let wares = [("A", 100.0, "Maps", (0, 0)), ("Elsewhere", 20.0, "Tablets", (6, 6)), ("B", 100.0, "Tablets", (1, 1))];
+    let (state, now) = (selling(&wares, &["A", "B", "New"], 60), Instant::now());
+    // Trade has not told about the new one, so the tab is still not recognised after it.
+    for is_new_copied in [false, true] {
+        let mut marks = Marks::default();
+        copy(&mut marks, &state, (0, 0), 1);
+        marks.on_click(Target::Tabs, false, now);
+        if is_new_copied {
+            copy(&mut marks, &state, (9, 9), 3);
+        }
+        marks.on_click(Target::Cell(Container::Stash, (6, 6)), true, now);
+        copy(&mut marks, &state, (1, 1), 2);
+        assert!(!priced_cells(&marks, &state).contains(&(6, 6)), "{is_new_copied}");
+    }
+}
+
+#[test]
+fn what_was_taken_after_a_new_check_gets_no_price() {
+    let (mut state, now) = (selling(&WARES, &["A"], 60), Instant::now());
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.on_click(Target::Cell(Container::Stash, (4, 7)), true, now);
+    marks.tidy(&state, now);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (3, 1)]);
+    // It was put back before the next check, and that has seen it.
+    state.shop.checked_at = state.shop.checked_at.map(|at| at + 30);
+    marks.tidy(&state, now);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (3, 1), (4, 7)]);
+    marks.on_click(Target::Cell(Container::Stash, (3, 1)), true, now);
+    copy(&mut marks, &state, (0, 0), 1);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (4, 7)]);
+}
+
+#[test]
+fn what_lies_in_an_emptied_cell_says_nothing_about_the_tab() {
+    let mut state = selling(&WARES, &["A"], 60);
+    assert!(state.add(&text("New").replace("Tier 15", "Tier 14")), "it is like nothing in the shop");
+    let id = state.entries.iter().map(|entry| entry.id).max().unwrap();
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.on_click(Target::Cell(Container::Stash, (4, 7)), true, Instant::now());
+    marks.put_at(FULL_HD, &Tabs::of(&Settings::default()), middle(Tab::SHOP, (4, 7)), Item::Other);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (3, 1)]);
+    copy(&mut marks, &state, (4, 7), id);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (3, 1), (4, 7)]);
+}
+
+#[test]
+fn an_item_of_another_tab_of_the_shop_tells_that_it_is_open() {
+    let wares = [&WARES[..], &[("B", 100.0, "Tablets", (1, 1))]].concat();
+    let state = selling(&wares, &["A", "B"], 60);
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    copy(&mut marks, &state, (2, 2), 2);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (2, 2), (3, 1), (4, 7)], "something new in a free cell");
+    copy(&mut marks, &state, (1, 1), 2);
+    assert_eq!(priced_cells(&marks, &state), [(0, 0), (1, 1), (2, 2), (6, 6)]);
+}
+
+#[test]
+fn the_prices_of_an_open_tab_end_an_hour_after_the_check() {
+    let (mut state, now) = (selling(&WARES, &["A"], 60), Instant::now());
+    let mut marks = Marks::default();
+    copy(&mut marks, &state, (0, 0), 1);
+    marks.tidy(&state, now);
+    assert!(priced_cells(&marks, &state).len() == 3 && marks.is_waiting());
+    state.shop.checked_at = state.shop.checked_at.map(|at| at - 3600);
+    marks.tidy(&state, now);
+    assert!(priced_cells(&marks, &state) == [(0, 0)] && !marks.is_waiting());
 }

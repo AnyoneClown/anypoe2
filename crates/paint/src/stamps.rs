@@ -3,16 +3,18 @@
 //! pixel by pixel.
 //!
 //! When a price arrives, all the others in the same window are still the same. So every cell is drawn
-//! once, kept, and only copied to its place after that; see [`StampPainter`].
+//! once and kept, and only the part of the window where something is different is put together again;
+//! see [`StampPainter`].
 
 use crate::card::{plate, rounded};
 use crate::{Theme, THEMES};
 use ab_glyph::{point, Font, FontRef, Glyph, PxScale, ScaleFont};
 use epaint::{Color32, ColorImage};
-use marks::{Label, Stamp, Tone};
+use marks::{Area, Label, Stamp, Tone};
 use pictures::pictures_version;
 use settings::ThemeName;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use trade::currency_names;
 
@@ -208,7 +210,7 @@ pub(crate) fn width(weight: Weight, text: &str, size: f32) -> f32 {
 /// One cell as it looks with one price.
 struct Cell {
     taken: bool,
-    picture: Picture,
+    picture: Rc<Picture>,
     /// The number of the last drawing that needed it.
     used: u32,
 }
@@ -220,6 +222,9 @@ type Look = (ThemeName, usize);
 #[derive(Default)]
 pub struct StampPainter {
     look: Option<Look>,
+    /// What is on the canvas, and how large it is.
+    drawn: Vec<(Stamp, Rc<Picture>)>,
+    canvas: Area,
     /// The same price may be needed in cells that differ by a pixel, or both taken and not.
     cells: HashMap<Label, Vec<Cell>>,
     /// The orbs in the sizes needed.
@@ -230,8 +235,9 @@ pub struct StampPainter {
 
 impl StampPainter {
     /// `canvas` is what the window shows, row by row, and is as wide as `width`. Everything that was
-    /// on it disappears.
-    pub fn draw(&mut self, canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) {
+    /// on it disappears. While its size stays the same, it has to be the one from the last time: only
+    /// the part of it that is returned is drawn again.
+    pub fn draw(&mut self, canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) -> Area {
         let look = (theme, pictures_version());
         if self.look != Some(look) {
             *self = Self { look: Some(look), ..Self::default() };
@@ -239,46 +245,81 @@ impl StampPainter {
         self.drawings = self.drawings.wrapping_add(1);
         let now = self.drawings;
         let theme = named(theme);
-        canvas.fill(0);
-        for stamp in stamps {
-            let known = self.cells.get_mut(&stamp.label);
-            let fits = |cell: &&mut Cell| {
-                (cell.taken, cell.picture.width, cell.picture.height) == (stamp.taken, stamp.area.width, stamp.area.height)
-            };
-            if let Some(cell) = known.and_then(|cells| cells.iter_mut().find(fits)) {
-                cell.used = now;
-                copy(canvas, width, stamp, &cell.picture);
-                continue;
+        let whole = Area { left: 0, top: 0, width, height: canvas.len() as i32 / width.max(1) };
+        let is_new = std::mem::replace(&mut self.canvas, whole) != whole;
+
+        // Nearly always only one cell is different, so what is the same at both ends of the lists stays.
+        let is_same = |(old, new): &(&(Stamp, Rc<Picture>), &Stamp)| !is_new && old.0 == **new;
+        let first = self.drawn.iter().zip(stamps).take_while(is_same).count();
+        let last = self.drawn[first..].iter().rev().zip(stamps[first..].iter().rev()).take_while(is_same).count();
+        let (gone, new) = (first..self.drawn.len() - last, &stamps[first..stamps.len() - last]);
+        let places = self.drawn[gone.clone()].iter().map(|(stamp, _)| stamp).chain(new).map(|stamp| stamp.area);
+        let changed = if is_new { whole } else { common(Area::around(places), whole) };
+
+        let (cells, orbs) = (&mut self.cells, &mut self.orbs);
+        let mut look_of = |stamp: &Stamp| {
+            let fits =
+                |cell: &&Cell| (cell.taken, cell.picture.width, cell.picture.height) == (stamp.taken, stamp.area.width, stamp.area.height);
+            let known = cells.get(&stamp.label).and_then(|cells| cells.iter().find(fits)).map(|cell| cell.picture.clone());
+            known.unwrap_or_else(|| {
+                let picture = Rc::new(draw_cell(stamp, theme, orbs));
+                let cell = Cell { taken: stamp.taken, picture: picture.clone(), used: now };
+                cells.entry(stamp.label.clone()).or_default().push(cell);
+                picture
+            })
+        };
+        self.drawn.splice(gone, new.iter().map(|stamp| (stamp.clone(), look_of(stamp))));
+
+        if is_new {
+            canvas.fill(0); // faster than row by row
+        } else {
+            rows(canvas, width, changed).for_each(|row| row.fill(0));
+        }
+        for (stamp, picture) in &self.drawn {
+            let part = common(stamp.area, changed);
+            if part.width > 0 && part.height > 0 {
+                copy(canvas, width, stamp.area, picture);
             }
-            let picture = draw_cell(stamp, theme, &mut self.orbs);
-            copy(canvas, width, stamp, &picture);
-            self.cells.entry(stamp.label.clone()).or_default().push(Cell { taken: stamp.taken, picture, used: now });
         }
         self.cells.retain(|_, cells| {
-            cells.retain(|cell| now.wrapping_sub(cell.used) < KEPT_FOR);
+            cells.retain_mut(|cell| {
+                if Rc::strong_count(&cell.picture) > 1 {
+                    cell.used = now; // it is on the canvas
+                }
+                now.wrapping_sub(cell.used) < KEPT_FOR
+            });
             !cells.is_empty()
         });
+        changed
     }
 }
 
+/// The part that is in both of them. Without a width or a height there is none.
+fn common(a: Area, b: Area) -> Area {
+    let (left, top) = (a.left.max(b.left), a.top.max(b.top));
+    let (right, bottom) = ((a.left + a.width).min(b.left + b.width), (a.top + a.height).min(b.top + b.height));
+    Area { left, top, width: right - left, height: bottom - top }
+}
+
+/// The rows of this part of the canvas. There are none if it sticks out.
+fn rows(canvas: &mut [u32], width: i32, Area { left, top, width: wide, height }: Area) -> impl Iterator<Item = &mut [u32]> {
+    let is_inside = left >= 0 && top >= 0 && wide > 0 && left + wide <= width;
+    let count = if is_inside { height.max(0) as usize } else { 0 };
+    let rows = canvas.chunks_exact_mut(width.max(1) as usize).skip(top.max(0) as usize);
+    rows.take(count).map(move |row| &mut row[left as usize..(left + wide) as usize])
+}
+
 /// The cells never overlap, so nothing has to be mixed.
-fn copy(canvas: &mut [u32], width: i32, stamp: &Stamp, cell: &Picture) {
-    let (left, right) = (stamp.area.left, stamp.area.left + cell.width);
-    if left < 0 || right > width || stamp.area.top < 0 || cell.width <= 0 {
-        return;
-    }
-    let rows = canvas.chunks_exact_mut(width as usize).skip(stamp.area.top as usize);
-    for (row, line) in rows.zip(cell.pixels.chunks_exact(cell.width as usize)) {
-        row[left as usize..right as usize].copy_from_slice(line);
-    }
+fn copy(canvas: &mut [u32], width: i32, area: Area, cell: &Picture) {
+    let lines = cell.pixels.chunks_exact(cell.width.max(1) as usize);
+    rows(canvas, width, area).zip(lines).for_each(|(row, line)| row.copy_from_slice(line));
 }
 
 /// Draws the prices of the tab of the currency. There the cells are not known, so a price hangs on a small plate in
 /// the middle of its place. There are few of them, so none is kept.
 pub fn draw_loose(canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) {
     let (t, mut orbs) = (named(theme), HashMap::new());
-    let height = canvas.len() as i32 / width.max(1);
-    let mut whole = Picture::new(width, height);
+    canvas.fill(0);
     for stamp in stamps {
         let line = Line::of(&stamp.label);
         let size = stamp.area.height as f32;
@@ -290,9 +331,13 @@ pub fn draw_loose(canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: Theme
         rounded(&mut picture, [edge, edge, wide - edge, size - edge], size * 0.2 - edge, 0.0, t.chrome);
         let baseline = (size * 0.5 + big * 0.36).round();
         line.draw(&mut picture, (wide - line.width(big)) / 2.0, baseline, big, t, &mut orbs);
-        whole.put(&picture, stamp.area.left + (stamp.area.width - picture.width) / 2, stamp.area.top);
+        let left = stamp.area.left + (stamp.area.width - picture.width) / 2;
+        // Two of them may cover each other.
+        let lines = picture.pixels.chunks_exact(picture.width.max(1) as usize);
+        for (row, line) in rows(canvas, width, Area { left, width: picture.width, ..stamp.area }).zip(lines) {
+            row.iter_mut().zip(line).for_each(|(pixel, color)| *pixel = over(*pixel, *color));
+        }
     }
-    canvas.copy_from_slice(&whole.pixels);
 }
 
 /// The same for a picture that is needed only once.
@@ -423,7 +468,8 @@ fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture
 #[cfg(test)]
 mod tests {
     use super::*;
-    use marks::{Area, Label};
+    use marks::{Container, Layout, Tab};
+    use settings::StashTab;
     use trade::Icon;
 
     fn stamp(amount: &str, currency: &str, left: i32, cell: i32) -> Stamp {
@@ -533,6 +579,118 @@ mod tests {
                 // Windows adds the colours to the background, so none may be larger than the alpha.
                 assert!(picture.pixels.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
             }
+        }
+    }
+
+    /// Numbers that look random, but are the same every time.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 32) as usize % sides
+        }
+
+        fn one_of<T: Copy>(&mut self, all: &[T]) -> T {
+            all[self.roll(all.len())]
+        }
+
+        fn label(&mut self) -> Label {
+            Label {
+                amount: self.one_of(&["2", "48", "~1250", "…", "?"]).into(),
+                currency: self.one_of(&["divine", "red", "perfect-chaos-orb", ""]).into(),
+                tone: self.one_of(&[Tone::Sure, Tone::Unsure, Tone::Waiting, Tone::Unknown]),
+                danger: self.roll(4) == 0,
+            }
+        }
+
+        fn change(&mut self, stamps: &mut Vec<Stamp>, places: &[Area]) {
+            let what = self.roll(10);
+            if what < 3 || stamps.is_empty() {
+                // It may be a cell that has a price already: then the last one is seen.
+                let stamp = Stamp { area: self.one_of(places), label: self.label(), taken: false };
+                return stamps.insert(self.roll(stamps.len() + 1), stamp);
+            }
+            let i = self.roll(stamps.len());
+            match what {
+                3 | 4 => drop(stamps.remove(i)),
+                5 => stamps[i].taken ^= true,
+                6 => stamps[i].label.danger ^= true,
+                7 => stamps.rotate_left(i),
+                8 => stamps.iter_mut().for_each(|stamp| stamp.label.amount = "7".into()),
+                _ => stamps[i].label = self.label(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_price_leaves_the_same_picture_as_a_new_drawing() {
+        pictures::set_pictures(vec![red()]);
+        let (mut dice, mut painter) = (Dice(0x5eed), StampPainter::default());
+        for (height, kind, container) in [
+            (1080, StashTab::Quad, Container::Stash),
+            (1440, StashTab::Quad, Container::Stash),
+            (1080, StashTab::Off, Container::Inventory),
+            (1440, StashTab::Normal, Container::Stash),
+        ] {
+            let layout = Layout::of(Area { left: 0, top: 0, width: height * 16 / 9, height }, Tab::new(kind, false));
+            let grid = layout.grid(container).unwrap();
+            let Area { width, height, .. } = grid.whole();
+            // The first cells and the last ones, so that most prices have neighbours and the edges are reached.
+            let (columns, rows) = grid.size();
+            let columns = [0, 1, 2, columns - 1];
+            let places: Vec<Area> = [0, 1, rows - 1].iter().flat_map(|row| columns.map(|column| grid.place((column, *row)))).collect();
+            // A new window: nobody knows what is in its memory.
+            let mut canvas = vec![0xdeadbeef; (width * height) as usize];
+            let mut window = canvas.clone();
+            let mut stamps = Vec::new();
+            for step in 0..90 {
+                (0..dice.roll(3)).for_each(|_| dice.change(&mut stamps, &places));
+                stamps.truncate(9);
+                if dice.roll(30) == 0 {
+                    pictures::set_pictures(vec![red()]);
+                }
+                let theme = if step % 40 < 35 { ThemeName::Ember } else { ThemeName::Abyss };
+                let changed = painter.draw(&mut canvas, width, &stamps, theme);
+                // The window gets no more than it is told about.
+                for y in changed.top..changed.top + changed.height {
+                    let row = (y * width + changed.left) as usize..(y * width + changed.left + changed.width) as usize;
+                    window[row.clone()].copy_from_slice(&canvas[row]);
+                }
+                let new = draw(width, height, &stamps, theme).pixels;
+                assert!(canvas == new, "step {step} with cells of {}: {stamps:?}", places[0].width);
+                assert!(window == new, "step {step} with cells of {}: only {changed:?} was told", places[0].width);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_cell_with_another_price_is_drawn_again() {
+        let changed = || {
+            let mut stamps: Vec<Stamp> = (0..8).map(|i| stamp(&i.to_string(), "divine", i * 35, 35)).collect();
+            let (mut painter, mut canvas) = (StampPainter::default(), vec![0; 280 * 35]);
+            painter.draw(&mut canvas, 280, &stamps, ThemeName::Ember);
+            stamps[5].label.amount = "99".into();
+            let new_price = painter.draw(&mut canvas, 280, &stamps, ThemeName::Ember);
+            stamps.remove(2);
+            [new_price, painter.draw(&mut canvas, 280, &stamps, ThemeName::Ember)]
+        };
+        let cells = [5, 2].map(|i| stamp("", "", i * 35, 35).area);
+        // Another test may add a picture at the same moment, and then everything is drawn again.
+        assert!((0..100).any(|_| changed() == cells), "{:?}", changed());
+    }
+
+    #[test]
+    fn only_prices_that_are_gone_are_forgotten() {
+        let mut stamps: Vec<Stamp> = (0..3).map(|i| stamp("5", ["divine", "chaos", "exalted"][i], i as i32 * 26, 26)).collect();
+        let (mut painter, mut canvas) = (StampPainter::default(), vec![0; 78 * 26]);
+        for price in 0..50 {
+            stamps[1].label.amount = price.to_string();
+            painter.draw(&mut canvas, 78, &stamps, ThemeName::Ember);
+            assert!(stamps.iter().all(|stamp| painter.cells.contains_key(&stamp.label)), "{price}");
+            assert!(painter.cells.len() <= 2 + KEPT_FOR as usize, "{price}: {}", painter.cells.len());
         }
     }
 

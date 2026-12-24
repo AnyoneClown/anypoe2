@@ -1,10 +1,10 @@
 //! The line on top: the league, the rate of the Divine Orb, and the buttons of the window.
 
 use super::theme::{regular, semibold, theme};
-use super::widgets::{elided, icon_button, logo, price, put, Icon};
-use super::{Action, TITLE_HEIGHT};
+use super::widgets::{elided, icon_button, logo, put, Icon};
+use super::{orbs, Action, TITLE_HEIGHT};
 use app::State;
-use eframe::egui::{pos2, vec2, Align, Align2, Layout, Sense, Ui, UiBuilder};
+use eframe::egui::{pos2, vec2, Align, Align2, Layout, Rect, Sense, Ui, UiBuilder};
 
 pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, actions: &mut Vec<Action>) {
     let t = theme();
@@ -54,16 +54,28 @@ pub fn title_bar(ui: &mut Ui, state: &State, in_settings: bool, in_shop: bool, a
         // The number of the next hour may be narrower or wider, and it must not move what is before it.
         let width = |text: &str| painter.layout_no_wrap(text.into(), semibold(13.0), t.dim).size().x;
         let spare = (width("000") - width(&rate)).max(0.0);
-        let end = price(painter, pos2(right - 10.0 - spare, y), Align2::RIGHT_CENTER, 13.0, &rate, "exalted", t.dim);
+        // Without the names of the currencies: the pictures tell them, and the league needs the room.
+        let amount = |right: f32, number: &str, currency: &str| {
+            const ORB: f32 = 19.0;
+            orbs::orb(painter, pos2(right - ORB / 2.0, y), ORB, currency);
+            painter.text(pos2(right - ORB - 3.0, y), Align2::RIGHT_CENTER, number, semibold(13.0), t.dim)
+        };
+        let end = amount(right - 10.0 - spare, &rate, "exalted");
         let equals = painter.text(pos2(end.left() - 6.0, y), Align2::RIGHT_CENTER, "=", regular(13.0), t.faint);
-        let start = price(painter, pos2(equals.left() - 6.0, y), Align2::RIGHT_CENTER, 13.0, "1", "divine", t.dim);
+        let start = amount(equals.left() - 6.0, "1", "divine");
+        let place = Rect::from_x_y_ranges(start.left()..=right - 10.0, start.y_range());
         right = start.left();
-        ui.interact(start.union(end), ui.id().with("rate"), Sense::hover())
-            .on_hover_text("What players paid for a Divine Orb on the currency exchange in the last full hour");
+        ui.interact(place, ui.id().with("rate"), Sense::hover()).on_hover_text(format!(
+            "1 Divine Orb is worth {rate} Exalted Orbs: what players paid for it on the currency exchange in the last full hour"
+        ));
     }
     let painter = ui.painter();
     logo(painter, pos2(bar.left() + 20.0, y), 10.0);
     let league = if state.settings.league.is_empty() { "Waystone Pricer" } else { &state.settings.league };
     let galley = elided(painter, league, semibold(14.0), t.text, right - bar.left() - 50.0);
-    put(painter, pos2(bar.left() + 36.0, y), Align2::LEFT_CENTER, galley);
+    let cut = galley.elided;
+    let name = put(painter, pos2(bar.left() + 36.0, y), Align2::LEFT_CENTER, galley);
+    if cut {
+        ui.interact(name, ui.id().with("league"), Sense::hover()).on_hover_text(league);
+    }
 }

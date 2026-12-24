@@ -3,6 +3,7 @@
 use super::card::Card;
 use super::label::Label;
 use super::layout::{apart, Area};
+use super::total::Total;
 use super::tracker::{Placed, SAME_CELL};
 use app::{Before, State};
 use std::time::{Duration, Instant};
@@ -14,6 +15,8 @@ const WAIT_TIME: Duration = Duration::from_secs(10);
 /// A card has more to read. It goes sooner when the cursor leaves the item whose price stays over it.
 const READ_CARD: Duration = Duration::from_millis(4000);
 const LOOK_AT_CARD: Duration = Duration::from_secs(20);
+/// The sum of the inventory has the most to read.
+const READ_TOTAL: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply {
@@ -43,6 +46,8 @@ pub enum Hint {
     Label(Label),
     /// For what is exchanged in the game.
     Card(Card),
+    /// For all that is in the inventory.
+    Total(Total),
 }
 
 /// A short answer beside the place where the hotkey was pressed. It goes away by itself.
@@ -60,6 +65,8 @@ enum About {
     Words(Label),
     /// The price of the item with this number, and whether it has been shown already.
     Price(u64, bool),
+    /// What these items are worth together, and whether all their prices have been shown already.
+    Total(Vec<u64>, bool),
 }
 
 impl Tip {
@@ -70,6 +77,11 @@ impl Tip {
     /// `is_marked`: the price is over the item too.
     pub fn price(point: (i32, i32), id: u64, is_marked: bool, now: Instant) -> Self {
         Self { point, is_marked, about: About::Price(id, false), ends: now + WAIT_TIME }
+    }
+
+    /// What these items are worth together. While some are still being priced, it waits for them.
+    pub fn total(point: (i32, i32), items: Vec<u64>, now: Instant) -> Self {
+        Self { point, is_marked: false, about: About::Total(items, false), ends: now + LOOK_AT_CARD }
     }
 
     /// The cursor has gone to something else, and the price is still over the item.
@@ -101,6 +113,13 @@ impl Tip {
                         };
                 }
                 card.map_or_else(|| Hint::Label(Label::in_words(entry, state)), Hint::Card)
+            }
+            About::Total(items, was_shown) => {
+                let total = Total::of(items, state)?;
+                if total.waiting == 0 && !std::mem::replace(was_shown, true) {
+                    self.ends = now + READ_TOTAL;
+                }
+                Hint::Total(total)
             }
         };
         (now < self.ends).then_some(hint)
@@ -143,12 +162,37 @@ mod tests {
     fn amount(tip: &mut Tip, state: &State, now: Instant) -> Option<String> {
         match tip.hint(state, now)? {
             Hint::Label(label) => Some(label.amount),
-            Hint::Card(card) => match card.headline {
+            Hint::Card(Card { headline, .. }) | Hint::Total(Total { headline, .. }) => match headline {
                 Headline::Worth(worth) => Some(worth.amount),
                 Headline::Waiting => Some("…".into()),
                 Headline::Words(words) => Some(words.into()),
             },
         }
+    }
+
+    #[test]
+    fn the_sum_of_the_inventory_waits_for_the_last_price() {
+        let (mut state, start) = (State::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        assert!(state.add(&text("A")) && state.add(&text("B")));
+        let price = |state: &mut State, i: usize| {
+            let settings = state.settings.clone();
+            let (result, conditions) = priced(&state.entries[i].item, Some(35.0), &settings);
+            state.entries[i].set_result(result, conditions, &settings);
+            state.entries[i].status = Status::Done;
+        };
+        price(&mut state, 0);
+        let mut tip = Tip::total((5, 6), vec![1, 2], start);
+        assert_eq!(amount(&mut tip, &state, at(15)).as_deref(), Some("35"));
+        price(&mut state, 1);
+        assert_eq!(amount(&mut tip, &state, at(16)).as_deref(), Some("70"));
+        assert!(amount(&mut tip, &state, at(23)).is_some() && amount(&mut tip, &state, at(24)).is_none());
+        assert!(!tip.is_left(FULL_HD, (900, 400)) && tip.marked().is_none(), "it is not about the item under the cursor");
+        // Nobody looks at it that long.
+        state.entries[1].result = None;
+        state.entries[1].status = Status::Working;
+        let mut tip = Tip::total((5, 6), vec![1, 2], start);
+        assert!(amount(&mut tip, &state, at(19)).is_some() && amount(&mut tip, &state, at(20)).is_none());
     }
 
     #[test]

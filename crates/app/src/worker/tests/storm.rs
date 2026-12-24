@@ -84,6 +84,9 @@ impl Market for Storm {
     fn free_searches(&self) -> usize {
         self.free
     }
+    fn room_at(&self, _: u32, searches: usize) -> Option<Instant> {
+        (self.free < searches).then(|| Instant::now() + Duration::from_secs(60))
+    }
 }
 
 fn price(price: &Price) -> (u32, String) {

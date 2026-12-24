@@ -44,6 +44,17 @@ fn special_stones_are_searched_separately() {
     assert_eq!(QuerySpec::new(&w, 90, 0, &off).to_json(&off, false)["query"]["stats"][0]["filters"], json!([]));
 }
 
+/// Its rarity is all that is known about it.
+#[test]
+fn unidentified_waystones_are_compared_with_those_of_their_rarity() {
+    let rarity = |rarity: Rarity, unidentified: bool| {
+        let item = Item { rarity, unidentified, ..stone([0; PROP_COUNT]) };
+        QuerySpec::steps(&item, &Settings::default()).remove(0).target.rarity
+    };
+    assert_eq!([Rarity::Normal, Rarity::Magic, Rarity::Rare].map(|r| rarity(r, true)), ["normal", "magic", "rare"]);
+    assert_eq!([Rarity::Normal, Rarity::Magic, Rarity::Rare].map(|r| rarity(r, false)), ["normal", "nonunique", "nonunique"]);
+}
+
 #[test]
 fn wider_query_covers_narrower_one() {
     let s = Settings::default();

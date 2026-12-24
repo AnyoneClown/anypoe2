@@ -175,6 +175,52 @@ fn malformed_headers_are_ignored() {
     assert_eq!(gate.next_allowed(5.0), Next::Now);
 }
 
+/// Whoever is not in a hurry leaves a few requests of the long limits free, so nobody else has to wait for those.
+#[test]
+fn room_in_the_long_limits_saves_the_next_one_from_waiting_for_minutes() {
+    let limits = [10.0, 60.0, 300.0, 21600.0];
+    let (mut gate, mut sent, mut now) = (RateGate::default(), Vec::new(), 0.0);
+    while now < 900.0 {
+        let room = gate.room(now, 300.0, 4).last().unwrap();
+        match gate.next_allowed(now) {
+            Next::At(at) => {
+                assert!(at - now < 61.5, "{at} instead of {now}");
+                now = at;
+            }
+            _ if room > now => now = room,
+            _ => {
+                sent.push(now);
+                let state = limits.map(|p| format!("{}:{p}:0", sent.iter().filter(|t| **t > now - p).count()));
+                ask(&mut gate, now, SEARCH, &state.join(","));
+            }
+        }
+    }
+    assert_eq!(sent.len(), 3 * 21);
+}
+
+#[test]
+fn every_limit_tells_when_it_has_room() {
+    let mut gate = RateGate::default();
+    let room = |gate: &RateGate, now: f64, period: f64| gate.room(now, period, 4).collect::<Vec<_>>();
+    assert_eq!(room(&gate, 5.0, 0.0), [5.0; 4], "nobody knows of a limit yet");
+    const LIMITS: &str = "5:10:60,10:300:60";
+    for (now, states) in [(0.0, "1:10:0,1:300:0"), (6.0, "2:10:0,2:300:0"), (7.0, "3:10:0,6:300:0")] {
+        ask(&mut gate, now, LIMITS, states); // the last time others have made three
+    }
+    assert_eq!(room(&gate, 8.0, 0.0), [8.0, 11.0, 301.0, 307.0]);
+    assert_eq!(room(&gate, 8.0, 300.0), [8.0, 8.0, 301.0, 307.0]);
+    assert_eq!(room(&gate, 8.0, 301.0), [8.0; 4]);
+    // One on its way may be counted at any moment, and a complaint stops everything.
+    gate.on_sent(8.0);
+    assert_eq!(room(&gate, 9.0, 0.0), [11.0, 301.0, 307.0, 308.0]);
+    gate.block(400.0);
+    assert_eq!(room(&gate, 9.0, 0.0), [400.0; 4]);
+    // Less than four cannot be free in this one, so it has to be empty.
+    let mut gate = RateGate::default();
+    ask(&mut gate, 0.0, "3:10:60", "1:10:0");
+    assert_eq!(room(&gate, 1.0, 0.0), [1.0, 11.0, 11.0, 11.0]);
+}
+
 // ---------- several at once ----------
 
 #[test]

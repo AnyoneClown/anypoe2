@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::thread::sleep;
+use trade::Offer;
 
 /// A made-up disk. Every write takes this long, and the first ones fail.
 fn disk(screen: &Screen, slow: Duration, failures: usize) -> Arc<Mutex<Option<Settings>>> {
@@ -112,4 +113,19 @@ fn the_list_is_written_once_and_only_when_it_is_different() {
     close(&mut screen);
     let written = written.lock().unwrap();
     assert!(written.len() == 2 && written[0].contains("First Stone") && !written[1].contains("First Stone"));
+}
+
+#[test]
+fn the_sales_are_not_lost_without_a_question_either() {
+    let mut screen = Screen::new(Settings::default()); // nothing writes them down
+    let offer =
+        |name: &str| Offer { id: name.into(), text: stone(name), amount: 5.0, currency: "chaos".into(), listed_at: None, spot: None };
+    screen.state().show_shop(vec![offer("First Stone")], unix_now() - 60);
+    screen.state().show_shop(Vec::new(), unix_now());
+    let cross = egui::pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
+    screen.click_at(cross);
+    assert!(!screen.is_closed && screen.sees("The list cannot be saved. Click again to lose the data of your shop"));
+    screen.wait();
+    screen.click_at(cross);
+    assert!(screen.is_closed);
 }

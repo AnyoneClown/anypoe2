@@ -107,10 +107,11 @@ fn save(bytes: &[u8], setup: &Setup, path: &Path) -> Result<PathBuf, String> {
     Ok(path.into())
 }
 
-/// Starts the setup. It waits until the program is closed, and starts the new version in the end.
+/// Starts the setup. It waits until the program is closed, and starts the new version in the end. Halfway through nobody
+/// should cancel it.
 pub fn start(setup: &Path) -> Result<(), String> {
     let mut command = Command::new(setup);
-    command.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]);
+    command.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/SP-"]);
     command.spawn().map(drop).map_err(|error| error.to_string())
 }
 

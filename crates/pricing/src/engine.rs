@@ -63,7 +63,7 @@ impl PriceResult {
         let spec = steps.swap_remove(stage.min(steps.len() - 1));
         Self {
             url: search_page_url(&settings.league, &spec.to_json(settings, false)),
-            estimate: estimate(&listings, &own, rates, settings, stage),
+            estimate: estimate(&listings, &own, rates, settings, stage, found_at),
             spec,
             own,
             total,
@@ -77,7 +77,7 @@ impl PriceResult {
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
         if !self.estimate_stack(rates, settings) {
-            self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage);
+            self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage, self.found_at);
         }
     }
 }
@@ -271,7 +271,7 @@ impl Engine {
                 own: job.own.to_vec(),
                 url: search_page_url(&settings.league, &spec.to_json(settings, false)),
                 total,
-                estimate: estimate(&listings, job.own, rates, settings, stage),
+                estimate: estimate(&listings, job.own, rates, settings, stage, found_at),
                 stage,
                 listings,
                 stack: None,
@@ -280,7 +280,7 @@ impl Engine {
         };
         // The equal ones from the strict search are not the cheapest here, so they do not count
         // when it is decided whether enough of the cheapest listings are known.
-        let judge = |suitable: &[Arc<Listing>]| estimate(suitable, job.own, rates, settings, stage);
+        let judge = |suitable: &[Arc<Listing>], found_at: i64| estimate(suitable, job.own, rates, settings, stage, found_at);
         let sample = settings.sample as usize;
 
         let Some(cached) = known else {
@@ -289,14 +289,14 @@ impl Engine {
             // needed.
             for c in wider {
                 let suitable = c.suitable(spec);
-                if judge(&suitable).is_settled(sample) || c.is_complete() {
+                if judge(&suitable, c.found_at).is_settled(sample) || c.is_complete() {
                     return Ok((finish(suitable, None, c.found_at), false));
                 }
             }
             return Err(Some(search()));
         };
         let suitable = cached.suitable(spec);
-        let found = judge(&suitable);
+        let found = judge(&suitable, cached.found_at);
         let more = !cached.left().is_empty();
         let flooded = !one_per_seller && more && is_flooded(&suitable);
         if more && !found.is_settled(sample) && cached.fetched < MAX_FETCHED && !flooded {

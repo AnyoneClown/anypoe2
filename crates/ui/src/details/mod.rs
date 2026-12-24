@@ -45,8 +45,9 @@ impl Details {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
-        header(ui, entry, actions);
-        let Some(result) = &entry.result else { return waiting(ui, entry, actions) };
+        let is_for_sale = state.is_for_sale(entry.id);
+        header(ui, entry, is_for_sale, actions);
+        let Some(result) = &entry.result else { return waiting(ui, entry, is_for_sale, actions) };
         if let Some((_, stack)) = &result.stack {
             return stack::exchanged(ui, entry, result, stack, state, actions);
         }
@@ -129,7 +130,7 @@ impl Details {
     }
 }
 
-fn header(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
+fn header(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action>) {
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
     let mut left = area.left();
     let tile = Rect::from_min_size(area.min, Vec2::splat(HEADER));
@@ -141,10 +142,12 @@ fn header(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
     if entry.item.waystone().is_none() {
         left += HEADER + 10.0;
     }
-    place(ui, pos2(left, area.top()), vec2(area.right() - left, HEADER), Layout::top_down(Align::Min), |ui| title(ui, entry, actions));
+    place(ui, pos2(left, area.top()), vec2(area.right() - left, HEADER), Layout::top_down(Align::Min), |ui| {
+        title(ui, entry, is_for_sale, actions)
+    });
 }
 
-fn title(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
+fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action>) {
     let t = theme();
     let item = &entry.item;
     let mut parts = Vec::new();
@@ -177,14 +180,16 @@ fn title(ui: &mut Ui, entry: &Entry, actions: &mut Vec<Action>) {
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width() - 56.0, 24.0), Sense::hover());
+        let buttons = if is_for_sale { 28.0 } else { 56.0 };
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width() - buttons, 24.0), Sense::hover());
         let name = elided(ui.painter(), &item.name, semibold(16.0), rarity_color(item.rarity), rect.width() - 8.0);
         let cut = name.elided;
         put(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, name);
         if cut {
             ui.interact(rect, ui.id().with("name"), Sense::hover()).on_hover_text(&item.name);
         }
-        if icon_button(ui, Icon::Trash, vec2(26.0, 24.0), "Remove from the list (or middle-click its row)").clicked() {
+        // What is for sale leaves the shop only in the game.
+        if !is_for_sale && icon_button(ui, Icon::Trash, vec2(26.0, 24.0), "Remove from the list (or middle-click its row)").clicked() {
             actions.push(Action::Remove(entry.id));
         }
         if icon_button(ui, Icon::Hide, vec2(26.0, 24.0), "Close the details (or click the row again)").clicked() {

@@ -41,6 +41,8 @@ pub struct Entry {
     outdated: bool,
     pub(super) attempts: usize,
     pub(super) waits: Waits,
+    /// The player has not asked for this one in particular, so it leaves a few searches for the next item they copy.
+    pub(super) can_wait: bool,
     /// What is known while the rest of the answer is on its way, and what it was found with.
     pub(super) so_far: Option<Box<(PriceResult, Conditions)>>,
 }
@@ -61,6 +63,7 @@ impl Entry {
             outdated: false,
             attempts: 0,
             waits: Waits::Nothing,
+            can_wait: false,
             so_far: None,
         }
     }
@@ -89,7 +92,14 @@ impl Entry {
         self.status = Status::Pending;
         self.attempts = 0;
         self.waits = Waits::Nothing;
+        self.can_wait = false;
         self.so_far = None;
+    }
+
+    /// The same together with many others, which the player does not look at one by one.
+    pub(super) fn queue_again(&mut self) {
+        self.queue();
+        self.can_wait = true;
     }
 
     /// Writes a price down, and what it was found with.

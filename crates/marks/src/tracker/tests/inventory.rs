@@ -48,6 +48,74 @@ fn a_taken_waystone_keeps_its_price_for_the_dialog() {
 }
 
 #[test]
+fn everything_priced_in_the_inventory_can_be_added_up() {
+    let (mut state, now) = (state(&["A", "B", "C", "D", "E"]), Instant::now());
+    let mut marks = Marks::default();
+    put(&mut marks, (0, 0), 1);
+    put(&mut marks, (1, 0), 1); // it reads the same
+    marks.put(Container::Inventory, (2, 0), (0, 0), tablet(2));
+    marks.put(Container::Inventory, (3, 0), (0, 0), Known { class: Class::Good, ..waystone(3) });
+    put(&mut marks, (4, 0), 4);
+    store(&mut marks, 0, 5);
+    assert_eq!(marks.inventory(), [1, 1, 2, 4], "neither the stack nor what is in the stash");
+    // It does not matter whether it is open, or whether its prices are hidden.
+    marks.on_keys(ESCAPE);
+    marks.set_hidden(true);
+    assert_eq!(marks.inventory(), [1, 1, 2, 4]);
+    marks.set_hidden(false);
+    marks.on_keys(INVENTORY);
+    click(&mut marks, (4, 0), true, now);
+    assert_eq!(marks.inventory(), [1, 1, 2], "it has been sold or put away");
+    state.remove(2);
+    marks.tidy(&state, now);
+    assert_eq!(marks.inventory(), [1, 1]);
+}
+
+#[test]
+fn what_goes_to_a_tab_of_the_stash_needs_no_price_there() {
+    let (state, now) = (state(&["A", "B", "C", "D"]), Instant::now());
+    let tabs = Tabs::of(&Settings::default());
+    let mut marks = Marks::default();
+    (0..3).for_each(|i| put(&mut marks, (i, 0), i as u64 + 1));
+    let send = |marks: &mut Marks, column: i32| {
+        click(marks, (column, 0), true, now);
+        marks.on_stored(Target::Cell(Container::Inventory, (column, 0)));
+    };
+    // The shop may be open, and it asks for the price.
+    send(&mut marks, 0);
+    assert_eq!(shown(&mut marks, &state, now), [(0, true), (1, false), (2, false)]);
+    marks.put_at(FULL_HD, &tabs, middle(Tab::SHOP, (0, 0)), listed(4));
+    send(&mut marks, 0);
+    assert_eq!(shown(&mut marks, &state, now), [(0, true), (1, false), (2, false)]);
+    // Now it is a tab of the stash. What has no price itself says nothing about the last one.
+    marks.on_keys(ESCAPE);
+    marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (3, 3)), Item::Known(waystone(4)));
+    click(&mut marks, (1, 0), false, now);
+    send(&mut marks, 7);
+    assert_eq!(shown(&mut marks, &state, now), [(1, true), (2, false)]);
+    send(&mut marks, 2);
+    assert_eq!(shown(&mut marks, &state, now), []);
+    assert!(!marks.is_waiting());
+}
+
+#[test]
+fn a_used_stack_loses_its_price() {
+    let (state, now) = (state(&["A", "B"]), Instant::now());
+    let mut marks = Marks::default();
+    put(&mut marks, (0, 0), 1);
+    marks.put(Container::Inventory, (1, 0), (0, 0), Known { class: Class::Good, ..waystone(2) });
+    let press = |marks: &mut Marks, column: i32| marks.on_right_click(Target::Cell(Container::Inventory, (column, 0)), now);
+    // While the inventory is closed, the right button is only a skill.
+    marks.on_keys(INVENTORY);
+    press(&mut marks, 1);
+    marks.on_keys(INVENTORY);
+    assert_eq!(shown(&mut marks, &state, now), [(0, false), (1, false)]);
+    press(&mut marks, 0);
+    press(&mut marks, 1);
+    assert_eq!(shown(&mut marks, &state, now), [(0, false)], "a waystone is not used like this");
+}
+
+#[test]
 fn marks_follow_the_list() {
     let (mut state, now) = (state(&["A", "B"]), Instant::now());
     let mut marks = Marks::default();

@@ -43,6 +43,24 @@ fn the_least_used_address_goes_first() {
 }
 
 #[test]
+fn all_addresses_together_have_room() {
+    let routes = working(true, &["10.0.0.1:80", "10.0.0.2:80"]);
+    let reply = |name: &str| counted("5:10:60,30:300:60", if name == OWN_NAME { "1:10:0,23:300:0" } else { "2:10:0,24:300:0" });
+    assert_eq!(routes.room_at(0, 9), None, "nobody knows of a limit yet");
+    for _ in 0..3 {
+        assert!(search(&routes, &reply).1.is_ok());
+    }
+    let after = |seconds: u32, searches: usize| routes.room_at(seconds, searches).map(|at| (at - Instant::now()).as_secs() + 1);
+    assert_eq!((after(0, 1), after(0, 2), after(300, 2)), (None, Some(301), Some(301)), "one is left at the own connection");
+    // An address that does not work helps nobody.
+    assert!(search(&routes, &|_| answer(403, &[])).1.is_err());
+    assert_eq!(after(0, 1), Some(301));
+    let none = working(false, &["10.0.0.1:80"]);
+    assert!(search(&none, &|_| answer(403, &[])).1.is_err());
+    assert_eq!(none.room_at(0, 1), None);
+}
+
+#[test]
 fn a_limited_address_is_replaced_by_another() {
     let routes = working(true, &["10.0.0.1:80"]);
     let reply = |name: &str| if name == OWN_NAME { answer(429, &[("retry-after", "60")]) } else { answer(200, &[]) };

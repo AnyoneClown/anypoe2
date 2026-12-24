@@ -37,7 +37,8 @@ pub(crate) fn switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
                 note(ui, hint, t.faint);
             }
         });
-        if text.response.interact(Sense::click()).clicked() {
+        // Only the switch itself is a stop of the keyboard.
+        if text.response.interact(Sense::CLICK).clicked() {
             *on = !*on;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| toggle(ui, on));

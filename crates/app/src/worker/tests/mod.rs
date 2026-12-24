@@ -34,6 +34,8 @@ struct Script {
     weaker_in_exalted: bool,
     /// Only this many searches can be sent at once.
     free_searches: Option<usize>,
+    /// The same in the limits for a minute or longer, if they are different, and when they have room again.
+    long_limits: Option<(usize, Instant)>,
     leagues: VecDeque<Result<Vec<String>, TradeError>>,
     /// What was searched for.
     searches: Vec<Value>,
@@ -126,6 +128,11 @@ impl Market for Script {
     }
     fn free_searches(&self) -> usize {
         self.free_searches.unwrap_or(usize::MAX)
+    }
+    fn room_at(&self, seconds: u32, searches: usize) -> Option<Instant> {
+        let short = (self.free_searches(), Instant::now() + Duration::from_secs(10));
+        let (free, more_at) = self.long_limits.filter(|_| seconds >= 60).unwrap_or(short);
+        (free < searches).then_some(more_at)
     }
     fn connect(&mut self, connection: &Connection) {
         self.proxies = connection.proxies.clone();

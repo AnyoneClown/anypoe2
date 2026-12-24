@@ -5,7 +5,7 @@
 pub(super) mod drag;
 mod place;
 
-use super::game::{client_rect, cursor, find_game, game_is_active};
+use super::game::{client_rect, find_game, game_is_active};
 use drag::dragging;
 use place::{dpi_at, panel_width, wanted, Place};
 use settings::Settings;
@@ -168,8 +168,8 @@ pub(super) fn is_visible() -> bool {
     unsafe { IsWindowVisible(panel()) != 0 && IsIconic(panel()) == 0 }
 }
 
-pub(super) fn is_under_cursor() -> bool {
-    let ((x, y), rect) = (cursor(), window_rect());
+pub(super) fn is_at((x, y): (i32, i32)) -> bool {
+    let rect = window_rect();
     (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y)
 }
 

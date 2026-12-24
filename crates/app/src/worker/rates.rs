@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 use trade::{Rates, TradeError};
 
 const RATES_TIME: Duration = Duration::from_secs(3600);
-/// Pauses after failed requests for the rates, in seconds. They grow, because if the format of the
-/// feed ever changes, every attempt downloads several megabytes for nothing.
+/// Pauses after requests for the rates that got no answer, in seconds.
+const OFFLINE_PAUSES: [u64; 4] = [5, 30, 120, 300];
+/// The same after any other failure. They are longer, because if the format of the feed ever changes, every attempt
+/// downloads several megabytes for nothing.
 const RATES_PAUSES: [u64; 4] = [120, 300, 900, 3600];
 
 /// While newer rates are being loaded, the old ones are used: when the new ones come, they correct all
@@ -60,7 +62,9 @@ impl KnownRates {
         if self.league != league {
             return; // those of another league are on their way
         }
-        let old = self.rates.unwrap_or_default();
+        // Those of an earlier run of the program are better than none.
+        let saved = state.rates.filter(|_| state.settings.league == league);
+        let old = self.rates.or(saved).unwrap_or_default();
         let (rates, valid) = match answer {
             Ok(mut rates) => {
                 rates.fill_from(&old);
@@ -71,9 +75,10 @@ impl KnownRates {
                 self.failures = self.failures.max(1);
                 (old, until.saturating_duration_since(now).max(Duration::from_secs(1)))
             }
-            Err(_) => {
+            Err(error) => {
+                let pauses = if matches!(error, TradeError::Temporary(_)) { &OFFLINE_PAUSES } else { &RATES_PAUSES };
                 self.failures += 1;
-                (old, pause(&RATES_PAUSES, self.failures - 1))
+                (old, pause(pauses, self.failures - 1))
             }
         };
         (self.rates, self.refresh_at) = (Some(rates), Some(now + valid));

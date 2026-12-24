@@ -19,7 +19,7 @@ pub enum Update {
     Ready(Release),
     Loading(Release),
     /// The setup is on the disk. It waits for the program to be closed.
-    Loaded(PathBuf),
+    Loaded(Release, PathBuf),
     Failed(Release, String),
 }
 
@@ -40,7 +40,7 @@ impl Shared {
     fn offer_update(&self, release: Release) {
         {
             let mut state = self.lock();
-            if matches!(state.update, Update::Loading(_) | Update::Loaded(_)) || state.update == Update::Ready(release.clone()) {
+            if matches!(state.update, Update::Loading(_) | Update::Loaded(..)) || state.update == Update::Ready(release.clone()) {
                 return;
             }
             state.update = Update::Ready(release);
@@ -60,7 +60,7 @@ impl Shared {
         spawn(move || {
             let loaded = update::download(&setup);
             shared.lock().update = match loaded {
-                Ok(path) => Update::Loaded(path),
+                Ok(path) => Update::Loaded(release, path),
                 Err(why) => Update::Failed(release, why),
             };
             shared.changed();

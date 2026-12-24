@@ -110,6 +110,16 @@ fn a_message_stays_while_it_is_read() {
 }
 
 #[test]
+fn only_what_has_failed_is_a_warning() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.click("Note");
+    assert!(screen.sees("Copied ~b/o 22 chaos"));
+    assert!(!screen.state().notice.as_ref().unwrap().is_warning);
+    screen.state().notify("The clipboard is busy, try again");
+    assert!(screen.state().notice.as_ref().unwrap().is_warning);
+}
+
+#[test]
 fn what_does_not_work_is_told_in_the_settings_too() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.open_settings("Search");

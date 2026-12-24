@@ -4,7 +4,7 @@ use super::wide;
 use marks::Area;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -14,26 +14,39 @@ pub(super) struct Layered {
     window: HWND,
     visible: bool,
     bitmap: Option<Bitmap>,
+    /// Where the window shows this bitmap already, so that only what changes in it has to be handed over.
+    shown: Option<Area>,
 }
 
 impl Layered {
     pub fn new(name: &'static str) -> Self {
-        Self { name, window: null_mut(), visible: false, bitmap: None }
+        Self { name, window: null_mut(), visible: false, bitmap: None, shown: None }
     }
 
     /// Gives the window its picture, place and size in one step. `draw` gets the pixels row by row.
     /// Returns whether Windows has done everything it was asked for.
     pub fn paint(&mut self, area: Area, draw: impl FnOnce(&mut [u32])) -> bool {
+        self.repaint(area, |pixels| {
+            draw(pixels);
+            None
+        })
+    }
+
+    /// The same when `draw` may change only a part of the picture, and tells which. While the size is the same and
+    /// nothing has failed, it finds what it has drawn the last time.
+    pub fn repaint(&mut self, area: Area, draw: impl FnOnce(&mut [u32]) -> Option<Area>) -> bool {
         if self.window.is_null() {
             self.window = unsafe { create_window(self.name) };
         }
         let size = (area.width, area.height);
         if self.bitmap.as_ref().is_none_or(|bitmap| bitmap.size != size) {
-            self.bitmap = Bitmap::new(size);
+            (self.bitmap, self.shown) = (Bitmap::new(size), None);
         }
         let Some(bitmap) = &mut self.bitmap else { return false };
-        draw(bitmap.pixels());
-        bitmap.show_in(self.window, area)
+        let changed = draw(bitmap.pixels()).filter(|_| self.shown == Some(area));
+        let is_done = bitmap.show_in(self.window, area, changed);
+        self.shown = is_done.then_some(area);
+        is_done
     }
 
     /// Shows the window right below another one, or above everything with `HWND_TOPMOST`. Returns
@@ -106,11 +119,25 @@ impl Bitmap {
         }
     }
 
-    fn show_in(&self, window: HWND, area: Area) -> bool {
+    /// `changed` is the only part that is not in the window yet, if it has the rest of this picture in the same place.
+    fn show_in(&self, window: HWND, area: Area, changed: Option<Area>) -> bool {
         let place = POINT { x: area.left, y: area.top };
         let size = SIZE { cx: self.size.0, cy: self.size.1 };
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        unsafe { UpdateLayeredWindow(window, null_mut(), &place, &size, self.dc, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA) != 0 }
+        let changed = changed.map(|Area { left, top, width, height }| RECT { left, top, right: left + width, bottom: top + height });
+        let news = UPDATELAYEREDWINDOWINFO {
+            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            pptDst: &place,
+            psize: &size,
+            hdcSrc: self.dc,
+            pptSrc: &POINT { x: 0, y: 0 },
+            pblend: &blend,
+            // A part is of no use in a window that has got another size. Then this fails, and the next time it gets everything.
+            dwFlags: if changed.is_some() { ULW_ALPHA | ULW_EX_NORESIZE } else { ULW_ALPHA },
+            prcDirty: changed.as_ref().map_or(null(), |changed| changed),
+            ..Default::default()
+        };
+        unsafe { UpdateLayeredWindowIndirect(window, &news) != 0 }
     }
 }
 
@@ -134,16 +161,38 @@ mod tests {
         let window = unsafe { create_window("Waystone Pricer test") };
         let area = Area { left: 10, top: 20, width: 30, height: 40 };
         let mut bitmap = Bitmap::new((30, 40)).unwrap();
-        for color in [0xff102030, 0] {
+        let part = Area { left: 5, top: 6, width: 7, height: 8 };
+        for (color, changed) in [(0xff102030, None), (0, Some(part)), (0xff102030, Some(Area { left: 0, top: 0, ..area }))] {
             assert_eq!(bitmap.pixels().len(), 30 * 40);
             bitmap.pixels().fill(color);
             assert!(bitmap.pixels().iter().all(|pixel| *pixel == color));
-            assert!(bitmap.show_in(window, area));
+            assert!(bitmap.show_in(window, area, changed));
         }
         let mut place = unsafe { zeroed() };
         unsafe { GetWindowRect(window, &mut place) };
         assert_eq!((place.left, place.top, place.right, place.bottom), (10, 20, 40, 60));
         unsafe { DestroyWindow(window) };
         assert!(Bitmap::new((0, 40)).is_none());
+    }
+
+    #[test]
+    fn a_window_that_is_not_as_expected_gets_everything_again() {
+        let area = Area { left: 10, top: 20, width: 30, height: 40 };
+        let part = Area { left: 5, top: 6, width: 7, height: 8 };
+        let mut layered = Layered::new("Waystone Pricer test");
+        assert!(layered.repaint(area, |_| Some(part)), "a new window gets everything, whatever is told");
+        assert!(layered.repaint(area, |_| Some(part)));
+        // Windows takes a part only for a window that still has its size, so this tells whether it was a part.
+        let resize = |layered: &Layered| unsafe {
+            SetWindowPos(layered.window, null_mut(), 0, 0, 50, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        };
+        resize(&layered);
+        assert!(!layered.repaint(area, |_| Some(part)));
+        assert!(layered.repaint(area, |_| Some(part)), "after a failure");
+        resize(&layered);
+        assert!(layered.repaint(Area { left: 50, ..area }, |_| Some(part)), "in another place");
+        resize(&layered);
+        assert!(layered.repaint(Area { height: 60, ..area }, |_| Some(part)), "in another size");
+        unsafe { DestroyWindow(layered.window) };
     }
 }

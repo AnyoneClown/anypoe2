@@ -343,3 +343,69 @@ fn half_of_an_answer_follows_the_settings_and_replaces_no_price() {
     assert!(w.market.errors.is_empty() && shared.lock().entries[0].is_outdated());
     assert_eq!(shared.lock().entries[0].priced_at, before);
 }
+
+#[test]
+fn a_press_during_a_long_pause_is_tried_at_once() {
+    let failure = TradeError::Temporary("no connection".into());
+    let mut w = worker(vec![failure; RETRY_PAUSES.len() + 1], &[]);
+    tiers(1..3).iter().for_each(|stone| assert!(w.shared.lock().add(stone)));
+    let pause = |w: &mut Worker<Script>| (w.drain().unwrap() - Instant::now()).as_secs() + 1;
+    for expected in RETRY_PAUSES {
+        w.stop_waiting();
+        assert_eq!(pause(&mut w), expected);
+    }
+    // The connection may be back, and the player knows that better.
+    assert!(w.shared.lock().add(&text("New")));
+    assert_eq!((pause(&mut w), w.market.searches.len()), (RETRY_PAUSES[0], RETRY_PAUSES.len()));
+    // It is not, so nothing more is tried until the next press.
+    w.stop_waiting();
+    assert_eq!((pause(&mut w), w.market.searches.len()), (60, RETRY_PAUSES.len() + 1));
+}
+
+/// Everything in a long list is asked for again, and the player goes on looting.
+#[test]
+fn what_is_priced_again_leaves_searches_for_the_next_item() {
+    let mut w = worker(vec![], &["first"]);
+    w.drain();
+    let stones = tiers(1..5);
+    stones.iter().for_each(|stone| assert!(w.shared.lock().add(stone)));
+    w.shared.lock().entries[..4].iter_mut().for_each(|e| e.status = Status::Failed("no connection".into()));
+    w.shared.lock().reprice();
+    let done = |w: &Worker<Script>| w.statuses().iter().filter(|s| **s == Status::Done).count();
+    let until = Instant::now() + Duration::from_secs(200);
+    w.market.long_limits = Some((3, until));
+    assert_eq!((w.drain(), done(&w)), (Some(until), 1));
+    assert_eq!(w.shared.lock().waiting_until, Some(until), "the panel counts down");
+    let revision = w.shared.revision();
+    assert_eq!((w.drain(), w.shared.revision()), (Some(until), revision));
+
+    // What the player copies now does not have to wait, and neither does what they press the key on again.
+    for (stone, priced) in [(&text("New").replace("15", "16"), 2), (&stones[1], 3)] {
+        assert!(w.shared.lock().add(stone));
+        assert_eq!((w.drain(), done(&w)), (Some(until), priced));
+    }
+    // In the shortest limit there is room again in a few seconds, so nothing is left free there.
+    (w.market.free_searches, w.market.long_limits) = (Some(1), Some((4, until)));
+    w.stop_waiting();
+    assert_eq!((w.drain(), done(&w)), (None, 6));
+}
+
+#[test]
+fn an_answer_is_shown_once_however_many_wait() {
+    let mut w = worker(vec![], &["first"]);
+    w.drain();
+    tiers(1..15).iter().for_each(|stone| assert!(w.shared.lock().add(stone)));
+    let answers = hold(&mut w);
+    w.drain();
+    let (told, shown) = std::sync::mpsc::channel();
+    w.shared.watch(move || told.send(()).unwrap());
+    while !answers.borrow().is_empty() {
+        let answer = answers.borrow_mut().remove(0);
+        answer();
+        w.drain();
+        assert_eq!(shown.try_iter().count(), 1);
+    }
+    assert!(w.statuses().iter().all(|s| *s == Status::Done));
+    w.drain();
+    assert_eq!(shown.try_iter().count(), 0, "nothing has changed since then");
+}

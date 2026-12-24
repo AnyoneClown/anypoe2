@@ -115,3 +115,54 @@ fn what_changes_behind_the_page_stays_changed() {
     screen.click("Save");
     assert_eq!(screen.state().settings, expected);
 }
+
+#[test]
+fn a_click_on_the_number_beside_a_slider_changes_nothing() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Pricing");
+    let number = screen.find("5");
+    screen.click_at(number);
+    assert_eq!(screen.app.settings.as_ref().unwrap().draft.sample, 5);
+    // The track ends to the left of it, and a click there gives the most.
+    screen.click_at(number - vec2(72.0, 0.0));
+    assert_eq!(screen.app.settings.as_ref().unwrap().draft.sample, 10);
+}
+
+#[test]
+fn the_settings_open_where_they_were_left() {
+    let mut screen = Screen::new(Settings::default());
+    for button in ["Save", "Cancel"] {
+        screen.open_settings("Panel");
+        screen.click(button);
+        screen.app.apply(&screen.context.clone(), Action::OpenSettings);
+        screen.wait();
+        assert!(screen.sees("Look"));
+        screen.click("Search");
+        screen.click(button);
+    }
+}
+
+#[test]
+fn every_switch_is_one_stop_of_the_keyboard() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Pricing");
+    // Before the first stop comes the last one: the switch at the end of the page, and before it the slider.
+    let back = Modifiers { shift: true, ..Default::default() };
+    screen.key(Key::Tab, Modifiers::NONE);
+    screen.key(Key::Tab, back);
+    screen.key(Key::Space, Modifiers::NONE);
+    screen.key(Key::Tab, back);
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    let draft = &screen.app.settings.as_ref().unwrap().draft;
+    assert_eq!((draft.skip_bait, draft.sample), (false, 6));
+}
+
+#[test]
+fn the_version_and_the_guide_are_in_the_settings() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Search");
+    assert!(screen.sees(concat!("Version ", env!("CARGO_PKG_VERSION"))));
+    screen.asked();
+    screen.click("Guide");
+    assert_eq!(screen.asked(), ["open https://github.com/AnyoneClown/anypoe2/blob/main/docs/guide.md"]);
+}

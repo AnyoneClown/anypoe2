@@ -17,17 +17,19 @@ Everything the program does, for players. The [README](../README.md) shows it in
 
 Take `waystone-pricer-setup.exe` from the [latest release](https://github.com/AnyoneClown/anypoe2/releases/latest) and start it. It installs the program for you only, so Windows does not ask for administrator rights. The setup is not signed, so Windows may say that it does not know it: **More info**, then **Run anyway**.
 
-When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
+When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If the update fails, the version you have comes back and says so. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
 
 `waystone-pricer.exe` in the release is the program alone: it works from any folder, but does not update itself.
 
 ## Pricing items
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
-2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings.
+2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings. When a league ends while the program is open, it goes on in the current one within an hour.
 3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
+
+**Ctrl+Shift+E** tells what the waystones and tablets you have priced in your inventory are [worth together](#the-whole-inventory).
 
 **Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. A hidden panel stays hidden: the next **Ctrl+Q** brings back only the prices, and a second one on the same item brings back the panel too. Hotkeys only work while the game is the active window, and all of them can be changed.
 
@@ -39,6 +41,7 @@ If the game runs as administrator, start this program as administrator too.
 
 - Click an item to see its details. They stay open for the items that follow, until you close them. Middle-click removes an item; **Undo** at the bottom of the panel brings it back.
 - New items go on top, and nothing else in the list moves by itself. **Sort** puts waystones of the same tier and tablets of the same type together, the dearest first.
+- The row of a tablet begins with the modifiers [players pay for](#what-matters-on-a-tablet). Point at a line that is cut to read all of it.
 - The buttons at the top choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for items whose search has failed.
 - In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search again** applies them to this item only, and every limit that is on must then be met.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
@@ -61,9 +64,15 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 | with a red triangle | the item has a modifier you have marked as dangerous |
 | grey, `…` | still being searched for |
 | red, `?` | no price was found |
-| green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog |
+| green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog. If you send it to a tab of the stash where you have priced something, the price goes away at once, unless you sell from there |
 
 Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied. [Currency](#currency-omens-and-runes) gets a card of its own there.
+
+### The whole inventory
+
+Press **Ctrl+Shift+E** anywhere in the game, and a card beside the cursor adds up your inventory: what all of it is worth, how much of that the waystones make up and how much the tablets, and whether some of them still wait for a price, have none or have only a guess. If some prices are still on their way, the sum grows as they come. The card goes away by itself.
+
+It counts what you have priced there with **Ctrl+Q**, because the program [cannot look into the inventory](#limitations) by itself. So go over the items first, one press for each, and there is no need to wait for the prices. An item does not count any more when you have clicked it while its price was shown, to sell it or to put it away, and stacks of currency never do. The key only adds up the prices that are known and takes no searches; **Reprice** in the panel looks for newer ones. After a restart of the program or the game press **Ctrl+Q** on the items again: those whose prices are still fresh have them at once.
 
 ### Tabs of the stash
 
@@ -90,7 +99,7 @@ If the two ever get out of step, Escape closes both. With a controller everythin
 
 What is traded in the currency exchange of the game is priced as well: currency, omens, runes, soul cores, essences, uncut gems, fragments and more, over 600 things. Press **Ctrl+Q** on a stack, and a card beside the cursor tells what all of it is worth, what one is worth, how sure that is and which currency brings you the most, if it makes a difference. It stays while the cursor is on the stack, for up to 20 seconds.
 
-After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items). The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. It goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it. A price that may be wrong is not kept, so press the key again when you come back.
+After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items), and goes away when you use the stack with a right click. The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. It goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it, or when the window of the game moves or changes its size. A price that may be wrong is not kept, so press the key again when you come back.
 
 <img src="currency.png" width="300" alt="The details of a stack of omens in the panel: its price, and what every currency brings for it">
 
@@ -107,11 +116,15 @@ The label at the top of the panel opens your shop. Write your account on the **S
 | Word | Meaning |
 | --- | --- |
 | Too cheap | you ask less than 70% of the suggested price |
-| Too dear | you ask more than 140% of it |
+| Too dear | you ask more than 140% of it, and of what the cheapest seller asks |
 | Not sold for 4 days | the price is right, but nobody has bought it for three days or longer |
-| Hard to compare | there are too few similar listings to tell |
+| Hard to compare | there are too few similar listings to tell, or their prices differ too much |
 
-Click a row to open the similar listings on the trade site. Checking takes only the searches that your list does not need, about five items a minute: a shop with a hundred of them takes some twenty minutes. You can go on pricing in the meantime.
+The number at the top tells how many of them need another price. Point at a row to see its modifiers, or click it for the same details as in the list: **Note** copies the suggested price, and **Trade** opens the similar listings on the trade site. Another click on the row closes them.
+
+Checking takes only the searches that your list does not need: ten items take about a minute, and a shop with a hundred of them takes some twenty minutes, because trade allows only so many searches in five minutes. You can go on pricing in the meantime.
+
+In the game, press the hotkey on one item of a tab of your shop. Everything else in this tab that is too cheap or too dear gets a frame with its new price too, so you can go through the tab and change them. A frame goes away when you confirm the new price with Enter or take the item out. This works for an hour after a check, because later things may lie somewhere else. If no other frames appear, nothing in the tab needs another price, two of your tabs have the same name, or you have moved the item since the check.
 
 **Sales** collects what was for sale at one check and is gone at the next one. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
 
@@ -142,14 +155,18 @@ Logins and links are kept as plain text in `settings.json`. Do not share this fi
 
 The program looks on the trade site for items that are not worse than yours in anything that counts. This matters: with a few percent less there are often thousands of far cheaper ones.
 
-- **Waystones** are compared with those of the same tier by their notable properties. Waystone Drop Chance is not compared until you turn it on with its button at the top.
+- **Waystones** are compared with those of the same tier by their notable properties. Waystone Drop Chance is not compared until you turn it on with its button at the top. One that is not identified is compared with others of its rarity.
 - **Tablets** are compared with those of the same type that have the [modifiers players pay for](#what-matters-on-a-tablet), with values that are not worse, and as many uses left. The other modifiers do not change the price, and a search for all of them finds hardly anything. Less is better for some values, such as a cost. A unique tablet is compared only with the same one, and one that is not identified with others of its type and rarity.
 
 If fewer than three sellers have such items, weaker ones are accepted: first with at least 90% of every value, then 75%, then 60%. With a tablet, what only adds to its price goes first: one of these modifiers may be missing, then all of them, and only then the values are lowered to 75%. The details say this as **With 2 of 3 modifiers**. The key modifiers are never missing, because the cheapest tablets are the ones without them.
 
 The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
-The suggested price is the middle of the five cheapest listings, one for each seller. When an item that is not worse than yours could be bought with one click for two days or longer and nobody has done it, nobody pays that much: the suggested price is then a tenth below it, and the details say **Sells slowly**. One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher.
+The suggested price is the middle of the five cheapest listings, one for each seller.
+
+When an item that is not worse than yours could be bought with one click for two days or longer and nobody has done it, nobody pays that much: the suggested price is then a tenth below it, and the details say **Sells slowly**. A tenth of a few Exalted Orbs is less than one, so there the price goes down by a whole orb only if most of those who ask the same have waited that long. Otherwise it stays.
+
+One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher. What anybody could have bought for two days is not bait: the price follows it. But something may be wrong with it that is not compared, so the price is then a rough guess.
 
 ### How sure it is
 
@@ -157,7 +174,7 @@ The suggested price is the middle of the five cheapest listings, one for each se
 | --- | --- |
 | three, green | enough sellers of items that are not worse, with close prices |
 | two, yellow | the prices differ, or the items compared are a little weaker |
-| one, red | few listings, very different prices or much weaker items: check it yourself with **Trade** |
+| one, red | few listings, very different prices, much weaker items, or a far cheaper one that nobody buys: check it yourself with **Trade** |
 
 ### What matters on a tablet
 
@@ -185,16 +202,18 @@ This is what players wanted in December 2026: the prices on trade were compared 
 | Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker items are accepted and how weak, comparing 8-modifier waystones and corrupted items only with their own kind, comparing the uses of tablets, the values too small to matter, the modifiers you have marked |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
 | Panel | three themes, size, opacity, compact list, prices over the items and the kinds of your stash tabs |
-| Hotkeys | add an item, show or hide, open the trade site, clear the list, restoring the clipboard |
+| Hotkeys | add an item, the total of the inventory, show or hide, open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
-They are stored in `settings.json` next to the program.
+They are stored in `settings.json` next to the program. If this file or `list.json` is damaged, the program starts without it, says so and keeps it as `settings.damaged.json` or `list.damaged.json`. At the top of every tab are the version of the program and a link to this guide.
+
+If there is a mistake in the program itself, `error.log` next to it tells when it was and where in the code, and nothing about you or your items. Please send it when you report the problem.
 
 ## Limitations
 
 - For waystones and tablets these are the prices people **ask**, not the prices they were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
-- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
+- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
-- There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press.
+- There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press. That is why the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

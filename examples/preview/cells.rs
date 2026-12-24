@@ -4,8 +4,10 @@
 use super::save;
 use app::State;
 use eframe::egui::ColorImage;
-use marks::{Area, Card, Container, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Tab, Tabs, Tip, Tone, Worth};
-use paint::{draw_card, draw_loose, draw_stamps, draw_tip, Picture};
+use marks::{
+    Area, Card, Container, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Sum, Tab, Tabs, Tip, Tone, Total, Worth,
+};
+use paint::{draw_card, draw_loose, draw_stamps, draw_tip, draw_total, Picture};
 use settings::{StashTab, ThemeName};
 use std::time::Instant;
 
@@ -91,7 +93,57 @@ fn resized(image: &ColorImage, width: i32, height: i32) -> Vec<u32> {
     (0..width * height).map(pixel).collect()
 }
 
-/// What stands beside the cursor: the card of a stack in every state, and the plate for everything else.
+/// The sum of the inventory while its prices come, when some are missing, and when all of them are there.
+fn totals() -> [Total; 4] {
+    let worth = |amount: &str, currency: &str| Worth { amount: amount.into(), currency: currency.into() };
+    let priced = |amount, currency| Headline::Worth(worth(amount, currency));
+    let sum = |what: &str, worth| Sum { what: what.into(), worth };
+    let total = |headline, same, waystones, tablets, tone, state: &str, note: &str| Total {
+        headline,
+        same,
+        waystones,
+        tablets,
+        waiting: 0,
+        state: state.into(),
+        tone,
+        note: note.into(),
+    };
+    let (stones, tablets) = (sum("12 waystones", priced("1.93", "divine")), sum("5 tablets", priced("270", "exalted")));
+    let without = "2 without a price";
+    [
+        total(
+            Headline::Waiting,
+            None,
+            sum("3 waystones", Headline::Waiting),
+            sum("No tablets", Headline::Words("")),
+            Tone::Waiting,
+            "3 still to come",
+            "",
+        ),
+        total(
+            priced("240", "exalted"),
+            Some(worth("0.82", "divine")),
+            sum("12 waystones", priced("240", "exalted")),
+            sum("2 tablets", Headline::Words("?")),
+            Tone::Waiting,
+            "4 still to come",
+            without,
+        ),
+        total(
+            priced("2.85", "divine"),
+            Some(worth("838", "exalted")),
+            stones.clone(),
+            tablets.clone(),
+            Tone::Unsure,
+            without,
+            "3 are guesses",
+        ),
+        total(priced("2.85", "divine"), Some(worth("838", "exalted")), stones, tablets, Tone::Sure, "All are priced", "1 is a guess"),
+    ]
+}
+
+/// What stands beside the cursor: the card of a stack in every state, that of the inventory, and the plate for everything
+/// else.
 pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
     let worth = |amount: &str, currency: &str| Worth { amount: amount.into(), currency: currency.into() };
     let card = |name, trade, headline, detail, bars, state: &str, note| Card {
@@ -138,15 +190,18 @@ pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
     let label = |amount: &str, currency: &str, tone| Label { amount: amount.into(), currency: currency.into(), tone, ..Label::default() };
     let labels = [label("1", "divine", Tone::Sure), label("~12", "exalted", Tone::Unsure), label("Nothing copied", "", Tone::Unsure)];
     let cards = cards.iter().map(|card| draw_card(card, height, theme));
+    let totals = totals();
+    let cards = cards.chain(totals.iter().map(|total| draw_total(total, height, theme)));
     let mut pictures: Vec<Picture> = cards.chain(labels.iter().map(|label| draw_tip(label, height / 36, theme))).collect();
 
     // Two columns over something that is neither black nor plain.
+    let third = pictures.split_off(8);
     let second = pictures.split_off(4);
-    let columns = [pictures, second];
+    let columns = [pictures, second, third];
     let gap = height / 90;
     let wide = columns.iter().flatten().map(|p| p.width).max().unwrap() + gap;
     let high = columns.iter().map(|c| c.iter().map(|p| p.height + gap).sum::<i32>()).max().unwrap() + gap;
-    let width = 2 * wide + gap;
+    let width = columns.len() as i32 * wide + gap;
     let mut bytes: Vec<u8> = (0..width * high)
         .flat_map(|i| {
             let (x, y) = ((i % width) as f32 / 37.0, (i / width) as f32 / 23.0);
@@ -185,19 +240,19 @@ pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
     for (i, entry) in state.entries.iter().enumerate() {
         marks.answer_at(game, &Tabs::default(), at(i), Item::Known(Known::of(entry)));
     }
-    let (whole, stamps) = marks.loose_stamps(state, game);
-    let mut prices =
-        Picture { width: whole.width, height: whole.height, margin: 0, pixels: vec![0; (whole.width * whole.height) as usize] };
-    draw_loose(&mut prices.pixels, whole.width, &stamps, state.settings.theme);
+    let (area, stamps) = marks.loose_stamps(state, game);
+    let mut prices = Picture { width: area.width, height: area.height, margin: 0, pixels: vec![0; (area.width * area.height) as usize] };
+    draw_loose(&mut prices.pixels, area.width, &stamps, state.settings.theme);
 
-    let width = whole.width;
+    // Where the content of the tab begins, and how wide it is.
+    let (start, width) = ((186.7 * unit).round() as i32, (985.0 * unit).round() as i32);
     let shown = (470.0 * unit) as i32;
     let mut colors = vec![[0x17u8, 0x13, 0x11]; (width * shown) as usize];
     let side = (78.0 * unit) as i32;
     for (x, y) in &places {
         for (dx, dy) in (0..side).flat_map(|dy| (0..side).map(move |dx| (dx, dy))) {
             let is_edge = dx == 0 || dy == 0 || dx == side - 1 || dy == side - 1;
-            let at = (y - whole.top - side / 2 + dy) * width + x - side / 2 + dx;
+            let at = (y - start - side / 2 + dy) * width + x - side / 2 + dx;
             colors[at as usize] = if is_edge { [0x3a, 0x30, 0x27] } else { [0x0c, 0x0a, 0x09] };
         }
     }
@@ -219,14 +274,14 @@ pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
     for ((x, y), name) in priced.iter().copied().chain(others) {
         let Some(image) = pictures::picture(name) else { continue };
         let item = Picture { width: side, height: side, margin: 0, pixels: resized(&image, side, side) };
-        put(&item, x - side / 2, y - side / 2 - whole.top);
+        put(&item, x - side / 2, y - side / 2 - start);
     }
-    put(&prices, 0, 0);
+    put(&prices, area.left, area.top - start);
     let mut tip = Tip::price(at(1), state.entries[1].id, true, Instant::now());
     if let Some(Hint::Card(card)) = tip.hint(state, Instant::now()) {
         let picture = draw_card(&card, height, state.settings.theme);
         let gap = height / 45 - picture.margin;
-        put(&picture, tip.point.0 + gap, tip.point.1 + gap - whole.top);
+        put(&picture, tip.point.0 + gap, tip.point.1 + gap - start);
     }
     let bytes: Vec<u8> = colors.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect();
     save(output, width as u32, shown as u32, &bytes);

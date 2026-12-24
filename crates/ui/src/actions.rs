@@ -1,19 +1,20 @@
 //! Everything the panel can be asked to do, and how it is done.
 
-use super::{App, Guarded, NOTICE_TIME, SAME_PLACE};
-use app::{count, Update};
+use super::{App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
+use app::{count, State, Update};
 use eframe::egui;
 use item::{Limits, Measure};
 use settings::Settings;
 use std::path::PathBuf;
 use std::time::Duration;
+use update::Release;
 
-/// Two clicks on the cross closer to each other than this, in seconds, are one hasty click.
+/// Two clicks on the cross or on `Remove all` closer to each other than this, in seconds, are one hasty click.
 const HASTY: f64 = 0.6;
 
 /// Drawing only reads the state and collects these. They are carried out afterwards.
 pub(super) enum Action {
-    /// Shows the details of this item.
+    /// Shows the details of this item: of a ware when the shop is open, otherwise of one in the list.
     Pick(u64),
     CloseDetails,
     Remove(u64),
@@ -32,6 +33,8 @@ pub(super) enum Action {
     Arrange,
     AddProxies(Vec<String>),
     RemoveProxies(Vec<String>),
+    /// Asks first.
+    RemoveAllProxies,
     UseOwnConnection(bool),
     CheckProxies,
     Open(String),
@@ -39,14 +42,17 @@ pub(super) enum Action {
     /// Load the newer version.
     Update,
     /// It is here: start its setup and close the program.
-    Install(PathBuf),
+    Install(Release, PathBuf),
     OpenShop,
     CloseShop,
     /// Look at what the player has for sale.
     CheckShop,
     /// This listing, gone at this check, was not sold.
     ForgetSale(String, i64),
+    /// Where they were left.
     OpenSettings,
+    /// Opens the settings where the account is written.
+    EnterAccount,
     /// Shows the panel as it would look with these settings.
     Preview(Box<Settings>),
     CloseSettings {
@@ -59,6 +65,15 @@ pub(super) enum Action {
     EndDrag,
 }
 
+/// What is lost when the list cannot be saved, if there is anything.
+fn at_stake(state: &State) -> Option<String> {
+    if !state.entries.is_empty() {
+        return Some(count(&state.entries));
+    }
+    let is_empty = state.shop.wares.is_empty() && state.shop.sales.is_empty();
+    (!is_empty).then(|| "the data of your shop".into())
+}
+
 impl App {
     pub(super) fn apply(&mut self, context: &egui::Context, action: Action) {
         // After these the next click at the same place does something else.
@@ -67,12 +82,14 @@ impl App {
             | Action::CloseDetails
             | Action::Remove(_)
             | Action::RemoveProxies(_)
+            | Action::RemoveAllProxies
             | Action::ToggleWarning(_)
             | Action::ToggleModifier(..)
             | Action::ForgetModifier(_)
             | Action::OpenShop
             | Action::CloseShop
-            | Action::ForgetSale(..) => self.guard_second_click(context, SAME_PLACE),
+            | Action::ForgetSale(..)
+            | Action::CloseProgram => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
             Action::CloseSettings { save: true } => self.guard_second_click(context, f32::INFINITY),
             Action::CloseSettings { save: false } => self.guard_second_click(context, SAME_PLACE),
@@ -87,24 +104,26 @@ impl App {
                 let now = context.input(|i| i.time);
                 let mut state = self.shared.lock();
                 let asked = self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64());
-                if is_saved || state.entries.is_empty() || asked.is_some_and(|time| time >= HASTY) {
-                    return context.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                let what = at_stake(&state).filter(|_| !is_saved && asked.is_none_or(|time| time < HASTY));
+                let Some(what) = what else { return context.send_viewport_cmd(egui::ViewportCommand::Close) };
                 if asked.is_some() {
                     return; // a double click is not an answer to what has only just been written
                 }
                 self.close_asked = Some(now);
-                let what = count(&state.entries);
                 state.notify(format!("The list cannot be saved. Click again to lose {what}"));
             }
             Action::Update => self.shared.load_update(),
-            Action::Install(setup) => {
+            Action::Install(release, setup) => {
                 self.shared.lock().update = Update::None; // once is enough
-                let _ = (self.shared.save_settings(), self.shared.save_list());
-                if self.desktop().start_setup(&setup) {
+                let _ = self.shared.save_settings();
+                let why = if self.shared.save_list().is_err() && at_stake(&self.shared.lock()).is_some() {
+                    "the list cannot be saved"
+                } else if self.desktop().start_setup(&setup) {
                     return context.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                self.shared.lock().notify("The setup of the new version could not be started");
+                } else {
+                    "the setup could not be started"
+                };
+                self.shared.lock().update = Update::Failed(release, why.into());
             }
             Action::BeginDrag => return self.desktop().begin_drag(),
             Action::Drag => {
@@ -122,7 +141,12 @@ impl App {
             }
             Action::CopyNote(text) => {
                 let done = self.desktop().copy(&text);
-                self.shared.lock().notify(if done { format!("Copied {text}") } else { "The clipboard is busy, try again".into() });
+                let mut state = self.shared.lock();
+                if done {
+                    state.tell(format!("Copied {text}"))
+                } else {
+                    state.notify("The clipboard is busy, try again")
+                }
             }
             Action::Paste => {
                 let text = self.desktop().copied(Duration::from_millis(100));
@@ -134,11 +158,16 @@ impl App {
                 }
             }
             Action::OpenSettings => {
-                self.open_settings(0);
+                self.open_settings(self.settings_tab);
                 self.desktop().set_editing(true);
+            }
+            Action::EnterAccount => {
+                self.settings_tab = 0;
+                return self.apply(context, Action::OpenSettings);
             }
             Action::Preview(settings) => self.desktop().apply_settings(&settings),
             Action::CloseSettings { save } => {
+                self.settings_tab = self.settings.as_ref().map_or(self.settings_tab, SettingsPage::tab);
                 match self.settings.take().filter(|_| save) {
                     Some(page) => self.change_settings(|s| *s = page.merged(s)),
                     None => {
@@ -155,7 +184,7 @@ impl App {
                 }
             }),
             Action::ToggleModifier(id, measure) => {
-                let item = self.shared.lock().entries.iter().find(|entry| entry.id == id).map(|entry| entry.item.clone());
+                let item = self.shared.lock().find(id).map(|entry| entry.item.clone());
                 if let Some(item) = item {
                     self.change_settings(|s| s.toggle_modifier(&item, measure));
                 }
@@ -174,13 +203,34 @@ impl App {
                 s.proxies.retain(|p| !gone.contains(p));
                 s.own_connection |= s.proxies.is_empty();
             }),
+            Action::RemoveAllProxies => {
+                let now = context.input(|i| i.time);
+                match self.removal_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64()) {
+                    Some(time) if time < HASTY => return, // it is still the first click
+                    Some(_) => {
+                        self.removal_asked = None;
+                        self.change_settings(|s| (s.proxies, s.own_connection) = (Vec::new(), true));
+                        self.shared.lock().notice = None; // it has been answered
+                    }
+                    None => {
+                        self.removal_asked = Some(now);
+                        self.shared.lock().notify("Click again to remove all the proxies and their passwords");
+                    }
+                }
+            }
             Action::UseOwnConnection(on) => self.change_settings(|s| s.own_connection = on),
             Action::CheckProxies => self.shared.lock().check_proxies(),
-            Action::Pick(id) => {
-                self.shared.lock().pick(id);
-                self.shared.show_details(true);
-            }
-            Action::CloseDetails => self.shared.show_details(false),
+            Action::Pick(id) => match &mut self.shop {
+                Some(shop) => shop.pick(Some(id)),
+                None => {
+                    self.shared.lock().pick(id);
+                    self.shared.show_details(true);
+                }
+            },
+            Action::CloseDetails => match &mut self.shop {
+                Some(shop) => shop.pick(None),
+                None => self.shared.show_details(false),
+            },
             Action::Remove(id) => self.shared.lock().remove(id),
             Action::Search(id, custom) => self.shared.lock().search_again(id, custom),
             Action::Reprice => self.shared.lock().reprice(),

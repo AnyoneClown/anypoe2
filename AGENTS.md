@@ -62,9 +62,12 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | where a price is shown in the game, which tab is open, and which press got which answer | `marks/src/` |
 | how that looks | `paint/src/stamps.rs` |
 | the card of a stack beside the cursor | what it says: `marks/src/card.rs`; how it looks: `paint/src/card.rs` |
+| the card with the total of the inventory | what it says: `marks/src/total.rs`; how it looks: `paint/src/card.rs` |
 | the prices in the tab of the currency, whose cells are not known | `marks/src/tracker/loose.rs` |
+| the new prices over a whole tab of the shop | `marks/src/tracker/shop.rs` |
 | what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
 | copying an item, the windows | `win/src/` |
+| what a mistake in the program leaves in `error.log` | `src/crash.rs` |
 
 ## Several at the same time
 
@@ -102,7 +105,7 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 - **Nothing that may wait runs while the state is locked**: no function of `win`, no request, no file. `must_be_unlocked` tells when it does. The state may be locked first and the addresses in `net` after it, never the other way round.
 - **Drawing changes nothing.** The panel reads the state and collects `Action`s, which are carried out when it is unlocked.
 - **Whoever writes to the state changes it.** Every mutable access counts as a change and has the prices over the game worked out again, so look first and write only when something is different.
-- **The newest item is priced first**, and the last free searches are kept for it. An item that has to wait does not hold up the others. What is in the shop comes after the whole list, and takes a search only while there are a few to spare.
+- **The newest item is priced first**, and the last free searches are kept for it. What is only priced again leaves a few of the long limits for the next item the player copies. An item that has to wait does not hold up the others. What is in the shop comes after the whole list, and takes a search only while there are a few to spare.
 - **Nothing in the panel moves by itself**: not the rows, not the buttons, not the scroll position. Before you add a setting, look for a fixed rule that is right for everybody.
 - **`settings.json` and `list.json` of an older version still work**, and a damaged one is kept.
 - **Nothing is installed without a click**, and only a setup from the releases of this repository whose sum is right. The name of the setup, the mutex and the `AppId` never change, or the installed versions could not be updated.

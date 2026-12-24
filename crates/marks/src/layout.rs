@@ -17,6 +17,16 @@ impl Area {
     pub fn black_bar(&self) -> f32 {
         (self.width as f32 - self.height as f32 * 2.4).max(0.0) / 2.0
     }
+
+    /// The smallest one that holds all of these.
+    pub fn around(areas: impl Iterator<Item = Self>) -> Self {
+        let join = |a: Self, b: Self| {
+            let (left, top) = (a.left.min(b.left), a.top.min(b.top));
+            let (right, bottom) = ((a.left + a.width).max(b.left + b.width), (a.top + a.height).max(b.top + b.height));
+            Self { left, top, width: right - left, height: bottom - top }
+        };
+        areas.reduce(join).unwrap_or_default()
+    }
 }
 
 /// Column and row.
@@ -42,8 +52,8 @@ pub struct Grid {
 impl Grid {
     fn cell_at(&self, x: i32, y: i32) -> Option<Cell> {
         let at = |value: i32, from: f32| ((value as f32 + 0.5 - from) / self.cell).floor() as i32;
-        let (column, row) = (at(x, self.left), at(y, self.top));
-        ((0..self.columns).contains(&column) && (0..self.rows).contains(&row)).then_some((column, row))
+        let cell = (at(x, self.left), at(y, self.top));
+        self.has(cell).then_some(cell)
     }
 
     /// How far this point is from the middle of its cell, squared; the side of a cell is 1. `None`
@@ -52,6 +62,10 @@ impl Grid {
         self.cell_at(x, y)?;
         let from_middle = |value: i32, from: f32| ((value as f32 + 0.5 - from) / self.cell).fract() - 0.5;
         Some(from_middle(x, self.left).powi(2) + from_middle(y, self.top).powi(2))
+    }
+
+    pub(super) fn has(&self, (column, row): Cell) -> bool {
+        (0..self.columns).contains(&column) && (0..self.rows).contains(&row)
     }
 
     /// How many columns and rows there are.

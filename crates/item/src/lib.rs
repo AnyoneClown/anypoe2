@@ -239,6 +239,16 @@ impl Item {
         self.kind.rules().role(measure, self)
     }
 
+    /// Whether both may be the same thing. The game writes in the language of its client and trade in English, so only
+    /// what does not depend on the words is compared.
+    pub fn is_like(&self, other: &Self) -> bool {
+        let plate = |item: &Self| {
+            let Target { category, tier, base, unique, .. } = item.target();
+            (category, tier, base, unique, item.rarity, item.corrupted, item.unidentified)
+        };
+        plate(self) == plate(other) && self.measures() == other.measures()
+    }
+
     pub fn target(&self) -> Target {
         self.kind.rules().target(self)
     }

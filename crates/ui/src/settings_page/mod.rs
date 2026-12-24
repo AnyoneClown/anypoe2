@@ -32,6 +32,9 @@ enum Tab {
     Proxies,
 }
 
+/// What a player needs to know about everything here.
+const GUIDE: &str = "https://github.com/AnyoneClown/anypoe2/blob/main/docs/guide.md";
+
 const TABS: [(Tab, &str); 5] =
     [(Tab::Search, "Search"), (Tab::Pricing, "Pricing"), (Tab::Panel, "Panel"), (Tab::Hotkeys, "Hotkeys"), (Tab::Proxies, "Proxies")];
 
@@ -69,6 +72,11 @@ impl SettingsPage {
         }
     }
 
+    /// The number of the tab that is open.
+    pub(super) fn tab(&self) -> usize {
+        TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or_default()
+    }
+
     /// Returns the place of the line with the messages.
     pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
@@ -90,7 +98,8 @@ impl SettingsPage {
             let problem = self.problem();
             // As below the list, one line has the place for everything there is to say.
             let line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
-                if let Some(problem) = problem {
+                // What has just been said is gone in a moment, and the problem stays.
+                if let Some(problem) = problem.filter(|_| state.notice.is_none()) {
                     note(ui, problem, t.bad);
                 } else if let Some(line) = said(state).or_else(|| footer::problem(state)) {
                     line.show(ui, state);
@@ -119,16 +128,24 @@ impl SettingsPage {
         });
 
         egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
-            Frame::new().inner_margin(Margin { left: 14, right: 14, top: 12, bottom: 4 }).show(ui, |ui| {
-                ui.label(RichText::new("Settings").font(semibold(20.0)).color(t.text));
+            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 12, bottom: 4 }).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Settings").font(semibold(20.0)).color(t.text));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if link(ui, "Guide").on_hover_text("Opens in the browser and explains everything here").clicked() {
+                            actions.push(Action::Open(GUIDE.into()));
+                        }
+                        note(ui, concat!("Version ", env!("CARGO_PKG_VERSION")), t.faint);
+                    });
+                });
                 ui.add_space(4.0);
                 if let Some(tab) = segmented(ui, &TABS, self.tab, Some(ui.available_width())) {
                     self.tab = tab;
                     self.capture = None;
                 }
             });
-            ScrollArea::vertical().id_salt(self.tab as usize).auto_shrink([false; 2]).show(ui, |ui| {
-                Frame::new().inner_margin(Margin { left: 14, right: 14, top: 4, bottom: 16 }).show(ui, |ui| match self.tab {
+            ScrollArea::vertical().id_salt(("settings", self.tab as usize)).auto_shrink([false; 2]).show(ui, |ui| {
+                Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 4, bottom: 16 }).show(ui, |ui| match self.tab {
                     Tab::Search => self.search(ui, state, actions),
                     Tab::Pricing => self.pricing(ui),
                     Tab::Panel => self.panel(ui),

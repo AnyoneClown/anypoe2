@@ -39,6 +39,22 @@ fn price_settings_apply_to_known_listings() {
 }
 
 #[test]
+fn a_price_does_not_fall_while_nobody_looks() {
+    let (day, item, settings) = (24 * 3600, stone([40, 0, 0, 0, 0]), Settings::default());
+    let listings = (0..5).flat_map(|i| sellers(&format!("s{i}"), 1, 20.0 + i as f64, [40, 0, 0, 0, 0]));
+    let mut e = engine(listings.map(|l| Listing { indexed: Some(unix_now() - 4 * day), ..l }).collect());
+    let mut r = e.price(&item, None, &settings).unwrap();
+    let look = |r: &PriceResult| (r.estimate.price.clone().unwrap().amount, r.estimate.confidence, r.estimate.unsold.is_some());
+    assert_eq!(look(&r), (18, Confidence::Medium, true));
+    // Had they been found three days ago, nobody would know whether they are still there.
+    r.found_at -= 3 * day;
+    r.estimate_again(&rates(), &settings);
+    assert_eq!(look(&r), (22, Confidence::High, false));
+    let found = Found { listings: r.listings, stage: 0, total: r.total, found_at: r.found_at };
+    assert_eq!(look(&PriceResult::restored(&item, None, found, &rates(), &settings)), (22, Confidence::High, false));
+}
+
+#[test]
 fn a_forgotten_search_is_repeated_once() {
     let values = [40, 0, 0, 0, 0];
     let mut e = engine(sellers("s", 3, 20.0, values));

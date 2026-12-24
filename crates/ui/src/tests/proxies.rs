@@ -40,8 +40,16 @@ fn proxies_are_added_and_removed() {
     screen.wait();
     assert_eq!(proxies(&screen).len(), 2);
     screen.open_settings("Proxies");
+    // Nothing brings them back, so one hasty click is not enough.
+    let question = "Click again to remove all the proxies and their passwords";
+    screen.double_click(screen.find("Remove all"));
+    assert!(screen.sees(question) && proxies(&screen).len() == 2);
+    screen.time += NOTICE_TIME.as_secs_f64();
     screen.click("Remove all");
+    assert_eq!(proxies(&screen).len(), 2, "the first click was too long ago");
     screen.wait();
+    screen.click("Remove all");
+    assert!(!screen.sees(question));
     // Without proxies the own connection is needed again.
     assert!(proxies(&screen).is_empty() && screen.state().settings.own_connection);
 

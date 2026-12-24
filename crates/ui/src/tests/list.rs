@@ -94,7 +94,47 @@ fn a_row_tells_why_there_is_no_price() {
     screen.state().entries[1].status = Status::Failed("trade answered 400".into());
     screen.wait();
     screen.hover(screen.find("Failed"));
-    assert!(screen.sees("trade answered 400"));
+    assert!(screen.sees("Trade answered 400"));
+}
+
+#[test]
+fn the_range_below_a_price_is_in_its_currency() {
+    let screen = Screen::with_stones(Settings::default());
+    assert!(screen.sees("22") && screen.sees("20 – 24 chaos"), "{:?}", screen.texts);
+}
+
+#[test]
+fn the_keys_of_an_empty_list_stand_beside_what_they_do() {
+    let screen = Screen::new(Settings::default());
+    let keys: Vec<Rect> = screen.texts.iter().filter(|(text, _)| text == "Q" || text == "E").map(|(_, place)| *place).collect();
+    let words =
+        ["price the item under the cursor", "add up the prices in the inventory", "show or hide this panel"].map(|text| screen.find(text));
+    assert_eq!(keys.len(), 3);
+    assert!(keys.iter().all(|key| (key.center().x - keys[0].center().x).abs() < 0.5), "all end at the same place: {keys:?}");
+    for (key, words) in keys.iter().zip(words) {
+        assert!((key.center().y - words.y).abs() < 1.5, "{key} {words}");
+    }
+}
+
+/// Without the mouse over it, because nobody looks for more where nothing tells that there is some.
+#[test]
+fn a_list_that_goes_on_below_the_edge_shows_it() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.app.shared.show_details(false);
+    let has_bar = |screen: &mut Screen| {
+        screen.wait();
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen.size)), ..Default::default() };
+        let output = screen.context.clone().run(input, |context| screen.app.frame(context));
+        output.shapes.iter().any(|clipped| match &clipped.shape {
+            Shape::Rect(bar) => bar.rect.right() > SIZE.x - 3.0 && bar.rect.width() < 8.0 && bar.fill.a() > 0,
+            _ => false,
+        })
+    };
+    assert!(!has_bar(&mut screen), "three rows need none");
+    for i in 0..20 {
+        assert!(screen.state().add(&stone(&format!("Stone {i}"))));
+    }
+    assert!(has_bar(&mut screen));
 }
 
 #[test]

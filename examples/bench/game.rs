@@ -2,9 +2,9 @@
 
 use super::data::orb;
 use super::gauge::measure;
-use app::Shared;
-use marks::{Area, Container, Grid, Known, Label, Layout, Marks, Stamp, Tab, Tone};
-use paint::StampPainter;
+use app::{Shared, State};
+use marks::{Area, Container, Grid, Item, Known, Label, Layout, Marks, Stamp, Tab, Tabs, Tone};
+use paint::{draw_loose, StampPainter};
 use pictures::set_pictures;
 use settings::{StashTab, ThemeName};
 use std::time::Instant;
@@ -65,4 +65,26 @@ pub fn large_inventory() {
     draw("the prices over a 4K inventory", grid, stamps.clone());
     set_pictures(["exalted", "chaos", "divine"].map(orb).into());
     draw("the same with pictures", grid, stamps);
+}
+
+/// The tab of the currency on a 4K screen, where the prices hang on plates and are drawn anew every time.
+pub fn currency_tab() {
+    set_pictures(vec![orb("divine")]);
+    let game = Area { left: 0, top: 0, width: 3840, height: 2160 };
+    let (mut state, mut marks) = (State::default(), Marks::default());
+    for (i, name) in (0..).zip(["Chaos Orb", "Divine Orb", "Exalted Orb", "Regal Orb", "Vaal Orb", "Orb of Chance"]) {
+        assert!(state.add(&format!("Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 7/20\n")));
+        let point = (250 + i * 170, 400 + i * 7 % 5 * 230);
+        marks.answer_at(game, &Tabs::default(), point, Item::Known(Known::of(&state.entries[0])));
+        if i == 0 || i == 5 {
+            let (area, mut stamps) = marks.loose_stamps(&state, game);
+            for (stamp, amount) in stamps.iter_mut().zip(12..) {
+                stamp.label = Label { amount: amount.to_string(), currency: "divine".into(), tone: Tone::Sure, ..Label::default() };
+            }
+            let mut canvas = vec![0; (area.width * area.height) as usize];
+            measure(&format!("the prices over the tab of the currency, stacks: {}", stamps.len()), || {
+                draw_loose(&mut canvas, area.width, &stamps, ThemeName::Ember)
+            });
+        }
+    }
 }

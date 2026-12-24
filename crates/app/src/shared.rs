@@ -6,6 +6,7 @@ use super::{must_be_unlocked, State};
 use settings::Settings;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -19,6 +20,9 @@ type SaveList = dyn Fn(&str) -> io::Result<()> + Send + Sync;
 /// How often the list is written down, if there is anything new. Whatever ends the program in another way than the
 /// player loses no more than this.
 const KEEP_EVERY: Duration = Duration::from_secs(10);
+/// While the computer sleeps, the time of a pause stands still, but the limits of trade go on. So nobody sleeps for longer
+/// than this without looking at the clock.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Shared {
@@ -62,11 +66,12 @@ impl Shared {
         self.revision.load(SeqCst)
     }
 
-    /// Lets the others have the state until something in it changes, or until this moment.
+    /// Lets the others have the state until something in it changes, or until this moment, but not for long.
     pub(super) fn wait<'a>(&'a self, state: LockedState<'a>, until: Option<Instant>) -> LockedState<'a> {
         let guard = match until {
             Some(until) => {
-                let wait = self.wake.wait_timeout(state.guard, until.saturating_duration_since(Instant::now()));
+                let pause = until.saturating_duration_since(Instant::now()).min(LONGEST_PAUSE);
+                let wait = self.wake.wait_timeout(state.guard, pause);
                 wait.unwrap_or_else(|e| e.into_inner()).0
             }
             None => self.wake.wait(state.guard).unwrap_or_else(|e| e.into_inner()),
@@ -137,6 +142,7 @@ impl Shared {
     pub fn show_details(self: &Arc<Self>, open: bool) {
         {
             let mut state = self.lock();
+            state.details_asked += open as u64;
             if std::mem::replace(&mut state.settings.details_open, open) == open {
                 return;
             }
@@ -176,16 +182,21 @@ pub fn run_keeper(shared: Arc<Shared>) {
     let mut has_failed = false;
     loop {
         thread::sleep(KEEP_EVERY);
-        let result = shared.save_list();
-        if let Err(error) = result.as_ref().map_err(|error| error.to_string()) {
-            // Once is enough: closing the program tells it again.
-            if !std::mem::replace(&mut has_failed, true) {
-                shared.lock().notify(format!("The list could not be saved: {error}"));
-                shared.changed();
-            }
-        } else {
-            has_failed = false;
+        keep_list(&shared, &mut has_failed);
+    }
+}
+
+fn keep_list(shared: &Shared, has_failed: &mut bool) {
+    // A mistake in this program must not end the only thread that does this.
+    let result = catch_unwind(AssertUnwindSafe(|| shared.save_list())).unwrap_or_else(|_| Err(io::Error::other("internal error")));
+    if let Err(error) = result {
+        // Once is enough: closing the program tells it again.
+        if !std::mem::replace(has_failed, true) {
+            shared.lock().notify(format!("The list could not be saved: {error}"));
+            shared.changed();
         }
+    } else {
+        *has_failed = false;
     }
 }
 
@@ -286,6 +297,20 @@ mod tests {
             let wait = Duration::from_millis(if is_new { 5000 } else { 20 });
             assert_eq!(file.recv_timeout(wait).ok(), is_new.then_some(open));
         }
+    }
+
+    #[test]
+    fn a_mistake_while_the_list_is_saved_is_told_once_and_the_next_time_it_is_saved() {
+        let (shared, tries) = (Shared::default(), AtomicU64::new(0));
+        shared.save_list_with(move |_| if tries.fetch_add(1, SeqCst) < 2 { panic!("on purpose") } else { Ok(()) });
+        let mut has_failed = false;
+        for is_told in [true, false] {
+            keep_list(&shared, &mut has_failed);
+            let notice = shared.lock().notice.take().map(|notice| notice.text);
+            assert_eq!(notice, is_told.then(|| "The list could not be saved: internal error".into()));
+        }
+        keep_list(&shared, &mut has_failed);
+        assert!(!has_failed && shared.lock().notice.is_none());
     }
 
     // An optimised build does not look for these two mistakes.

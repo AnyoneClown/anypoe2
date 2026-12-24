@@ -1,16 +1,17 @@
-//! The card beside the cursor: what a stack of currency is worth.
+//! The cards beside the cursor: what a stack of currency is worth, and what the whole inventory is.
 //!
 //! All sizes are those for a game that is 1440 pixels high, and grow with it.
 
 use crate::stamps::{named, scaled, write, Picture, Weight};
 use crate::Theme;
 use epaint::Color32;
-use marks::{Card, Detail, Headline, Note, Worth};
+use marks::{Card, Detail, Headline, Note, Sum, Tone, Total, Worth};
 use settings::ThemeName;
 use trade::currency_names;
 
 const WIDTH: f32 = 320.0;
 const HEIGHT: f32 = 122.0;
+const TOTAL_HEIGHT: f32 = 162.0;
 const ROUND: f32 = 8.0;
 /// How far the shadow reaches.
 const SHADOW: f32 = 16.0;
@@ -89,19 +90,34 @@ fn elided(weight: Weight, size: f32, text: &str, room: f32) -> String {
     kept
 }
 
+/// The same height, but the text ends here.
+fn line_to(picture: &mut Picture, size: f32, (end, middle): (f32, f32), text: &str, ink: Color32) {
+    line(picture, Weight::Regular, size, (end - width(Weight::Regular, size, text), middle), text, ink);
+}
+
 fn unit(currency: &str) -> &str {
     currency_names(currency).0
+}
+
+/// An empty card of this height, the space inside its edge, and where its last line begins.
+fn blank(height: f32, s: f32, t: &Theme) -> (Picture, [f32; 4], f32) {
+    let (mut picture, inside) = plate((WIDTH * s).round() as i32, (height * s).round() as i32, s, t);
+    let strip = (inside[3] - (STRIP - 1.0) * s).round();
+    rounded(&mut picture, inside, ROUND * s - 1.0, strip, t.chrome);
+    rule(&mut picture, inside, strip, s, t);
+    (picture, inside, strip)
+}
+
+/// A quiet line from edge to edge, just above this height.
+fn rule(picture: &mut Picture, [left, _, right, _]: [f32; 4], y: f32, s: f32, t: &Theme) {
+    let border = s.round().max(1.0) as i32;
+    picture.fill([left as i32, y as i32 - border, right as i32, y as i32], t.line.gamma_multiply(0.7));
 }
 
 /// The card for a game that is this high.
 pub fn draw_card(card: &Card, game_height: i32, theme: ThemeName) -> Picture {
     let (t, s) = (named(theme), size_of(game_height));
-    let (mut picture, inside) = plate((WIDTH * s).round() as i32, (HEIGHT * s).round() as i32, s, t);
-    let [left, top, right, bottom] = inside;
-    let strip = (bottom - (STRIP - 1.0) * s).round();
-    rounded(&mut picture, inside, ROUND * s - 1.0, strip, t.chrome);
-    let border = s.round().max(1.0) as i32;
-    picture.fill([left as i32, strip as i32 - border, right as i32, strip as i32], t.line.gamma_multiply(0.7));
+    let (mut picture, [left, top, right, bottom], strip) = blank(HEIGHT, s, t);
 
     // The picture of the item, in the middle of the part above the last line.
     let middle = (top + strip) / 2.0;
@@ -131,6 +147,41 @@ pub fn draw_card(card: &Card, game_height: i32, theme: ThemeName) -> Picture {
     line(&mut picture, Weight::Regular, 14.0 * s, (x, middle + 26.0 * s), &detail, t.dim);
 
     state(&mut picture, card, (tile[0], end, (strip + bottom) / 2.0), s, t);
+    picture
+}
+
+/// The card with the sum of the inventory, for a game that is this high.
+pub fn draw_total(total: &Total, game_height: i32, theme: ThemeName) -> Picture {
+    let (t, s) = (named(theme), size_of(game_height));
+    let (mut picture, inside, strip) = blank(TOTAL_HEIGHT, s, t);
+    let [left, top, right, bottom] = inside;
+    let (from, to) = (left + (SIDE + 2.0) * s, right - (SIDE + 2.0) * s);
+
+    line(&mut picture, Weight::Regular, 14.0 * s, (from, top + 19.0 * s), "Your inventory", t.dim);
+    headline(&mut picture, &total.headline, (from, top + 47.0 * s), s, t);
+    if let Some(Worth { amount, currency }) = &total.same {
+        line_to(&mut picture, 14.0 * s, (to, top + 47.0 * s), &format!("≈ {amount} {}", unit(currency)), t.dim);
+    }
+    rule(&mut picture, inside, (top + 74.0 * s).round(), s, t);
+    for (Sum { what, worth }, middle) in [(&total.waystones, 91.0), (&total.tablets, 115.0)] {
+        let (text, ink) = match worth {
+            Headline::Worth(Worth { amount, currency }) => (format!("{amount} {}", unit(currency)), t.text),
+            Headline::Waiting => ("…".into(), t.dim),
+            Headline::Words(words) => (words.to_string(), t.warn),
+        };
+        let middle = top + middle * s;
+        line(&mut picture, Weight::Regular, 14.0 * s, (from, middle), what, t.dim);
+        line_to(&mut picture, 14.0 * s, (to, middle), &text, ink);
+    }
+
+    let ink = match total.tone {
+        Tone::Sure => t.good,
+        Tone::Unsure => t.warn,
+        Tone::Waiting | Tone::Unknown => t.dim,
+    };
+    let middle = (strip + bottom) / 2.0;
+    line(&mut picture, Weight::Regular, 13.0 * s, (from, middle), &total.state, ink);
+    line_to(&mut picture, 13.0 * s, (to, middle), &total.note, t.faint);
     picture
 }
 
@@ -185,8 +236,7 @@ fn state(picture: &mut Picture, card: &Card, (left, right, middle): (f32, f32, f
         Note::Best(currency) => (format!("Best for {}", unit(currency)), t.good),
         Note::Few(words) => (words.clone(), t.faint),
     };
-    let from = right - width(Weight::Regular, size, &note);
-    line(picture, Weight::Regular, size, (from, middle), &note, ink);
+    line_to(picture, size, (right, middle), &note, ink);
 }
 
 #[cfg(test)]
@@ -223,6 +273,34 @@ mod tests {
                 assert!((0..picture.height).all(|y| at(0, y) >> 24 < 8 && at(picture.width - 1, y) >> 24 < 8));
                 let right = edge + wide - 6;
                 assert!((edge + 12..edge + high / 2).all(|y| at(right, y) == at(right, edge + 12)), "{:?} at {height}", card.headline);
+            }
+        }
+    }
+
+    #[test]
+    fn the_card_of_the_inventory_is_as_large_in_every_state() {
+        let sum = |what: &str, worth| Sum { what: what.into(), worth };
+        let total = |headline, same, waystones, tablets, note: &str| Total {
+            headline,
+            same,
+            waystones,
+            tablets,
+            waiting: 0,
+            state: "60 without a price".into(),
+            tone: Tone::Unsure,
+            note: note.into(),
+        };
+        let much = || Headline::Worth(worth("99999", "greater-chaos-orb"));
+        let totals = [
+            total(Headline::Waiting, None, sum("1 waystone", Headline::Waiting), sum("No tablets", Headline::Words("")), ""),
+            total(much(), Some(worth("9999999", "exalted")), sum("60 waystones", much()), sum("60 tablets", much()), "60 are guesses"),
+        ];
+        for (height, wide, high) in [(1440, 320, 162), (2160, 480, 243), (1080, 288, 146), (600, 288, 146)] {
+            for total in &totals {
+                let picture = draw_total(total, height, ThemeName::Ember);
+                let edge = picture.margin;
+                assert_eq!((picture.width - 2 * edge, picture.height - 2 * edge), (wide, high), "{:?} at {height}", total.headline);
+                assert!(picture.pixels.iter().all(|p| (0..3).all(|i| (p >> (i * 8)) & 0xff <= p >> 24)));
             }
         }
     }

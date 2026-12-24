@@ -6,7 +6,7 @@ mod colors;
 mod fonts;
 mod stamps;
 
-pub use card::draw_card;
+pub use card::{draw_card, draw_total};
 pub use colors::{rgb, Theme, THEMES};
 pub use fonts::{system_fonts, REGULAR, SEMIBOLD};
 pub use stamps::{draw as draw_stamps, draw_loose, draw_tip, Picture, StampPainter};

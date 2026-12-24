@@ -57,6 +57,21 @@ fn limits_are_changed_by_hand() {
 }
 
 #[test]
+fn a_click_that_just_misses_a_sign_still_moves_the_limit() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let limit = screen.find("≥ 42");
+    // The sign is 14 points above the lower edge of the tile, and 13 from its side.
+    screen.click_at(limit + vec2(28.0, 13.0));
+    assert!(screen.sees("≥ 44"));
+    screen.click_at(limit + vec2(40.0, 0.0));
+    assert!(screen.sees("≥ 46"));
+    screen.click_at(limit + vec2(-40.0, 13.0));
+    assert!(screen.sees("≥ 44"));
+    screen.click_at(limit);
+    assert!(!screen.sees("≥ 44") && screen.sees("any"), "the number between them switches it off");
+}
+
+#[test]
 fn changing_the_limits_moves_nothing() {
     for (mut screen, limit) in [(Screen::with_stones(Settings::default()), "≥ 42"), (Screen::with_tablet(Settings::default()), "≥ 6")] {
         let picture = screen.texts.clone();
@@ -92,13 +107,13 @@ fn a_failed_refresh_tells_why_and_can_be_repeated() {
     screen.frame(vec![Event::PointerMoved(place)]);
     screen.time += 2.0;
     screen.wait();
-    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("trade answered 400")));
+    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("Trade answered 400")));
     screen.click_at(place);
     assert!(screen.state().entries[0].is_queued());
 }
 
-#[test]
-fn a_price_of_weaker_waystones_says_so() {
+/// The price of the newest waystone is that of weaker ones, and somebody sells an equal one.
+fn with_weaker() -> Screen {
     let mut screen = Screen::with_stones(Settings::default());
     assert!(!screen.sees("Likely more"));
     let mut state = screen.state();
@@ -111,12 +126,69 @@ fn a_price_of_weaker_waystones_says_so() {
     result.estimate_again(&rates, &settings);
     drop(state);
     screen.wait();
+    screen
+}
+
+#[test]
+fn a_price_of_weaker_waystones_says_so() {
+    let mut screen = with_weaker();
     assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Likely more").count(), 2, "in the list and in the details");
-    assert!(screen.texts.iter().any(|(text, _)| text.contains("weaker: 200") && text.contains("equal: from 2 div")), "{:?}", screen.texts);
+    let facts = |text: &str| text.contains("weaker: 20 – 24 chaos") && text.contains("equal: from 2 div");
+    assert!(screen.texts.iter().any(|(text, _)| facts(text)), "{:?}", screen.texts);
     assert!(!screen.sees("~22"));
     screen.state().settings.compact = true;
     screen.wait();
     assert!(screen.sees("~22"), "one line has only the sign");
+}
+
+#[test]
+fn what_is_known_about_a_price_is_never_cut_in_the_middle() {
+    let mut screen = with_weaker();
+    let mut facts = |status: Status, age: i64, end: &str| {
+        let mut state = screen.state();
+        (state.entries[0].status, state.entries[0].priced_at) = (status, Some(unix_now() - age));
+        drop(state);
+        screen.wait();
+        let place = |start: &str| screen.texts.iter().find(|(text, _)| text.starts_with(start)).unwrap().clone();
+        let ((text, facts), (_, end)) = (place("·  "), place(end));
+        assert!(facts.right() < end.left(), "{text:?} {facts} {end}");
+        screen.hover(facts.center());
+        assert!(screen.sees("weaker: 20 – 24 chaos") && screen.sees("12 listed"), "the hint tells what has no place");
+        text
+    };
+    let whole = "·  equal: from 2 div  ·  weaker: 20 – 24 chaos";
+    assert_eq!(facts(Status::Done, 0, "just now"), whole);
+    assert_eq!(facts(Status::Done, 59 * 60, "59 min ago"), whole, "nothing leaves by itself");
+    assert_eq!(facts(Status::Failed("trade answered 400".into()), 0, "not refreshed"), "·  equal: from 2 div");
+}
+
+#[test]
+fn what_sells_slowly_says_since_when() {
+    let mut screen = Screen::with_stones(Settings::default());
+    // Five sellers ask this much, and so many of them had waited for three days when they were seen a week ago.
+    let mut why = |amount: f64, waiting: usize| {
+        let mut state = screen.state();
+        let (rates, settings) = (state.rates.unwrap(), state.settings.clone());
+        let result = state.entries[0].result.as_mut().unwrap();
+        result.found_at = unix_now() - 7 * 86_400;
+        let indexed = |i: usize| Some(result.found_at - if i < waiting { 3 * 86_400 } else { 60 });
+        result.listings.truncate(5);
+        for (i, listing) in result.listings.iter_mut().enumerate() {
+            let listing = Arc::make_mut(listing);
+            (listing.amount, listing.currency, listing.indexed) = (amount, "exalted".into(), indexed(i));
+        }
+        result.estimate_again(&rates, &settings);
+        drop(state);
+        screen.frame(vec![Event::PointerGone]);
+        screen.wait();
+        screen.hover(screen.find("Sells slowly"));
+        screen.texts.iter().find(|(text, _)| text.starts_with("One that")).unwrap().0.clone()
+    };
+    let waits = |ex| format!("One that is not worse has been for sale for {ex} ex for 3 days, and nobody has bought it.");
+    assert_eq!(why(20.0, 1), waits(20) + "\nSo this price is lower than what the sellers ask.");
+    assert_eq!(why(3.0, 1), waits(3), "it is not lower");
+    screen.hover(screen.find("10 d ago"));
+    assert!(screen.sees("Nobody has bought it for 3 days"));
 }
 
 #[test]
@@ -202,6 +274,7 @@ fn the_best_currency_for_a_stack_is_named_when_it_matters() {
         drop(state);
         screen.wait();
         assert!(screen.sees("One") && !screen.sees("All 1"), "one is not a stack");
+        assert_eq!(screen.sees("best"), screen.sees("Difference"));
         (screen.sees("best"), screen.sees("−16.7%"))
     };
     assert_eq!(show([50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, true), "100 ex, or 0.4 div, which is more");

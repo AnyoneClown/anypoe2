@@ -4,7 +4,7 @@ use super::controls::{field, percent, section, switch};
 use super::hotkeys::KeyField;
 use super::SettingsPage;
 use crate::theme::{semibold, THEMES};
-use crate::widgets::{icon, segmented, slider, stroke, Icon};
+use crate::widgets::{focus_ring, icon, segmented, slider, stroke, Icon};
 use eframe::egui::{pos2, vec2, Align2, Rect, Sense, StrokeKind, Ui};
 use settings::{Choice, StashTab, ThemeName, OPACITY, SCALE};
 
@@ -90,6 +90,7 @@ fn theme_cards(ui: &mut Ui, current: &mut ThemeName) {
             if on {
                 icon(p, Icon::Check, pos2(rect.right() - 15.0, rect.bottom() - 13.0), 5.0, t.accent);
             }
+            focus_ring(ui, rect, &response);
             if response.clicked() {
                 *current = t.name;
             }

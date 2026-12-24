@@ -62,7 +62,7 @@ impl Proxies {
                 // At the edge, or the text would move one of them to the place of the other.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if proxies.len() > 1 && link(ui, "Remove all").clicked() {
-                        actions.push(Action::RemoveProxies(proxies.clone()));
+                        actions.push(Action::RemoveAllProxies);
                     }
                     if link(ui, "Check again").on_hover_text("Also reads the lists again").clicked() {
                         actions.push(Action::CheckProxies);

@@ -32,7 +32,7 @@ fn everything_that_waits_goes_on_when_an_address_starts_working() {
     (w.market.no_rates, w.market.works) = (false, vec![true]);
     w.market.leagues.clear();
     w.shared.tell(News::Network);
-    assert_eq!(w.drain(), None);
+    w.drain();
     assert_eq!((w.statuses(), w.shared.lock().leagues.len()), (vec![Status::Done], 1));
     assert!(w.shared.lock().rates.as_ref().unwrap().is_complete());
 
@@ -42,7 +42,8 @@ fn everything_that_waits_goes_on_when_an_address_starts_working() {
     assert!(w.drain().is_some());
     w.market.leagues.clear();
     w.shared.lock().check_proxies();
-    assert_eq!(w.drain(), None);
+    w.drain();
+    assert!(!w.leagues.has_failed());
 
     // Trade refuses the own connection, which counts as working, and then a list brings a proxy.
     w.market.leagues = [Err(TradeError::Refused("trade answered 403".into()))].into();
@@ -52,7 +53,8 @@ fn everything_that_waits_goes_on_when_an_address_starts_working() {
     for (works, waits) in [(vec![true, false], true), (vec![true, true], false)] {
         w.market.works = works;
         w.shared.tell(News::Network);
-        assert_eq!(w.drain().is_some(), waits);
+        w.drain();
+        assert_eq!(w.leagues.has_failed(), waits);
     }
 }
 
@@ -110,6 +112,64 @@ fn a_league_chosen_by_the_program_is_saved() {
     w.market.leagues = [Ok(vec!["Runes".into()])].into();
     w.drain();
     assert_eq!((w.statuses(), &*saved.lock().unwrap()), (vec![Status::Done], &vec!["Runes".to_string()]));
+}
+
+#[test]
+fn a_league_that_ends_while_the_program_is_open_is_noticed() {
+    let mut w = worker(vec![], &["A"]);
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Ok(vec!["Runes".into()])].into();
+    let next = w.drain().unwrap();
+    assert!(next > Instant::now() + LEAGUES_EVERY - Duration::from_secs(5));
+    let searches = w.market.searches.len();
+
+    // The next question goes on for as long as it likes, and nobody waits for it.
+    w.market.leagues = [Ok(vec!["Omens".into()])].into();
+    w.leagues.at = Some(Instant::now());
+    let answers = hold(&mut w);
+    w.drain();
+    let late = answers.take().pop().unwrap();
+    assert!(w.shared.lock().add(&text("B").replace("15", "16")));
+    w.run = Box::new(|job| job());
+    w.drain();
+    assert_eq!((w.statuses(), w.market.searches.len()), (vec![Status::Done; 2], searches + 1));
+    late();
+    let again = w.drain().unwrap() - Instant::now();
+    assert_eq!((w.shared.lock().settings.league.as_str(), again.as_secs() + 1), ("Runes", LEAGUE_PAUSES[0]), "one answer may be wrong");
+    w.market.leagues = [Ok(vec!["Omens".into()])].into();
+    w.leagues.at = Some(Instant::now());
+    w.drain();
+    let state = w.shared.lock();
+    assert_eq!((state.settings.league.as_str(), &state.leagues), ("Omens", &vec!["Omens".to_string()]));
+    assert_eq!(state.notice.as_ref().unwrap().text, "Runes is over, now comparing in Omens");
+}
+
+#[test]
+fn a_known_list_of_leagues_that_does_not_load_again_is_not_worth_a_word() {
+    let mut w = worker(vec![], &["A"]);
+    w.leagues.at = Some(Instant::now());
+    w.drain();
+    for (answer, pause) in [
+        (Err(TradeError::Temporary("no connection".into())), LEAGUE_PAUSES[0]),
+        (Ok(Vec::new()), LEAGUE_PAUSES[1]),
+        (Err(TradeError::Refused("trade answered 403".into())), LEAGUE_PAUSES[LEAGUE_PAUSES.len() - 1]),
+    ] {
+        w.market.leagues = [answer].into();
+        w.leagues.at = Some(Instant::now());
+        let wait = w.drain().unwrap() - Instant::now();
+        assert_eq!(wait.as_secs() + 1, pause);
+        let state = w.shared.lock();
+        assert!(state.trade_problem.is_none() && state.notice.is_none());
+        assert_eq!((state.settings.league.as_str(), state.leagues.len()), ("Standard", 1));
+    }
+    // It works again, and what has failed before does not count any more.
+    w.market.leagues.clear();
+    w.leagues.at = Some(Instant::now());
+    let next = w.drain().unwrap();
+    assert!(next > Instant::now() + LEAGUES_EVERY - Duration::from_secs(5) && !w.leagues.has_failed());
+    // An address that starts working is no reason to look for leagues before that.
+    w.shared.lock().check_proxies();
+    assert_eq!(w.drain(), Some(next));
 }
 
 #[test]

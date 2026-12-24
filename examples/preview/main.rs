@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `shop`, `sales`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
+//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
 //! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
 //! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
@@ -87,6 +87,7 @@ fn main() -> eframe::Result {
     let mode = args.first().map_or("list", |s| s.as_str());
     let (tablets, mode) = mode.strip_prefix("tablets-").map_or((false, mode), |mode| (true, mode));
     let mode = mode.to_string();
+    let is_shop = mode.starts_with("shop") || mode == "sales";
     let output = args.get(1).cloned().unwrap_or_else(|| "preview.png".into());
     let options = args.get(2..).unwrap_or_default();
     let number = |prefix: &str| options.iter().find_map(|o| o.strip_prefix(prefix)?.parse::<i32>().ok());
@@ -143,9 +144,12 @@ fn main() -> eframe::Result {
     } else {
         shared.lock().leagues = vec![settings.league.clone(), "Standard".into()];
         shared.lock().rates = Some(rates);
-        if mode == "shop" || mode == "sales" {
+        if is_shop {
             shared.lock().settings.account = "Exile#1234".into();
             fill_shop(&shared, &rates);
+        }
+        if mode == "shop-details" {
+            clicks = vec![Pos2::new(200.0, 497.0)]; // a row that the details would hide
         }
         if mode.starts_with("currency") {
             fill_stacks(&shared, &rates);
@@ -190,7 +194,7 @@ fn main() -> eframe::Result {
         if mode == "modifiers" {
             app.open_modifiers();
         }
-        if mode == "shop" || mode == "sales" {
+        if is_shop {
             app.open_shop(mode == "sales");
         }
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {

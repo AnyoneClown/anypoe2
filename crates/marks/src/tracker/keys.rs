@@ -3,6 +3,7 @@
 use super::{Marks, Pressed, Stash};
 use crate::board::Place;
 use crate::layout::{Cell, Container, Tab, Target};
+use item::Class;
 use std::time::Instant;
 
 impl Marks {
@@ -15,6 +16,9 @@ impl Marks {
         } else if pressed.enter {
             // It confirms a price, or opens the chat and sends the message.
             let dialog = self.dialog.take();
+            if let (Some(_), Some(cell)) = (dialog, self.shelf.asked.take()) {
+                self.shelf.finish(self.stash.page(), cell);
+            }
             self.typing = !self.typing && dialog.is_none();
         } else if pressed.search {
             self.typing = true;
@@ -36,8 +40,9 @@ impl Marks {
             Target::Cell(Container::Inventory, cell) => self.on_inventory_click(cell, ctrl, now),
             Target::Cell(Container::Stash, cell) => {
                 self.on_stash_click(cell, ctrl);
-                if !ctrl {
-                    self.on_shop_click(target, now); // an item is put there
+                if !ctrl && self.tab.in_shop && self.stash != Stash::Closed {
+                    // An item is put there, or this is a click in the dialog, which still asks about the same item.
+                    self.dialog = Some(now);
                 }
             }
             Target::Search => self.typing = true,
@@ -47,10 +52,28 @@ impl Marks {
         }
     }
 
-    /// Putting an item in the shop asks for its price, and so does a right click on one that is there.
+    /// A right click on an item in the shop asks for its price.
     pub fn on_shop_click(&mut self, target: Target, now: Instant) {
-        if self.tab.in_shop && self.stash != Stash::Closed && matches!(target, Target::Cell(Container::Stash, _)) {
-            self.dialog = Some(now);
+        let Target::Cell(Container::Stash, cell) = target else { return };
+        if self.tab.in_shop && self.stash != Stash::Closed {
+            (self.dialog, self.shelf.asked) = (Some(now), Some(cell));
+        }
+    }
+
+    /// It uses a stack of currency. While the inventory is closed, it is only a usual button for a skill.
+    pub fn on_right_click(&mut self, target: Target, now: Instant) {
+        if let (Target::Cell(Container::Inventory, cell), true) = (target, self.open) {
+            self.board.marks.retain(|m| (m.place, m.cell) != (Place::Inventory, cell) || m.item.class != Class::Good);
+        }
+        self.on_shop_click(target, now);
+    }
+
+    /// After a click with Ctrl of somebody who sells only in the shop: a tab of the stash asks for no price, so that
+    /// of the item is not needed any more.
+    pub fn on_stored(&mut self, target: Target) {
+        let Target::Cell(Container::Inventory, cell) = target else { return };
+        if self.is_stash_shown() && !self.tab.in_shop && self.taken.is_some_and(|(taken, _)| taken == cell) {
+            self.forget_taken();
         }
     }
 
@@ -77,7 +100,7 @@ impl Marks {
         self.loose.clear();
         self.doubtful.clear();
         self.trail.clear();
-        (self.stash, self.dialog) = (Stash::Closed, None);
+        (self.stash, self.dialog, self.shelf.asked) = (Stash::Closed, None, None);
     }
 
     /// The game closes the stash when the character walks away, and the inventory with it.
@@ -91,6 +114,9 @@ impl Marks {
 
     /// The item is taken, goes to the inventory, or is changed by the orb in the hand.
     fn on_stash_click(&mut self, cell: Cell, ctrl: bool) {
+        if self.tab.in_shop && self.stash != Stash::Closed {
+            self.shelf.finish(self.stash.page(), cell);
+        }
         match self.stash {
             Stash::Page(page) => self.board.remove_from_page(page, cell),
             Stash::Goods => {}
@@ -115,6 +141,7 @@ impl Marks {
         // the stash asks for no price, and one of the shop does.
         if ctrl && (self.tab.in_shop || !self.is_stash_shown()) {
             self.dialog = Some(now);
+            self.shelf.asked = None;
         }
         if ctrl {
             self.on_sent_to_stash(cell);

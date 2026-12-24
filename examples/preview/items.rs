@@ -267,6 +267,7 @@ pub(super) fn fill_shop(shared: &Shared, rates: &Rates) {
             amount: *amount,
             currency: currency.to_string(),
             listed_at: Some(now - 3600 * (i as i64 * 11 + 1)),
+            spot: None,
         })
         .collect();
     state.show_shop(offers.clone(), now - 7000);
