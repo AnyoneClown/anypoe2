@@ -109,7 +109,7 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
         facts.push(format!("{who} {}", format::range_of(suggested, rates)));
     }
     if let Some(total) = result.total {
-        facts.push(format!("{total}{} listed", if total >= 10_000 { "+" } else { "" }));
+        facts.push(format!("{total}{} listed", if total >= trade::MOST_COUNTED { "+" } else { "" }));
     }
     state_line(ui, (left, right), line, entry, (estimate.confidence, confidence, &why), &facts, actions);
     strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
@@ -173,14 +173,26 @@ pub(super) fn state_line(
 }
 
 fn describe(estimate: &Estimate, noun: &str, rates: Option<&Rates>) -> (&'static str, String) {
-    if let Some((ex, days)) = estimate.unsold {
-        let (asked, days) = (format::value(ex, rates), plural(days as usize, "day"));
-        let why = format!("One that is not worse has been for sale for {asked} for {days}, and nobody has bought it.");
+    let waits = estimate.waiting.map(|waiting| {
+        let time = match waiting.seconds / 60 {
+            minutes @ ..60 => plural(minutes as usize, "minute"),
+            minutes @ 60..2880 => plural(minutes as usize / 60, "hour"),
+            minutes => plural(minutes as usize / 1440, "day"),
+        };
+        let asked = format::value(waiting.ex, rates);
+        let why = format!("One that is not worse has been for sale for {asked} for {time}, and nobody has bought it.");
         // A cheap item may cost the same, because prices are whole numbers.
-        let is_lower = estimate.price.as_ref().is_some_and(|price| price.ex < ex);
-        return ("Sells slowly", if is_lower { format!("{why}\nSo this price is lower than what the sellers ask.") } else { why });
+        let is_lower = estimate.price.as_ref().is_some_and(|price| price.ex < waiting.ex);
+        if is_lower {
+            format!("{why}\nSo this price is a little lower: the cheapest one is bought first.")
+        } else {
+            why
+        }
+    });
+    if let Some(why) = waits.as_ref().filter(|_| estimate.waiting.is_some_and(|waiting| waiting.is_unsold())) {
+        return ("Sells slowly", why.clone());
     }
-    match estimate.confidence {
+    let (confidence, why) = match estimate.confidence {
         Confidence::Medium | Confidence::Low if estimate.from_weaker => {
             let why = "so yours is probably worth more: look at the listings.";
             ("Likely more", format!("This is the price of {noun}s weaker than yours, {why}"))
@@ -189,7 +201,8 @@ fn describe(estimate: &Estimate, noun: &str, rates: Option<&Rates>) -> (&'static
         Confidence::Medium => ("Approximate", format!("The sellers ask rather different prices, or some of their {noun}s are weaker")),
         Confidence::Low => ("Rough guess", format!("There are few such {noun}s, or their prices are far apart")),
         Confidence::None => ("No price", "Nobody is selling anything similar. Loosen the limits below or in the settings.".into()),
-    }
+    };
+    (confidence, waits.map_or(why.clone(), |waits| format!("{why}.\n{waits}")))
 }
 
 /// All the listings on one line from cheap to expensive: it shows at a glance whether the sellers agree.
@@ -224,7 +237,7 @@ fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
     }
     ui.interact(area, ui.id().with("strip"), Sense::hover()).on_hover_ui(|ui| {
         note(ui, "Listings from the cheapest to the most expensive", t.text);
-        note(ui, "Bright dots set the price; the vertical line is the suggestion.", t.dim);
+        note(ui, "Bright dots are the cheapest sellers; the vertical line is the suggestion.", t.dim);
         if all.iter().any(|c| c.outlier) {
             note(ui, "Red rings are suspiciously cheap and are left out.", t.dim);
         }

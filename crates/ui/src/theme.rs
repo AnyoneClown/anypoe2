@@ -102,6 +102,8 @@ pub fn apply(context: &egui::Context, name: ThemeName) {
             egui::style::ScrollStyle { bar_width: 6.0, dormant_handle_opacity: 0.3, ..egui::style::ScrollStyle::floating() };
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.35;
+        // The panel is hardly wider, and what does not fit into it is cut off.
+        style.spacing.tooltip_width = 440.0;
         style.animation_time = 0.1;
         let v = &mut style.visuals;
         v.panel_fill = t.background;

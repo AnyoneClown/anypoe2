@@ -10,7 +10,7 @@ use settings::Settings;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
-use trade::{unix_now, Call, Goods, Listing, Market, Rates, SearchResult, TradeError};
+use trade::{unix_now, Call, Goods, Listing, Market, Rates, SearchResult, TradeError, MOST_COUNTED};
 
 /// The player wants all tablets compared by these modifiers.
 pub fn wanting(mods: &[&str]) -> Settings {
@@ -115,8 +115,15 @@ impl Market for World {
         };
         let one_per_seller = filters["trade_filters"]["filters"]["collapse"]["option"] == "true";
         let fits = |n: &usize| fits_map(&self.listings[*n]) && groups.iter().all(|group| fits_group(&self.listings[*n], group));
-        let mut found: Vec<usize> = (0..self.listings.len()).filter(fits).collect();
-        let price = |n: usize| self.listings[n].amount * rates().get(&self.listings[n].currency).unwrap_or(0.0);
+        // Trade has rates of its own.
+        let price = |n: usize| match &self.listings[n] {
+            l if l.currency == "chaos" => l.amount * 0.97 * rates().get("chaos").unwrap_or(0.0),
+            l => l.amount * rates().get(&l.currency).unwrap_or(0.0),
+        };
+        let most = filters["trade_filters"]["filters"]["price"]["max"].as_f64().unwrap_or(f64::MAX);
+        let mut found: Vec<usize> = (0..self.listings.len()).filter(|&n| fits(&n) && price(n) <= most).collect();
+        // Trade looks at no more than these, whatever they cost.
+        found.truncate(MOST_COUNTED as usize);
         found.sort_by(|a, b| price(*a).total_cmp(&price(*b)));
         if one_per_seller {
             let mut sellers = HashSet::new();

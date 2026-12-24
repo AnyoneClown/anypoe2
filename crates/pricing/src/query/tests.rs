@@ -12,7 +12,7 @@ fn query_uses_only_notable_and_enabled_properties() {
     let spec = QuerySpec::new(&stone([12, 29, 19, 26, 100]), 90, 0, &settings);
     assert_eq!(mins(&spec), [0, 26, 16, 22, 0]);
     assert_eq!(mins(&QuerySpec::new(&stone([12, 29, 19, 26, 100]), 100, 0, &settings)), [0, 29, 19, 26, 0]);
-    let q = spec.to_json(&settings, false);
+    let q = spec.to_json(&settings, Shown::default());
     let map = &q["query"]["filters"]["map_filters"]["filters"];
     assert_eq!(map["map_tier"], json!({"min": 15, "max": 15}));
     assert_eq!(map["map_packsize"], json!({"min": 26}));
@@ -35,13 +35,16 @@ fn special_stones_are_searched_separately() {
     w.unidentified = true;
     w.corrupted = true;
     let settings = Settings { match_corrupted: true, listed_within: ListedWithin::Days3, ..Default::default() };
-    let q = QuerySpec::new(&w, 90, 0, &settings).to_json(&settings, true);
+    let q = QuerySpec::new(&w, 90, 0, &settings).to_json(&settings, Shown { one_per_seller: true, up_to: Some(7) });
     let filters = &q["query"]["filters"];
     assert_eq!(q["query"]["stats"][0]["filters"][0]["value"]["min"], 8);
     assert_eq!(filters["misc_filters"]["filters"], json!({"identified": {"option": "false"}, "corrupted": {"option": "true"}}));
-    assert_eq!(filters["trade_filters"]["filters"], json!({"collapse": {"option": "true"}, "indexed": {"option": "3days"}}));
+    assert_eq!(
+        filters["trade_filters"]["filters"],
+        json!({"collapse": {"option": "true"}, "price": {"max": 7}, "indexed": {"option": "3days"}})
+    );
     let off = Settings { match_eight_mods: false, ..Default::default() };
-    assert_eq!(QuerySpec::new(&w, 90, 0, &off).to_json(&off, false)["query"]["stats"][0]["filters"], json!([]));
+    assert_eq!(QuerySpec::new(&w, 90, 0, &off).to_json(&off, Shown::default())["query"]["stats"][0]["filters"], json!([]));
 }
 
 /// Its rarity is all that is known about it.
@@ -69,7 +72,7 @@ fn wider_query_covers_narrower_one() {
 fn a_tablet_is_searched_by_its_modifiers() {
     let settings = wanting(&IDLE_MODS);
     let item = tablet(10, &IDLE_MODS);
-    let q = QuerySpec::new(&item, 90, 0, &settings).to_json(&settings, false);
+    let q = QuerySpec::new(&item, 90, 0, &settings).to_json(&settings, Shown::default());
     let query = &q["query"];
     assert_eq!((&query["type"], query.get("name")), (&json!("Breach Tablet"), None));
     assert_eq!(
@@ -171,7 +174,7 @@ fn a_limit_is_a_bit_worse_than_the_value() {
 fn unique_and_unidentified_tablets_are_searched_separately() {
     let settings = Settings::default();
     let with = |rarity: Rarity, unidentified: bool| {
-        let q = QuerySpec::new(&Item { rarity, unidentified, ..tablet(10, &[]) }, 100, 0, &settings).to_json(&settings, false);
+        let q = QuerySpec::new(&Item { rarity, unidentified, ..tablet(10, &[]) }, 100, 0, &settings).to_json(&settings, Shown::default());
         let filters = &q["query"]["filters"];
         let text = |value: &Value| value["option"].as_str().unwrap_or("").to_string();
         (text(&filters["type_filters"]["filters"]["rarity"]), text(&filters["misc_filters"]["filters"]["identified"]))
@@ -185,7 +188,7 @@ fn unique_and_unidentified_tablets_are_searched_separately() {
     let mut besieged = Item { rarity: Rarity::Unique, ..tablet(5, &[]) };
     let Kind::Tablet(kind) = &mut besieged.kind else { unreachable!() };
     kind.unique = table::unique("Wraeclast Besieged");
-    let q = QuerySpec::new(&besieged, 100, 0, &settings).to_json(&settings, false);
+    let q = QuerySpec::new(&besieged, 100, 0, &settings).to_json(&settings, Shown::default());
     assert_eq!((&q["query"]["name"], &q["query"]["type"]), (&json!("Wraeclast Besieged"), &json!("Breach Tablet")));
 }
 

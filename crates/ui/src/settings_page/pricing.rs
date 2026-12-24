@@ -16,9 +16,9 @@ impl SettingsPage {
             d.price_target = target;
         }
         let what = match d.price_target {
-            PriceTarget::Quick => "As cheap as the cheapest similar listing",
-            PriceTarget::Balanced => "The middle of the cheapest similar listings",
-            PriceTarget::Patient => "Closer to the most expensive of the cheapest listings",
+            PriceTarget::Quick => "As cheap as the cheapest similar listing, or a little cheaper",
+            PriceTarget::Balanced => "The middle of the cheapest listings, or just below unsold ones",
+            PriceTarget::Patient => "Close to the dearest of the cheapest, or just below unsold ones",
         };
         note(ui, what, theme().faint);
         field(ui, "Currency", "Another one is used when the price would not be a whole number in this one");

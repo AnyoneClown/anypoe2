@@ -165,13 +165,13 @@ fn what_is_known_about_a_price_is_never_cut_in_the_middle() {
 #[test]
 fn what_sells_slowly_says_since_when() {
     let mut screen = Screen::with_stones(Settings::default());
-    // Five sellers ask this much, and so many of them had waited for three days when they were seen a week ago.
-    let mut why = |amount: f64, waiting: usize| {
+    // Five sellers ask this much, and so many of them had waited for so many hours when they were seen a week ago.
+    let mut why = |amount: f64, waiting: usize, hours: i64, says: &str| {
         let mut state = screen.state();
         let (rates, settings) = (state.rates.unwrap(), state.settings.clone());
         let result = state.entries[0].result.as_mut().unwrap();
         result.found_at = unix_now() - 7 * 86_400;
-        let indexed = |i: usize| Some(result.found_at - if i < waiting { 3 * 86_400 } else { 60 });
+        let indexed = |i: usize| Some(result.found_at - if i < waiting { hours * 3600 } else { 60 });
         result.listings.truncate(5);
         for (i, listing) in result.listings.iter_mut().enumerate() {
             let listing = Arc::make_mut(listing);
@@ -181,12 +181,18 @@ fn what_sells_slowly_says_since_when() {
         drop(state);
         screen.frame(vec![Event::PointerGone]);
         screen.wait();
-        screen.hover(screen.find("Sells slowly"));
-        screen.texts.iter().find(|(text, _)| text.starts_with("One that")).unwrap().0.clone()
+        screen.hover(screen.find(says));
+        let (text, place) = screen.texts.iter().find(|(text, _)| text.contains("One that")).unwrap();
+        assert!(place.right() < SIZE.x, "what is outside the window is not in this place, so then it ends at the edge");
+        text.clone()
     };
-    let waits = |ex| format!("One that is not worse has been for sale for {ex} ex for 3 days, and nobody has bought it.");
-    assert_eq!(why(20.0, 1), waits(20) + "\nSo this price is lower than what the sellers ask.");
-    assert_eq!(why(3.0, 1), waits(3), "it is not lower");
+    let waits = |ex, time: &str| format!("One that is not worse has been for sale for {ex} ex for {time}, and nobody has bought it.");
+    let lower = "\nSo this price is a little lower: the cheapest one is bought first.";
+    // For a few hours is not slowly yet, but it tells why the price is not the one of the others.
+    let reliable = "Several sellers ask about the same for waystones that are not worse.\n";
+    assert_eq!(why(20.0, 2, 5, "Reliable"), reliable.to_string() + &waits(20, "5 hours") + lower);
+    assert_eq!(why(20.0, 1, 72, "Sells slowly"), waits(20, "3 days") + lower);
+    assert_eq!(why(3.0, 1, 72, "Sells slowly"), waits(3, "3 days"), "it is not lower");
     screen.hover(screen.find("10 d ago"));
     assert!(screen.sees("Nobody has bought it for 3 days"));
 }

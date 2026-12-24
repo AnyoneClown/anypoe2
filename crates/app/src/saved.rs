@@ -333,7 +333,8 @@ mod tests {
         let [before, after] = [&state, &next].map(|s| s.entries[0].result.as_ref().unwrap());
         assert_eq!((&after.listings, after.stage, after.total), (&before.listings, 1, Some(1)));
         assert_eq!((next.entries[0].price_ex(), after.found_at), (state.entries[0].price_ex(), before.found_at));
-        assert_eq!(after.spec.to_json(&next.settings, false), before.spec.to_json(&state.settings, false));
+        let search = |r: &PriceResult, s: &State| r.spec.to_json(&s.settings, pricing::Shown::default());
+        assert_eq!(search(after, &next), search(before, &state));
         // It is a day old, so the next press asks for it again.
         assert!(next.entries[0].needs_search() && !next.entries[0].is_outdated());
         assert_eq!(next.snapshot().to_json(), state.snapshot().to_json(), "nothing gets lost with every restart");

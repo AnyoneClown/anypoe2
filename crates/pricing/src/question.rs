@@ -1,7 +1,7 @@
 //! What the market has to be asked before an item can be priced.
 
 use super::engine::{Context, Engine, PriceResult};
-use super::query::{steps, QuerySpec};
+use super::query::{steps, QuerySpec, Shown};
 use item::{Item, Measure};
 use net::Kind;
 use serde_json::Value;
@@ -14,7 +14,7 @@ pub enum Question {
     Search {
         query: Value,
         spec: Box<QuerySpec>,
-        one_per_seller: bool,
+        shown: Shown,
         context: Context,
     },
     /// The next listings a search has found.

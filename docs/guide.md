@@ -162,18 +162,24 @@ If fewer than three sellers have such items, weaker ones are accepted: first wit
 
 The price is then marked as **Likely more**, because yours is better than those it was compared with, unless an equal one is for sale for no more than that. The details show what the sellers of equal ones ask, if there are any.
 
+The trade site counts no more than 10,000 listings, and of so many it shows some that are far from the cheapest. There are that many of common waystones and of some tablets. The program then searches again for those that cost less than what it has been shown, which takes one or two more searches. **Trade** opens the page with this limit too.
+
 The suggested price is the middle of the five cheapest listings, one for each seller.
 
-When an item that is not worse than yours could be bought with one click for two days or longer and nobody has done it, nobody pays that much: the suggested price is then a tenth below it, and the details say **Sells slowly**. A tenth of a few Exalted Orbs is less than one, so there the price goes down by a whole orb only if most of those who ask the same have waited that long. Otherwise it stays.
+But it takes one click to buy an item, and buyers see the cheapest one first. Whoever asks the same as others who are already waiting is only one of many. So the program also looks at how long the others have been for sale. When two sellers of items that are not worse than yours have been waiting for four hours or longer, the suggested price is at least about 5% below the second cheapest of them, so that yours is shown before that one. The same goes for a single one who asks about as much as would be suggested and has been waiting for two hours. With a **Quick** price a quarter of this time is enough, and with a **Patient** one it takes six times as long. Only listings with an instant buyout count here: whoever sells in person may just not be there.
 
-One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher. What anybody could have bought for two days is not bait: the price follows it. But something may be wrong with it that is not compared, so the price is then a rough guess.
+One that has been for sale for two days or longer is enough at any lower price, and when such a one decides, the details say **Sells slowly**. Point at the word beside the price, such as **Reliable**, to read who is waiting and for how long.
+
+Prices are whole numbers, and one Exalted Orb is much for an item that costs less than seven. There the price goes down by a whole orb only if most of those who ask the same have waited for two days. Otherwise it is the same as theirs.
+
+One or two listings after which the price more than doubles are considered bait: they are crossed out and do not affect the price. Three are left out only if the next price is more than four times higher. What anybody could have bought for four hours is not bait: it counts like the others. But something may be wrong with it that is not compared, so the price is then a rough guess.
 
 ### How sure it is
 
 | Bars | Meaning |
 | --- | --- |
 | three, green | enough sellers of items that are not worse, with close prices |
-| two, yellow | the prices differ, or the items compared are a little weaker |
+| two, yellow | the prices differ, the items compared are a little weaker, or nobody has bought one like it for two days |
 | one, red | few listings, very different prices, much weaker items, or a far cheaper one that nobody buys: check it yourself with **Trade** |
 
 ### What matters on a tablet

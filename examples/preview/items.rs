@@ -68,9 +68,9 @@ pub(super) const STONES: [Example; 9] = [
         "--------\nCorrupted\n--------\nNote: ~b/o 20 chaos\n",
         &[
             (1.0, "chaos"),
+            (1.0, "perfect-orb-of-transmutation"),
             (32.0, "chaos"),
             (35.0, "chaos"),
-            (1.0, "perfect-orb-of-transmutation"),
             (35.0, "chaos"),
             (38.0, "chaos"),
             (40.0, "chaos"),

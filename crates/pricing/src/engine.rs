@@ -4,8 +4,8 @@
 //! missing. Whoever uses it asks the market, passes the answer on and tries again. So the questions about
 //! many items can be on their way at the same time.
 
-use super::estimate::{estimate, Estimate, ENOUGH};
-use super::query::{steps, QuerySpec};
+use super::estimate::{estimate, Estimate, CHAOS_ON_TRADE, ENOUGH};
+use super::query::{steps, QuerySpec, Shown};
 use super::question::{Answer, Question};
 use super::stack::Stack;
 use item::{Item, Limits, Measure};
@@ -13,7 +13,7 @@ use settings::{ListedWithin, ListingStatus, Settings};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trade::{search_page_url, unix_now, Listing, Rates, SearchResult, TradeError};
+use trade::{search_page_url, unix_now, Listing, Rates, SearchResult, TradeError, MOST_COUNTED};
 
 /// This many sellers of items that are not worse tell more than any number of weaker ones. Items with
 /// modifiers of their own differ so much that a few of the closest weaker ones are enough too.
@@ -25,6 +25,10 @@ const MAY_BE_FORGOTTEN: Duration = Duration::from_secs(5);
 const PAGE: usize = 10;
 /// The most listings to download from one search.
 const MAX_FETCHED: usize = 40;
+/// Whether something for this many Exalted Orbs is for sale for even less is not worth another search.
+const CHEAP: u32 = 2;
+/// After a search that has found too many, so many others may ask for what is cheaper.
+const MOST_BELOW: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct PriceResult {
@@ -61,17 +65,10 @@ impl PriceResult {
         let mut steps = steps(item, custom, settings);
         let own = compared(item, &steps[0]);
         let spec = steps.swap_remove(stage.min(steps.len() - 1));
-        Self {
-            url: search_page_url(&settings.league, &spec.to_json(settings, false)),
-            estimate: estimate(&listings, &own, rates, settings, stage, found_at),
-            spec,
-            own,
-            total,
-            stage,
-            listings,
-            stack: None,
-            found_at,
-        }
+        let estimate = estimate(&listings, &own, rates, settings, stage, found_at);
+        // Nobody has kept whether it came from a search for what is cheaper, so then only this is shown.
+        let url = link(&spec, settings, &estimate, total.is_none() || is_too_many(total));
+        Self { url, estimate, spec, own, total, stage, listings, stack: None, found_at }
     }
 
     /// The same listings under other price settings: needs no requests.
@@ -96,6 +93,18 @@ fn compared(item: &Item, strict: &QuerySpec) -> Limits {
     item.measures().into_iter().filter(|(measure, _)| strict.limit(*measure).is_some()).collect()
 }
 
+/// Trade has found too many to show the cheapest of them.
+fn is_too_many(total: Option<u64>) -> bool {
+    total.is_some_and(|total| total >= MOST_COUNTED)
+}
+
+/// The page of trade that shows what the price is based on. `are_too_many`: without a limit it would show others.
+fn link(spec: &QuerySpec, settings: &Settings, estimate: &Estimate, are_too_many: bool) -> String {
+    let middle = estimate.middle(settings.sample as usize).filter(|_| are_too_many);
+    let shown = Shown { up_to: middle.map(|ex| ex.ceil() as u32), ..Shown::default() };
+    search_page_url(&settings.league, &spec.to_json(settings, shown))
+}
+
 /// The price depends on something that is not known yet.
 #[derive(Debug)]
 pub struct Unfinished {
@@ -115,7 +124,7 @@ struct Cached {
     /// Tells it from every other search.
     number: u64,
     spec: QuerySpec,
-    one_per_seller: bool,
+    shown: Shown,
     search: SearchResult,
     listings: Vec<Arc<Listing>>,
     fetched: usize,
@@ -142,13 +151,14 @@ impl Cached {
 
     /// All listings the search has found are here, so a narrower one cannot find anything else.
     fn is_complete(&self) -> bool {
-        !self.one_per_seller && self.fetched == self.search.ids.len() && self.search.total <= self.fetched as u64
+        !self.shown.one_per_seller && self.fetched == self.search.ids.len() && self.search.total <= self.fetched as u64
     }
 
     /// What this narrower search would find may be here already. With one listing per seller it may not:
-    /// a cheaper unsuitable listing may hide a suitable one.
+    /// a cheaper unsuitable listing may hide a suitable one. And of too many these are not the cheapest.
     fn includes(&self, spec: &QuerySpec) -> bool {
-        !self.one_per_seller && self.spec.covers(spec)
+        let is_cheapest = !is_too_many(Some(self.search.total)) || self.shown.up_to.is_some_and(|most| most <= CHEAP);
+        !self.shown.one_per_seller && is_cheapest && self.spec.covers(spec)
     }
 }
 
@@ -232,27 +242,54 @@ impl Engine {
         Ok(best)
     }
 
+    /// What one step finds. Trade looks at some of too many only, and the others may be far cheaper: a common waystone
+    /// seemed to cost ten Exalted Orbs while thousands like it were for sale for one. So then it is asked again, for
+    /// those that cost less than what it has shown.
     fn run(&self, spec: &QuerySpec, stage: usize, job: Job) -> Result<PriceResult, Option<Question>> {
-        let known_flood = self.cache.iter().any(|c| c.one_per_seller && c.spec == *spec);
+        let mut result = self.cheapest(spec, None, stage, job)?;
+        let total = result.total;
+        for _ in 0..MOST_BELOW {
+            let middle = result.estimate.middle(job.settings.sample as usize).filter(|_| is_too_many(result.total));
+            let Some(ex) = middle.filter(|ex| *ex > CHEAP as f64) else { break };
+            // If only a few cost less, these count too.
+            let known = result.listings;
+            let less = ((ex * CHAOS_ON_TRADE).ceil() as u32 - 1).max(CHEAP);
+            result = self.cheapest(spec, Some(less), stage, Job { equal: &known, ..job })?;
+        }
+        if is_too_many(total) {
+            result.total = total;
+            result.url = link(spec, job.settings, &result.estimate, true);
+        }
+        Ok(result)
+    }
+
+    /// The cheapest listings of a search, or if they are all of one seller, the cheapest of every seller.
+    fn cheapest(&self, spec: &QuerySpec, up_to: Option<u32>, stage: usize, job: Job) -> Result<PriceResult, Option<Question>> {
+        let [all, one_per_seller] = [false, true].map(|one_per_seller| Shown { one_per_seller, up_to });
+        let known_flood = self.cache.iter().any(|c| c.shown == one_per_seller && c.spec == *spec);
         if !known_flood {
-            let (result, flooded) = self.sample(spec, false, stage, job)?;
+            let (result, flooded) = self.sample(spec, all, stage, job)?;
             if !flooded {
                 return Ok(result);
             }
         }
-        Ok(self.sample(spec, true, stage, job)?.0)
+        let mut result = self.sample(spec, one_per_seller, stage, job)?.0;
+        // There may be too many of them, but not of their sellers.
+        let of_all = self.cache.iter().find(|c| c.shown == all && c.spec == *spec).map(|c| c.search.total);
+        result.total = result.total.max(of_all);
+        Ok(result)
     }
 
     /// Collects listings until the sample is full. The flag tells that one seller has taken all
     /// the places and there are more listings behind them.
-    fn sample(&self, spec: &QuerySpec, one_per_seller: bool, stage: usize, job: Job) -> Result<(PriceResult, bool), Option<Question>> {
+    fn sample(&self, spec: &QuerySpec, shown: Shown, stage: usize, job: Job) -> Result<(PriceResult, bool), Option<Question>> {
         let settings = job.settings;
-        let known = self.cache.iter().find(|c| c.one_per_seller == one_per_seller && c.spec == *spec);
+        let known = self.cache.iter().find(|c| c.shown == shown && c.spec == *spec);
         let mut wider = self.cache.iter().filter(|c| c.includes(spec));
         let search = || Question::Search {
-            query: spec.to_json(settings, one_per_seller),
+            query: spec.to_json(settings, shown),
             spec: Box::new(spec.clone()),
-            one_per_seller,
+            shown,
             context: Context::new(settings),
         };
         let Some(rates) = job.rates else {
@@ -263,15 +300,16 @@ impl Engine {
                 _ => None,
             });
         };
-        let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: i64| {
+        let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: i64, are_too_many: bool| {
             let new = job.equal.iter().filter(|l| !suitable.contains(l)).cloned().collect::<Vec<_>>();
             let listings = [suitable, new].concat();
+            let estimate = estimate(&listings, job.own, rates, settings, stage, found_at);
             PriceResult {
                 spec: spec.clone(),
                 own: job.own.to_vec(),
-                url: search_page_url(&settings.league, &spec.to_json(settings, false)),
+                url: link(spec, settings, &estimate, are_too_many),
                 total,
-                estimate: estimate(&listings, job.own, rates, settings, stage, found_at),
+                estimate,
                 stage,
                 listings,
                 stack: None,
@@ -289,8 +327,8 @@ impl Engine {
             // needed.
             for c in wider {
                 let suitable = c.suitable(spec);
-                if judge(&suitable, c.found_at).is_settled(sample) || c.is_complete() {
-                    return Ok((finish(suitable, None, c.found_at), false));
+                if judge(&suitable, c.found_at).is_settled(sample) || c.is_complete() && c.shown == shown {
+                    return Ok((finish(suitable, None, c.found_at, c.shown.up_to.is_some()), false));
                 }
             }
             return Err(Some(search()));
@@ -298,26 +336,27 @@ impl Engine {
         let suitable = cached.suitable(spec);
         let found = judge(&suitable, cached.found_at);
         let more = !cached.left().is_empty();
-        let flooded = !one_per_seller && more && is_flooded(&suitable);
+        let flooded = !shown.one_per_seller && more && is_flooded(&suitable);
         if more && !found.is_settled(sample) && cached.fetched < MAX_FETCHED && !flooded {
             return Err(Some(cached.next_page()));
         }
         let short = found.usable() < sample;
-        Ok((finish(suitable, Some(cached.search.total), cached.found_at), flooded && short))
+        let total = Some(cached.search.total);
+        Ok((finish(suitable, total, cached.found_at, is_too_many(total)), flooded && short))
     }
 
     /// Remembers what the market has answered.
     pub fn learn(&mut self, question: Question, answer: Answer) {
         match (question, answer) {
             // The player may have chosen another league since the question was asked.
-            (Question::Search { spec, one_per_seller, context, .. }, Answer::Search(search)) if self.context.as_ref() == Some(&context) => {
+            (Question::Search { spec, shown, context, .. }, Answer::Search(search)) if self.context.as_ref() == Some(&context) => {
                 self.last_number += 1;
                 let repeated = self.forgotten.contains(&spec);
                 self.forgotten.retain(|forgotten| *forgotten != *spec);
                 self.cache.push(Cached {
                     number: self.last_number,
                     spec: *spec,
-                    one_per_seller,
+                    shown,
                     search,
                     listings: Vec::new(),
                     fetched: 0,
@@ -359,11 +398,12 @@ impl Engine {
                 self.cache.iter().any(|c| c.number == *number && c.includes(spec))
             }
             (Question::Search { context: old, .. }, Question::Search { context, .. }) if old != context => false,
-            (Question::Search { spec: wider, one_per_seller, .. }, Question::Search { spec, one_per_seller: other, .. }) => {
-                if *one_per_seller {
-                    other == one_per_seller && wider == spec
+            (Question::Search { spec: wider, shown, .. }, Question::Search { spec, shown: other, .. }) => {
+                if shown.one_per_seller {
+                    other == shown && wider == spec
                 } else {
-                    wider.covers(spec)
+                    // What costs less is searched for because the other search was not enough.
+                    (other.up_to.is_none() || other.up_to == shown.up_to) && wider.covers(spec)
                 }
             }
             _ => false,

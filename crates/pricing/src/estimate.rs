@@ -8,11 +8,25 @@ use trade::{Listing, Rates};
 
 /// This many different sellers make a sufficient sample.
 pub(super) const ENOUGH: usize = 5;
-/// One click buys a listing with an instant buyout. When nobody has made it for this many seconds, nobody pays
-/// that much.
+/// One click buys a listing with an instant buyout, and the cheapest one is seen first. Whoever asks the same as those
+/// who have been waiting for this many seconds is only one of many, and a little less is shown before all of them. In a
+/// real shop, one of nine things listed for no less than two such sellers ask was sold within four hours, and nine of
+/// the fourteen others. These are few things on one day, so the hours are a choice: two or six do about as well.
+const PASSED_OVER: i64 = 4 * 3600;
+/// So many sellers have to wait. One listing may be bad in a way that nobody here knows about.
+const CROWD: usize = 2;
+/// But one is enough when it has waited for this long.
 const UNSOLD_AFTER: i64 = 2 * 24 * 3600;
-/// What is asked instead of such a price.
-const BELOW_UNSOLD: f64 = 0.9;
+/// Prices this close are the same one in different currencies.
+const SAME: f64 = 0.97;
+/// What is asked instead of the price of those who wait: enough to be shown before them. Trade puts the listings in
+/// order by rates of its own: to it a Chaos Orb is worth up to four percent less than on the exchange, and a Divine Orb
+/// at least a tenth more.
+const BELOW_WAITING: f64 = 0.95;
+/// What is left there of the value of a Chaos Orb.
+pub(super) const CHAOS_ON_TRADE: f64 = 0.96;
+/// Prices are whole numbers. Below this many Exalted Orbs one orb less is much more than that.
+const SMALL: f64 = 7.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Confidence {
@@ -49,8 +63,29 @@ impl Comparable {
     /// For how many days nobody had bought it when it was seen, although it is not worse than the priced item. `None`: it
     /// is weaker, or it had been for sale for too short a time, or only its seller can sell it and may not be answering.
     pub fn unsold_days(&self, seen_at: i64) -> Option<i64> {
+        self.waited(seen_at, UNSOLD_AFTER).map(|age| age / (24 * 3600))
+    }
+
+    /// The same in seconds, when it is at least so many.
+    fn waited(&self, seen_at: i64, least: i64) -> Option<i64> {
         let age = seen_at - self.listing.indexed.filter(|_| self.listing.instant && !self.weaker)?;
-        (age >= UNSOLD_AFTER).then_some(age / (24 * 3600))
+        (age >= least).then_some(age)
+    }
+}
+
+/// The price of those who wait in vain, because of which less is suggested.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Waiting {
+    /// What they ask, in Exalted Orbs.
+    pub ex: f64,
+    /// For how many seconds the one that tells it had been for sale.
+    pub seconds: i64,
+}
+
+impl Waiting {
+    /// Whether it has been for sale for days.
+    pub fn is_unsold(&self) -> bool {
+        self.seconds >= UNSOLD_AFTER
     }
 }
 
@@ -104,15 +139,21 @@ pub struct Estimate {
     pub from_weaker: bool,
     /// The cheapest item that is not worse than the priced one: nobody would pay more than this.
     pub cheapest_equal: Option<f64>,
-    /// The price would be higher, but one that is not worse is for sale at this one, in Exalted Orbs, and nobody has
-    /// bought it for so many days.
-    pub unsold: Option<(f64, i64)>,
+    /// The price would be higher, but items that are not worse are for sale at this one, and nobody buys them.
+    pub waiting: Option<Waiting>,
 }
 
 impl Estimate {
     /// Sellers whose listings the price can be based on.
     pub(super) fn usable(&self) -> usize {
         self.comparables.iter().filter(|c| !c.outlier).count()
+    }
+
+    /// What the one in the middle of the sample asks, in Exalted Orbs.
+    pub(super) fn middle(&self, sample: usize) -> Option<f64> {
+        let used = self.comparables.iter().filter(|c| !c.outlier).take(sample);
+        let place = used.clone().count() / 2;
+        used.map(|c| c.ex).nth(place)
     }
 
     /// Whether more listings would hardly change the price. A sample with a big jump inside may
@@ -149,7 +190,9 @@ pub fn estimate(
             None => unknown_currency += 1,
         }
     }
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Trade sends those that ask the same in any order. The one that tells the most comes first.
+    let telling = |l: &Listing| (is_weaker(l, own), !l.instant, l.indexed.unwrap_or(i64::MAX));
+    found.sort_by(|(ex, a), (other, b)| ex.total_cmp(other).then_with(|| telling(a).cmp(&telling(b))));
     // The same seller may have a cheaper weaker one, so these are remembered before the reduction.
     let equal: Vec<f64> = found.iter().filter(|(_, l)| !is_weaker(l, own)).map(|(ex, _)| *ex).collect();
     let mut sellers = HashSet::with_capacity(found.len());
@@ -162,22 +205,33 @@ pub fn estimate(
     let sample = settings.sample as usize;
     let used = &found[skip..found.len().min(skip + sample)];
     let wanted = target(used, settings);
-    let unsold = used.iter().find_map(|c| Some((c.ex, c.unsold_days(seen_at)?)));
-    let unsold = unsold.filter(|(ex, _)| wanted.is_some_and(|wanted| wanted > ex * BELOW_UNSOLD));
+    let waiting = wanted.and_then(|wanted| {
+        // The nearest whole number may be as much as they ask, or even more.
+        let reaches = |ex: f64| suggest(used, wanted, Round::Nearest, None, rates, settings).is_some_and(|price| price.ex > ex - 1e-6);
+        let waiting = waiting(&found[skip..], wanted, settings.price_target, seen_at);
+        waiting.filter(|w| wanted > w.ex * BELOW_WAITING || reaches(w.ex)).map(|w| (w, wanted))
+    });
     // One of many who ask the same may still be waiting while the others sell.
     let most_wait = |ex: f64| {
-        let same = used.iter().filter(|c| c.ex == ex);
+        let same = found[skip..].iter().filter(|c| c.ex == ex);
         same.clone().filter(|c| c.unsold_days(seen_at).is_some()).count() * 2 > same.count()
     };
-    let (value, round) = match unsold {
-        Some((ex, _)) => (Some(ex * BELOW_UNSOLD), if most_wait(ex) { Round::Below(ex) } else { Round::UpTo(ex) }),
+    let (value, round) = match waiting {
+        Some((Waiting { ex, .. }, wanted)) => {
+            let below = if ex >= SMALL || most_wait(ex) { Round::Below } else { Round::UpTo };
+            // The undercut is taken off the lower one of the two, or the rounding would take it back.
+            (Some(wanted.min(ex * BELOW_WAITING)), below(if settings.undercut > 0 { ex.min(wanted) } else { ex }))
+        }
         None => (wanted, Round::Nearest),
     };
-    let price = value.and_then(|value| suggest(used, value, round, rates, settings));
+    let waiting = waiting.map(|(w, _)| w);
+    let theirs = waiting.and_then(|w| found.iter().find(|c| c.ex == w.ex)).map(|c| c.listing.currency.as_str());
+    let is_unsold = waiting.is_some_and(|w| w.is_unsold());
+    let price = value.and_then(|value| suggest(used, value, round, theirs, rates, settings));
     let cheapest_equal = used.first().and_then(|cheapest| equal.into_iter().find(|ex| *ex >= cheapest.ex));
     let any_weaker = used.iter().any(|c| c.weaker);
     // If one that is not worse is for sale at the same price, this one is not worth more.
-    let from_weaker = any_weaker && unsold.is_none() && !cheapest_equal.zip(wanted).is_some_and(|(ex, wanted)| ex <= wanted);
+    let from_weaker = any_weaker && !cheapest_equal.zip(wanted).is_some_and(|(ex, wanted)| ex <= wanted);
 
     let confidence = match &price {
         None => Confidence::None,
@@ -186,24 +240,40 @@ pub fn estimate(
             let blind = unknown_currency > used.len() || rates.get("divine").is_none();
             if used.len() < sample.min(ENOUGH) || stage >= 2 || spread > 4.0 || blind || is_doubtful {
                 Confidence::Low
-            } else if !any_weaker && spread <= 1.75 && skip < 3 && unsold.is_none() {
+            } else if !any_weaker && spread <= 1.75 && skip < 3 && !is_unsold {
                 Confidence::High
             } else {
                 Confidence::Medium
             }
         }
     };
-    Estimate { comparables: found, price, confidence, unknown_currency, from_weaker, cheapest_equal, unsold }
+    Estimate { comparables: found, price, confidence, unknown_currency, from_weaker, cheapest_equal, waiting }
+}
+
+/// The cheapest price at which items that are not worse have been waiting in vain. Whoever wants to sell quickly
+/// does not want to wait for as long as whoever is patient.
+fn waiting(sorted: &[Comparable], wanted: f64, target: PriceTarget, seen_at: i64) -> Option<Waiting> {
+    let patience = match target {
+        PriceTarget::Quick => PASSED_OVER / 4,
+        PriceTarget::Balanced => PASSED_OVER,
+        PriceTarget::Patient => PASSED_OVER * 6,
+    };
+    let longer_than = |least: i64| sorted.iter().filter_map(move |c| Some(Waiting { ex: c.ex, seconds: c.waited(seen_at, least)? }));
+    let (crowd, unsold) = (longer_than(patience).nth(CROWD - 1), longer_than(UNSOLD_AFTER).next());
+    // It costs little to be shown before somebody who asks the same, so there one is enough, and half of the time.
+    let same = longer_than(patience / 2).find(|w| w.ex >= wanted * SAME);
+    // Of those who ask the same, the one who has waited for longer tells more.
+    [unsold, crowd, same].into_iter().flatten().min_by(|a, b| a.ex.total_cmp(&b.ex).then(b.seconds.cmp(&a.seconds)))
 }
 
 /// One or two listings after which the price more than doubles are usually a mistake or bait.
 /// Three may well be a real cheap group, so for them the jump has to be fourfold.
-/// What anybody could have bought for days is neither. But it may be bad in a way that nobody here knows about, so the
+/// What anybody could have bought for hours is neither. But it may be bad in a way that nobody here knows about, so the
 /// second answer tells whether that is the only reason to keep one.
 fn bait_count(sorted: &[Comparable], seen_at: i64) -> (usize, bool) {
     let most = (sorted.len() / 3).min(sorted.len().saturating_sub(4)).min(3);
     let count = |most: usize| (1..=most).rev().find(|&i| sorted[i].ex > sorted[i - 1].ex * if i > 2 { 4.0 } else { 2.0 }).unwrap_or(0);
-    let waiting = sorted.iter().position(|c| c.unsold_days(seen_at).is_some()).unwrap_or(sorted.len());
+    let waiting = sorted.iter().position(|c| c.waited(seen_at, PASSED_OVER).is_some()).unwrap_or(sorted.len());
     (count(most.min(waiting)), count(most) > waiting)
 }
 
@@ -227,7 +297,8 @@ enum Round {
     UpTo(f64),
 }
 
-fn suggest(used: &[Comparable], value: f64, round: Round, rates: &Rates, settings: &Settings) -> Option<Price> {
+/// `theirs`: the currency of those who wait, when the price has to be lower because of them.
+fn suggest(used: &[Comparable], value: f64, round: Round, theirs: Option<&str>, rates: &Rates, settings: &Settings) -> Option<Price> {
     let (low, high) = (used.first()?.ex, used.last()?.ex);
     let common = used
         .iter()
@@ -241,7 +312,7 @@ fn suggest(used: &[Comparable], value: f64, round: Round, rates: &Rates, setting
         Round::UpTo(asked) if settings.undercut > 0 => Round::Below(asked),
         round => round,
     };
-    let (amount, currency) = round_price(wanted, [preferred, common, "divine", "chaos"], rates, round);
+    let (amount, currency) = round_price(wanted, [preferred, common, "divine", "chaos"], rates, round, theirs);
     Some(Price { amount, exact: None, ex: amount as f64 * rates.get(&currency).unwrap_or(1.0), currency, low, high })
 }
 
@@ -253,23 +324,36 @@ fn quantile(sorted: &[Comparable], q: f64) -> f64 {
 }
 
 /// A price in the game is a whole number, so pick a currency in which rounding does not distort it.
-fn round_price(ex: f64, currencies: [&str; 4], rates: &Rates, round: Round) -> (u32, String) {
+fn round_price(ex: f64, currencies: [&str; 4], rates: &Rates, round: Round, theirs: Option<&str>) -> (u32, String) {
     let down = |units: f64| (units + 1e-6).floor();
+    // Trade puts a price in another currency where its own rates say, see `BELOW_WAITING`.
+    let is_below = |price: f64, currency: &str, asked: f64| match (currency, theirs) {
+        ("exalted", Some("chaos")) => price <= asked * CHAOS_ON_TRADE,
+        _ => price < asked - 1e-6,
+    };
     for currency in currencies {
+        if currency == "divine" && theirs.is_some_and(|theirs| theirs != "divine") {
+            continue; // it would be shown behind them
+        }
         let Some(rate) = rates.get(currency) else { continue };
         let units = ex / rate;
-        // Down is lower than what others ask in any case, but it may take another tenth.
+        let (nearest, lower) = (units.round(), down(units));
         let (ways, asked) = match round {
-            Round::Nearest => (&[(units.round(), 0.1)][..], f64::INFINITY),
-            Round::Below(asked) | Round::UpTo(asked) => (&[(down(units), 0.05), (units.round(), 0.1)][..], asked - 1e-6),
+            Round::Nearest => (&[(nearest, 0.1)][..], f64::INFINITY),
+            // The nearest one may be what the others ask, or without them, what there was before the undercut.
+            Round::Below(asked) | Round::UpTo(asked) if theirs.is_some() => (&[(nearest, 0.1), (lower, 0.06)][..], asked),
+            Round::Below(asked) | Round::UpTo(asked) => (&[(lower, 0.05), (nearest, 0.1)][..], asked),
         };
-        let fits = |(whole, error): &&(f64, f64)| *whole >= 1.0 && (whole - units).abs() / units <= *error && whole * rate < asked;
+        let fits = |(whole, error): &&(f64, f64)| {
+            *whole >= 1.0 && (whole - units).abs() / units <= *error && is_below(whole * rate, currency, asked)
+        };
         if let Some((whole, _)) = ways.iter().find(fits) {
             return (*whole as u32, currency.to_string());
         }
     }
     let whole = match round {
         Round::Nearest => ex.round(),
+        Round::Below(asked) if theirs.is_some() && is_below(ex.round(), "exalted", asked) => ex.round(),
         Round::Below(_) => down(ex),
         Round::UpTo(asked) => ex.round().min(down(asked)),
     };
@@ -301,10 +385,15 @@ mod tests {
         estimate_with(&ex_prices(prices), &Settings::default(), 0)
     }
 
-    /// Listings at these prices, and for how many days they have been there.
-    fn listed(prices: &[(f64, i64)]) -> Vec<Listing> {
-        let aged = |(listing, (_, days)): (Listing, &(f64, i64))| Listing { indexed: Some(unix_now() - days * 24 * 3600 - 60), ..listing };
+    /// Listings at these prices, and for how many hours they have been there.
+    fn listed_for_hours(prices: &[(f64, i64)]) -> Vec<Listing> {
+        let aged = |(listing, (_, hours)): (Listing, &(f64, i64))| Listing { indexed: Some(unix_now() - hours * 3600 - 60), ..listing };
         ex_prices(&prices.iter().map(|(ex, _)| *ex).collect::<Vec<_>>()).into_iter().zip(prices).map(aged).collect()
+    }
+
+    /// The same in days.
+    fn listed(prices: &[(f64, i64)]) -> Vec<Listing> {
+        listed_for_hours(&prices.iter().map(|(ex, days)| (*ex, days * 24)).collect::<Vec<_>>())
     }
 
     #[test]
@@ -374,7 +463,7 @@ mod tests {
 
     #[test]
     fn price_is_a_whole_number_close_to_the_value() {
-        let round = |ex, currency| round_price(ex, [currency, currency, "divine", "chaos"], &rates(), Round::Nearest);
+        let round = |ex, currency| round_price(ex, [currency, currency, "divine", "chaos"], &rates(), Round::Nearest, None);
         assert_eq!(round(605.0, "divine"), (2, "divine".into()));
         assert_eq!(round(450.0, "divine"), (41, "chaos".into())); // 1.5 div is not a whole number
         assert_eq!(round(3.0, "exalted"), (3, "exalted".into()));
@@ -410,10 +499,10 @@ mod tests {
                 assert!((0.9..1.1).contains(&error) && price.ex < asked, "{divine} div and {undercut}%: {}", price.note());
             }
         }
-        // Nobody buys them, so a tenth less. It stays in the same currency wherever one of its numbers is near.
-        let asked = [6, 7, 10, 11, 12, 13, 20];
-        assert_eq!(asked.map(|divine| price(divine, 0, 5).note()), [5, 6, 9, 10, 11, 12, 18].map(|n| format!("~b/o {n} divine")));
-        assert_eq!(price(2, 0, 5).note(), "~b/o 49 chaos");
+        // Nobody buys them, so a little less. It stays in the same currency wherever one of its numbers is near.
+        let asked = [10, 11, 12, 13, 20];
+        assert_eq!(asked.map(|divine| price(divine, 0, 5).note()), [9, 10, 11, 12, 19].map(|n| format!("~b/o {n} divine")));
+        assert_eq!([2, 6].map(|divine| price(divine, 0, 5).note()), ["~b/o 52 chaos", "~b/o 155 chaos"]);
     }
 
     #[test]
@@ -436,12 +525,11 @@ mod tests {
         };
         let of = |listings: &[Listing]| {
             let e = estimate_with(listings, &Settings::default(), 0);
-            (e.price.unwrap().amount, e.confidence, e.unsold.map(|(ex, days)| (ex as i32, days)))
+            (e.price.unwrap().amount, e.confidence, e.waiting.map(|w| (w.ex as i32, w.seconds / (24 * 3600))))
         };
-        assert_eq!(of(&aged(&[0, 1, 1, 0, 1])), (22, Confidence::High, None));
         // The cheapest of those that hang tells it.
-        assert_eq!(of(&aged(&[0, 5, 0, 9, 0])), (18, Confidence::Medium, Some((21, 5))));
-        assert_eq!(of(&aged(&[3, 0, 0, 0, 0])), (18, Confidence::Medium, Some((20, 3))));
+        assert_eq!(of(&aged(&[0, 5, 0, 9, 0])), (20, Confidence::Medium, Some((21, 5))));
+        assert_eq!(of(&aged(&[3, 0, 0, 0, 0])), (19, Confidence::Medium, Some((20, 3))));
         // What is asked for even more than the suggestion changes nothing.
         assert_eq!(of(&aged(&[0, 0, 0, 0, 0])), of(&ex_prices(&[20.0, 21.0, 22.0, 23.0, 24.0])));
         let dearer =
@@ -457,19 +545,129 @@ mod tests {
         }
     }
 
+    /// The price, what the others ask who have waited for hours, and how sure it is.
+    fn beside(prices: &[(f64, i64)], settings: &Settings) -> (u32, Option<i32>, Confidence) {
+        let e = estimate_with(&listed_for_hours(prices), settings, 0);
+        (e.price.unwrap().amount, e.waiting.map(|w| w.ex as i32), e.confidence)
+    }
+
+    #[test]
+    fn whoever_asks_as_much_as_a_crowd_that_waits_only_waits_with_it() {
+        let balanced = |prices: &[(f64, i64)]| beside(prices, &Settings::default());
+        let crowd = |hours: [i64; 6]| hours.map(|hours| (60.0, hours));
+        assert_eq!(balanced(&crowd([0, 1, 1, 0, 1, 0])), (60, None, Confidence::High), "they have all come just before");
+        assert_eq!(balanced(&crowd([0, 5, 0, 1, 4, 0])), (57, Some(60), Confidence::High));
+        // It costs little to be shown before the only one who has waited, but his price does not tell what a cheaper one is worth.
+        assert_eq!(balanced(&crowd([0, 0, 3, 0, 0, 0])), (57, Some(60), Confidence::High));
+        assert_eq!(balanced(&[(50.0, 9), (60.0, 0), (60.0, 0), (60.0, 1), (62.0, 0)]), (60, None, Confidence::High));
+        assert_eq!(balanced(&[(50.0, 9), (50.0, 5), (60.0, 0), (60.0, 1), (62.0, 0)]), (48, Some(50), Confidence::High));
+        // What the others ask is known only from the listings beyond the five cheapest.
+        assert_eq!(
+            balanced(&[(50.0, 0), (55.0, 1), (60.0, 0), (60.0, 1), (60.0, 0), (60.0, 7), (61.0, 9)]),
+            (57, Some(60), Confidence::High)
+        );
+        // A price that is lower anyway stays.
+        assert_eq!(balanced(&[(50.0, 0), (50.0, 1), (50.0, 0), (60.0, 7), (60.0, 9)]), (50, None, Confidence::High));
+        // A whole orb is too much of a small price.
+        assert_eq!(balanced(&[(3.0, 9); 6]), (3, Some(3), Confidence::High));
+    }
+
+    /// The price note when these sellers ask so much and have waited for so many hours.
+    fn note_beside(listed: &[(f64, &str, i64)], settings: &Settings) -> String {
+        let aged = |(i, (amount, currency, hours)): (usize, &(f64, &str, i64))| Listing {
+            indexed: Some(unix_now() - hours * 3600 - 60),
+            ..listing(&format!("s{i}"), *amount, currency)
+        };
+        estimate_with(&listed.iter().enumerate().map(aged).collect::<Vec<_>>(), settings, 0).price.unwrap().note()
+    }
+
+    #[test]
+    fn rounding_does_not_lead_back_to_those_who_wait() {
+        let note = |listed: &[(f64, &str, i64)]| note_beside(listed, &Settings::default());
+        // The middle is low enough, but as a whole number of Chaos Orbs it would be what the last two ask.
+        let four = (4.0, "chaos", 0);
+        assert_eq!(note(&[four, four, (50.0, "exalted", 0), (5.0, "chaos", 9), (5.0, "chaos", 72)]), "~b/o 50 exalted");
+        assert_eq!(note(&[four, four, (50.0, "exalted", 0), (5.0, "chaos", 0), (5.0, "chaos", 0)]), "~b/o 5 chaos");
+        assert_eq!(note(&[7.0, 7.0, 8.0, 8.0].map(|ex| (ex, "exalted", if ex > 7.5 { 72 } else { 0 }))), "~b/o 7 exalted");
+        // It goes down no further than it has to.
+        assert_eq!(note(&[(1.0, "chaos", 5); 5]), "~b/o 10 exalted");
+        assert_eq!(note(&[(3.0, "chaos", 5); 5]), "~b/o 31 exalted");
+        // Trade may count a Chaos Orb for a little less than it is exchanged for.
+        assert_eq!(note(&[(1.0, "chaos", 5), (1.0, "chaos", 5), (12.0, "exalted", 0), (12.0, "exalted", 0)]), "~b/o 10 exalted");
+        // It shows two Divine Orbs behind 56 Chaos Orbs, although they are exchanged for less.
+        let two = (2.0, "divine", 0);
+        assert_eq!(note(&[two, two, two, (56.0, "chaos", 5), (56.0, "chaos", 9)]), "~b/o 53 chaos");
+    }
+
+    #[test]
+    fn beside_those_who_wait_the_currency_stays_the_one_that_was_asked() {
+        // Two Chaos Orbs would be much less than these ask.
+        let settings = Settings { price_currency: PriceCurrency::Divine, ..Default::default() };
+        assert_eq!(note_beside(&[(25.0, "exalted", 5); 5], &settings), "~b/o 24 exalted");
+    }
+
+    #[test]
+    fn it_does_not_matter_which_of_equal_listings_comes_first() {
+        let aged = |hours: i64| Listing { indexed: Some(unix_now() - hours * 3600 - 60), ..listing("same", 60.0, "exalted") };
+        let others = [1, 2, 3, 4].map(|i| listing(&format!("s{i}"), 60.0, "exalted"));
+        let of = |same: [Listing; 2]| {
+            let e = estimate_with(&[&same[..], &others].concat(), &Settings::default(), 0);
+            (e.price.unwrap().amount, e.waiting.is_some())
+        };
+        assert_eq!(of([aged(0), aged(5)]), (57, true));
+        assert_eq!(of([aged(5), aged(0)]), (57, true));
+    }
+
+    #[test]
+    fn a_dearer_one_that_waits_does_not_take_the_undercut_back() {
+        for undercut in [1, 2, 5, 10] {
+            let settings = Settings { undercut, ..Default::default() };
+            let of = |hours: i64| beside(&[(20.0, 0), (20.0, 0), (20.0, 0), (21.0, hours), (22.0, 0)], &settings).0;
+            assert_eq!(of(3), of(0), "{undercut}%");
+        }
+    }
+
+    #[test]
+    fn the_longest_wait_of_those_who_ask_the_same_is_told() {
+        let of = |hours: [i64; 5]| {
+            let e = estimate_with(&listed_for_hours(&hours.map(|hours| (20.0, hours))), &Settings::default(), 0);
+            (e.price.unwrap().amount, e.confidence, e.waiting.unwrap().is_unsold())
+        };
+        // Trade shows them in any order.
+        assert_eq!(of([72, 5, 0, 0, 0]), (19, Confidence::Medium, true));
+        assert_eq!(of([5, 72, 0, 0, 0]), of([72, 5, 0, 0, 0]));
+        assert_eq!(of([5, 5, 72, 72, 72]), of([72, 5, 0, 0, 0]));
+    }
+
+    #[test]
+    fn the_patient_wait_longer() {
+        let of = |hours: i64| {
+            let with = |price_target| beside(&[(60.0, hours); 6], &Settings { price_target, ..Default::default() }).0;
+            [PriceTarget::Quick, PriceTarget::Balanced, PriceTarget::Patient].map(with)
+        };
+        assert_eq!([0, 1, 5, 25].map(of), [[60, 60, 60], [57, 60, 60], [57, 57, 60], [57, 57, 57]]);
+    }
+
+    /// This waystone was priced at 125 Exalted Orbs, and it was even called reliable.
+    #[test]
+    fn cheap_ones_that_wait_are_not_bait() {
+        let hours = [(2.0, 1), (5.0, 5), (8.0, 17), (50.0, 32), (112.0, 16), (125.0, 14), (125.0, 0), (150.0, 11), (188.0, 4), (1160.0, 1)];
+        assert_eq!(beside(&hours, &Settings::default()), (7, Some(8), Confidence::Low));
+    }
+
     #[test]
     fn one_old_listing_does_not_halve_a_small_price() {
         let of = |prices: &[(f64, i64)]| {
             let e = estimate_with(&listed(prices), &Settings::default(), 0);
-            assert!(e.unsold.is_some() && e.confidence == Confidence::Medium, "{prices:?}");
+            assert!(e.waiting.is_some() && e.confidence == Confidence::Medium, "{prices:?}");
             e.price.unwrap().amount
         };
         let same = |ex: f64, old: usize| of(&[0, 1, 2, 3, 4].map(|i| (ex, if i < old { 2 } else { 0 })));
         assert_eq!([2.0, 3.0, 4.0, 5.0].map(|ex| same(ex, 1)), [2, 3, 4, 5]);
         assert_eq!([2.0, 3.0, 4.0, 5.0].map(|ex| same(ex, 5)), [1, 2, 3, 4]);
         assert_eq!((same(3.0, 2), same(3.0, 3)), (3, 2), "most of them");
-        // Where a tenth is about a whole number, one is enough.
-        assert_eq!([6.0, 10.0, 11.0, 13.0, 20.0].map(|ex| same(ex, 1)), [5, 9, 10, 12, 18]);
+        // Where a whole orb is not much, one is enough.
+        assert_eq!([7.0, 10.0, 11.0, 13.0, 20.0].map(|ex| same(ex, 1)), [6, 9, 10, 12, 19]);
         // Nobody else asks so little, and still nobody buys it.
         assert_eq!(of(&[(3.0, 2), (5.0, 0), (5.0, 0), (6.0, 0), (6.0, 0)]), 2);
     }
@@ -479,7 +677,7 @@ mod tests {
         let of = |listings: &[Listing]| {
             let e = estimate_with(listings, &Settings::default(), 0);
             let baits = e.comparables.iter().filter(|c| c.outlier).count();
-            (baits, e.price.unwrap().amount, e.confidence, e.unsold.map(|(ex, days)| (ex as i32, days)))
+            (baits, e.price.unwrap().amount, e.confidence, e.waiting.map(|w| (w.ex as i32, w.seconds / (24 * 3600))))
         };
         let fair = [(20.0, 0), (20.0, 0), (22.0, 0), (25.0, 0), (25.0, 0)];
         let with = |cheap: &[(f64, i64)]| listed(&[cheap, &fair].concat());
@@ -508,8 +706,8 @@ mod tests {
             };
             let listings: Vec<_> = (0..5).map(listing).map(Arc::new).collect();
             let e = estimate(&listings, &own, &rates(), &Settings::default(), 1, unix_now());
-            (e.price.unwrap().amount, e.from_weaker, e.unsold.is_some())
+            (e.price.unwrap().amount, e.from_weaker, e.waiting.is_some())
         };
-        assert_eq!((of(10), of(20)), ((20, true, false), (18, false, true)));
+        assert_eq!((of(10), of(20)), ((20, true, false), (19, false, true)));
     }
 }

@@ -12,8 +12,18 @@ const WIDEN_STEPS: [(i32, usize); 3] = [(0, 0), (15, 0), (30, 0)];
 /// they go first.
 const WIDEN_EXTRAS: [(i32, usize); 3] = [(0, 1), (0, usize::MAX), (15, usize::MAX)];
 
-/// The most searches one item may need: the strict one, and all the steps.
+/// The most searches one item needs: the strict one, and all the steps. What trade finds too many of may need two more, but
+/// it hardly ever needs all the steps.
 pub const MOST_STEPS: usize = 1 + WIDEN_STEPS.len();
+
+/// Which of the listings that fit trade is to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// Only the cheapest one of each seller.
+    pub one_per_seller: bool,
+    /// Only those that cost no more Exalted Orbs than this, by the rates of trade.
+    pub up_to: Option<u32>,
+}
 
 /// Search conditions: "the same kind of item, and what matters is not worse".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,8 +190,7 @@ impl QuerySpec {
         Value::Array(groups)
     }
 
-    /// `one_per_seller` asks trade to show only the cheapest listing of each seller.
-    pub fn to_json(&self, settings: &Settings, one_per_seller: bool) -> Value {
+    pub fn to_json(&self, settings: &Settings, shown: Shown) -> Value {
         let option = |value: &str| json!({"option": value});
         let mut misc = Map::new();
         if let Some(identified) = self.identified {
@@ -191,8 +200,11 @@ impl QuerySpec {
             misc.insert("corrupted".into(), option(if corrupted { "true" } else { "false" }));
         }
         let mut trade = Map::new();
-        if one_per_seller {
+        if shown.one_per_seller {
             trade.insert("collapse".into(), option("true"));
+        }
+        if let Some(most) = shown.up_to {
+            trade.insert("price".into(), json!({"max": most}));
         }
         if settings.listed_within != ListedWithin::Any {
             trade.insert("indexed".into(), option(settings.listed_within.id()));

@@ -46,10 +46,14 @@ impl Listing {
     }
 }
 
+/// Trade counts no further. Of so many it does not show the cheapest: it puts only those in order that it has found first.
+pub const MOST_COUNTED: u64 = 10_000;
+
 #[derive(Clone, Debug)]
 pub struct SearchResult {
     pub id: String,
     pub ids: Vec<String>,
+    /// How many there are, but no more than [`MOST_COUNTED`].
     pub total: u64,
 }
 
