@@ -18,6 +18,7 @@ eframe.workspace = true
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+journal.workspace = true
 marks.workspace = true
 net.workspace = true
 paint.workspace = true
@@ -49,6 +50,7 @@ publish = false
 [workspace.dependencies]
 app = { path = "crates/app" }
 item = { path = "crates/item" }
+journal = { path = "crates/journal" }
 marks = { path = "crates/marks" }
 net = { path = "crates/net" }
 paint = { path = "crates/paint" }

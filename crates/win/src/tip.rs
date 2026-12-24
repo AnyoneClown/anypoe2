@@ -4,7 +4,7 @@ use super::game::{cursor, game_area};
 use super::layered::Layered;
 use app::Shared;
 use marks::{Area, Hint, Tip};
-use paint::{draw_card, draw_tip, draw_total};
+use paint::{draw_card, draw_progress, draw_tip, draw_total};
 use pictures::pictures_version;
 use settings::ThemeName;
 use std::time::Instant;
@@ -60,6 +60,7 @@ impl TipWindow {
                 Hint::Label(label) => draw_tip(label, game.height / 36, theme),
                 Hint::Card(card) => draw_card(card, game.height, theme),
                 Hint::Total(total) => draw_total(total, game.height, theme),
+                Hint::Progress(progress) => draw_progress(progress, game.height, theme),
             };
             let area = beside(game, tip.point, (picture.width, picture.height), picture.margin);
             if !self.window.paint(area, |pixels| pixels.copy_from_slice(&picture.pixels)) {

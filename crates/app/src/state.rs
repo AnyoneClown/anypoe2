@@ -1,6 +1,7 @@
 //! The list of items and everything that can be done with it.
 
 use super::entry::{count, Entry, Status};
+use super::maps::Maps;
 use super::saved::{self, Snapshot};
 use super::shop::{Check, Found, Shop};
 use super::updates::Update;
@@ -60,6 +61,8 @@ pub struct State {
     pub details_asked: u64,
     /// What the player has for sale, and what they have sold.
     pub shop: Shop,
+    /// The maps that were played, and the experience.
+    pub maps: Maps,
     pub settings: Settings,
     pub leagues: Vec<String>,
     pub rates: Option<Rates>,

@@ -11,6 +11,7 @@ mod hotkeys;
 mod language;
 mod list;
 mod looks;
+mod maps;
 mod notices;
 mod proxies;
 mod regexes;

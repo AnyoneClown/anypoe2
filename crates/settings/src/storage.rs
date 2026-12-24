@@ -68,7 +68,9 @@ impl Settings {
             }
         }
         // A command that is new in this version may come with a key the player has already given to another one.
-        for command in Command::ALL.into_iter().filter(|command| !command.is_needed()) {
+        let mut commands: Vec<_> = Command::ALL.into_iter().filter(|command| !command.is_needed()).collect();
+        commands.sort_by_key(|command| *command != Command::Clock); // the newest one gives way
+        for command in commands {
             let key = |command: Command| Hotkey::parse(command.hotkey(&self)).ok();
             if Command::ALL.into_iter().any(|other| other != command && key(command).is_some() && key(other) == key(command)) {
                 command.hotkey_mut(&mut self).clear();
@@ -187,6 +189,10 @@ mod tests {
         // The player uses its key for something else already.
         assert_eq!(keys(r#"{"hotkey_add": "Ctrl+Shift+E"}"#), ["Ctrl+Shift+E", "", ""]);
         assert_eq!(keys(r#"{"hotkey_trade": "ctrl+shift+e"}"#), ["Ctrl+Q", "", "ctrl+shift+e"]);
+        for old in ["hotkey_total", "hotkey_trade", "hotkey_clear"] {
+            let settings = Settings::from_json(&format!(r#"{{"{old}": "Ctrl+Shift+T"}}"#)).unwrap();
+            assert_eq!(settings.hotkey_clock, "", "{old}");
+        }
     }
 
     #[test]
@@ -249,6 +255,7 @@ mod tests {
         };
         assert!(alike(|s| s.undercut = 5) && alike(|s| s.skip_bait = false) && alike(|s| s.scale = 120));
         assert!(alike(|s| s.free_position = Some([1, 2])) && alike(|s| s.details_open = true));
+        assert!(alike(|s| (s.clock, s.clock_place) = (true, Some([1, 2]))));
         assert!(!alike(|s| s.sample = 9) && !alike(|s| s.similarity = 70) && !alike(|s| s.widen_search = false));
         assert!(!alike(|s| s.listing_status = ListingStatus::Any) && !alike(|s| s.listed_within = ListedWithin::Hour1));
     }
@@ -260,6 +267,8 @@ mod tests {
             listed_within: ListedWithin::Days3,
             free_position: Some([1, -2]),
             details_open: true,
+            clock: true,
+            clock_place: Some([30, 400]),
             ..Default::default()
         };
         assert_eq!(Settings::from_json(&serde_json::to_string(&s).unwrap()), Some(s));

@@ -4,20 +4,28 @@
 //! through the inventory, repeats a press or acts in the game on a timer. The timers only look
 //! after the panel itself.
 //!
+//! The screen is looked at in one place only, `experience`, and only once for a press of the player.
+//!
 //! No function here may be called while `Shared` is locked: a window call can wait for another
 //! thread, and that thread may be waiting for the lock.
 
 mod clipboard;
+mod clock;
 mod desktop;
+mod experience;
 mod game;
 mod input;
 mod layered;
+mod letters;
+mod log;
+mod ocr;
 mod panel;
 mod prices;
 mod tip;
 
 pub use desktop::Windows;
 pub use input::run_input;
+pub use log::{game_log, wall_clock_ahead};
 pub use panel::{attach_panel, PANEL_WIDTH};
 
 use std::ptr::{null, null_mut};

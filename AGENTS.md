@@ -19,6 +19,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | Crate | What it does | Uses |
 | --- | --- | --- |
 | `item` | reads the copied text of an item, and writes such a text for one found on trade; the rules of every kind, the tables of tablets and of what is exchanged, which modifiers players pay for | |
+| `journal` | what the log of the game tells about the maps, and what the words over the experience bar mean | |
 | `net` | the own connection and the proxies, and the limit of each | |
 | `update` | whether there is a newer version on GitHub, and its setup | `net` |
 | `settings` | everything the player can choose, and `settings.json`; how a file next to the program is written | `item`, `net` |
@@ -26,10 +27,10 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | `pictures` | the pictures of the currencies, the tablets and what is exchanged, and their folder | `trade` |
 | `pricing` | an item becomes a search, and its listings a price | `item`, `net`, `settings`, `trade` |
 | `app` | the list of items and the shop of the player, how the threads share them, and the thread that decides what to ask next | all above |
-| `marks` | which price is shown over which cell of the game | `app`, `item`, `pricing`, `settings` |
+| `marks` | which price is shown over which cell of the game; what the card with the experience and the clock say | `app`, `item`, `journal`, `pricing`, `settings` |
 | `paint` | the colours, the fonts, and what is drawn over the game | `marks`, `pictures`, `settings`, `trade` |
 | `ui` | the panel | everything but `marks` and `win` |
-| `win` | hotkeys, clipboard, the windows over the game | everything but `ui`, `net`, `trade` and `pricing` |
+| `win` | hotkeys, clipboard, the windows over the game; the one place where the screen is read | everything but `ui`, `net`, `trade` and `pricing` |
 
 `ui` and `win` do not know each other: the panel asks the system for something through the trait `app::Desktop`.
 
@@ -64,6 +65,10 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | how that looks | `paint/src/stamps.rs` |
 | the card of a stack beside the cursor | what it says: `marks/src/card.rs`; how it looks: `paint/src/card.rs` |
 | the card with the total of the inventory | what it says: `marks/src/total.rs`; how it looks: `paint/src/card.rs` |
+| what counts as a map, as its time and as a death | `journal/src/line.rs`, `follow.rs`, `played.rs`; the thread that follows the log: `app/src/maps.rs` |
+| the page with the maps | `ui/src/maps_page.rs` |
+| how the experience is read | from the screen to words: `win/src/experience.rs`, `letters.rs`, `ocr.rs`; from words to a number: `journal/src/experience.rs`; how much was gained: `journal/src/gain.rs` |
+| the card with the experience, and the clock of the map | what they say: `marks/src/progress.rs`, `clock.rs`; how they look: `paint/src/maps.rs`; where the clock is: `win/src/clock.rs` |
 | the prices in the tab of the currency, whose cells are not known | `marks/src/tracker/loose.rs` |
 | the new prices over a whole tab of the shop | `marks/src/tracker/shop.rs` |
 | what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
@@ -93,6 +98,8 @@ Run the whole of it before you hand anything over. It also builds the `dlltool` 
 | `$env:SEEDS = 20000; cargo test --profile quick -p net simulation` | the limits against a made-up trade site that counts for itself; run it after every change in `net/src/ratelimit.rs`, `route.rs` or `place.rs` |
 | `cargo run --release --example bench` | how long everything the player may notice takes, or only the lines with your words: `-- frame stash`; compare it with `main` on the same computer when nothing else is running. `--profile quick` instead of `--release` is built much sooner and is good enough while you are working |
 | `cargo run --example preview -- list target\list.png` | a picture of a page of the panel, for looking at a change of the interface; the comment at the top of it names the pages. It opens a window for a moment |
+| `$env:WAYSTONE_LOG = "<Client.txt>"; cargo test -p journal --release -- --ignored --nocapture real_log` | every map in a real log. It prints only areas and numbers; a log has private messages in it, so never show or copy one |
+| `cargo test -p win -- --ignored --nocapture drawn_words` | how well the experience is read from numbers drawn like those of the game, in three sizes |
 | `cargo run --example hotkey_test` | the hotkeys and the prices over a made-up game window; it takes the mouse and the keyboard for a moment |
 | `powershell -ExecutionPolicy Bypass -File tools\setup-exe.ps1` | the setup, in `target\setup`; needs Inno Setup 6 |
 | `cargo run --example price -- "<league>" <files>` | prices copied texts of items on the real trade site |
@@ -101,7 +108,8 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 
 ## What must stay true
 
-- **One key press is one action in the game.** That is a rule of GGG. Nothing presses a key by itself, repeats a press or reads the screen.
+- **One key press is one action in the game.** That is a rule of GGG. Nothing presses a key by itself or repeats a press, and nothing in the log of the game may cause one.
+- **The screen is read only for the experience**: one small picture for one press with the cursor on its bar, because GGG allows it once for every manual press. Never on a timer, and never for anything else.
 - **No limit of trade is ever exceeded**, on any address, whatever fails. A fifth of every limit, but no more than 20 requests, is kept free.
 - **Nothing that may wait runs while the state is locked**: no function of `win`, no request, no file. `must_be_unlocked` tells when it does. The state may be locked first and the addresses in `net` after it, never the other way round.
 - **Drawing changes nothing.** The panel reads the state and collects `Action`s, which are carried out when it is unlocked.
@@ -109,6 +117,7 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 - **The newest item is priced first**, and the last free searches are kept for it. What is only priced again leaves a few of the long limits for the next item the player copies. An item that has to wait does not hold up the others. What is in the shop comes after the whole list, and takes a search only while there are a few to spare.
 - **Nothing in the panel moves by itself**: not the rows, not the buttons, not the scroll position. Before you add a setting, look for a fixed rule that is right for everybody.
 - **`settings.json` and `list.json` of an older version still work**, and a damaged one is kept.
+- **Nothing of what others write in the game is kept.** A line of the log is one of those about the player, or it is forgotten at once.
 - **Nothing is installed without a click**, and only a setup from the releases of this repository whose sum is right. The name of the setup, the mutex and the `AppId` never change, or the installed versions could not be updated.
 
 ## Style

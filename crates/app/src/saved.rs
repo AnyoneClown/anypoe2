@@ -4,9 +4,11 @@
 //! else is worked out of these again, so another version of the program may do it in another way.
 
 use super::entry::{Entry, Status};
+use super::maps::Maps;
 use super::shop::{Sale, Shop, Ware};
 use super::State;
 use item::Limits;
+use journal::{Experience, Look};
 use pricing::{Conditions, Found, PriceResult, Stack};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -25,6 +27,7 @@ pub(super) struct Snapshot {
     order: Vec<u64>,
     items: Vec<Kept<Arc<Listing>>>,
     shop: KeptShop<Kept<Arc<Listing>>>,
+    maps: KeptMaps,
 }
 
 /// What was for sale at the last check, and what was sold before it. `T` is an item: with shared listings or as it is
@@ -40,6 +43,29 @@ struct KeptShop<T> {
     wares: Vec<(Offer, T)>,
     #[serde(deserialize_with = "one_by_one")]
     sales: Vec<KeptSale>,
+}
+
+/// What the log of the game does not tell. The maps themselves are read from it again.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptMaps {
+    log: String,
+    #[serde(deserialize_with = "one_by_one")]
+    looks: Vec<(i64, u64)>,
+}
+
+impl KeptMaps {
+    fn of(maps: &Maps) -> Self {
+        let log = maps.path.as_ref().and_then(|path| path.to_str()).unwrap_or_default().into();
+        Self { log, looks: maps.looks.iter().map(|look| (look.at, look.experience.points())).collect() }
+    }
+
+    fn into_maps(self) -> Maps {
+        let look = |(at, points)| Some(Look { at, experience: Experience::new(points)? });
+        let mut looks: Vec<Look> = self.looks.into_iter().filter_map(look).collect();
+        looks.sort_by_key(|look| look.at);
+        Maps { path: (!self.log.is_empty()).then(|| self.log.into()), looks, ..Maps::default() }
+    }
 }
 
 /// What cannot be read does not take the others with it.
@@ -225,6 +251,7 @@ struct File {
     /// Read one by one, so that one that cannot be read does not take the others with it.
     items: Vec<Value>,
     shop: KeptShop<Value>,
+    maps: KeptMaps,
 }
 
 impl Snapshot {
@@ -236,6 +263,7 @@ impl Snapshot {
             order: order.to_vec(),
             items: state.entries.iter().map(Kept::of).collect(),
             shop: KeptShop::of(&state.shop),
+            maps: KeptMaps::of(&state.maps),
         }
     }
 
@@ -248,6 +276,7 @@ impl Snapshot {
             order: self.order.clone(),
             items: self.items.iter().map(Kept::to_value).collect(),
             shop: self.shop.to_file(),
+            maps: self.maps.clone(),
         };
         serde_json::to_string(&file).unwrap_or_default()
     }
@@ -275,6 +304,7 @@ pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
     entries.dedup_by_key(|entry| entry.id);
     state.entries = entries;
     state.shop = file.shop.into_shop(state);
+    state.maps = file.maps.into_maps();
     let mut order = file.order;
     let mut seen = std::collections::HashSet::new();
     order.retain(|id| state.entries.iter().any(|entry| entry.id == *id) && seen.insert(*id));
@@ -354,6 +384,21 @@ mod tests {
         assert_eq!((next.entries[0].price_ex(), next.entries[0].status.clone()), (Some(150.0), Status::Done));
         assert_eq!(next.entries[0].result.as_ref().unwrap().stack.unwrap().1, stack);
         assert!(!next.entries[0].needs_search(), "there is nothing newer yet");
+    }
+
+    #[test]
+    fn the_experience_and_the_place_of_the_log_are_kept() {
+        let mut state = State::default();
+        state.maps.path = Some("C:/Games/logs/Client.txt".into());
+        state.maps.look(5, Experience::new(2_958_905_000).unwrap());
+        state.maps.look(9, Experience::new(3_000_000_000).unwrap());
+        let next = restarted(&state, Settings::default());
+        assert_eq!((&next.maps.path, &next.maps.looks), (&state.maps.path, &state.maps.looks));
+        // What no character can have is left out, and a file of an older version has nothing of all that.
+        let mut state = State::default();
+        assert!(state.restore(r#"{"maps": {"looks": [[7, 5000000000], [3, "many"], [6, 10], [2, 20]]}}"#));
+        assert_eq!(state.maps.looks.iter().map(|look| look.at).collect::<Vec<_>>(), [2, 6]);
+        assert!(State::default().restore("{}") && state.maps.path.is_none());
     }
 
     #[test]

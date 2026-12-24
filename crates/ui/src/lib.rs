@@ -1,5 +1,5 @@
 //! The panel: a list of items, the details of the selected one, the shop of the player, the texts for the search field
-//! of the stash, and the settings.
+//! of the stash, their maps, and the settings.
 //!
 //! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
 //! state is no longer locked. Each part of the panel has a file or a folder of its own.
@@ -9,6 +9,7 @@ mod details;
 mod footer;
 mod format;
 mod list;
+mod maps_page;
 mod orbs;
 mod proxies;
 mod regex_page;
@@ -23,6 +24,7 @@ mod widgets;
 use actions::Action;
 use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
 use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
+use maps_page::MapsPage;
 use regex_page::RegexPage;
 use settings::ThemeName;
 use settings_page::SettingsPage;
@@ -52,8 +54,9 @@ pub struct App {
     settings_tab: usize,
     /// Open instead of the list. The settings are shown over it.
     shop: Option<ShopPage>,
-    /// The same. Only one of the two is open.
+    /// The same. Only one of the three is open.
     regexes: Option<RegexPage>,
+    maps: Option<MapsPage>,
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
@@ -98,6 +101,7 @@ impl App {
             settings_tab: 0,
             shop: None,
             regexes: None,
+            maps: None,
             details: Default::default(),
             look: None,
             shown: 0,
@@ -133,6 +137,11 @@ impl App {
         self.regexes.get_or_insert_default().edit(&state, at);
     }
 
+    /// Opens the maps of this session, or those of the last days. For the preview example.
+    pub fn open_maps(&mut self, with_days: bool) {
+        self.maps = Some(if with_days { MapsPage::with_days() } else { MapsPage::default() });
+    }
+
     /// Shows the modifiers of the selected item. For the preview example.
     pub fn open_modifiers(&mut self) {
         self.details.tab = details::Tab::Modifiers;
@@ -158,8 +167,9 @@ impl App {
         }
         let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
         let mut texts = names.chain([state.settings.league.as_str()]);
-        self.has_system_fonts =
-            texts.any(theme::needs_system_fonts) || self.regexes.as_ref().is_some_and(|page| page.needs_system_fonts(state));
+        let has_maps = self.maps.is_some() && state.maps.played.runs.iter().any(|run| theme::needs_system_fonts(&run.name));
+        let has_regexes = self.regexes.as_ref().is_some_and(|page| page.needs_system_fonts(state));
+        self.has_system_fonts = has_maps || has_regexes || texts.any(theme::needs_system_fonts);
         self.has_system_fonts
     }
 }
@@ -219,7 +229,8 @@ impl App {
             if let Update::Loaded(release, setup) = &state.update {
                 actions.push(Action::Install(release.clone(), setup.clone()));
             }
-            schedule_repaint(context, &state, self.settings.is_some());
+            let has_clock = self.settings.is_some() || self.maps.is_some() && state.maps.is_running();
+            schedule_repaint(context, &state, has_clock, self.maps.is_some());
         }
         if needs_fonts {
             must_be_unlocked();
@@ -243,13 +254,14 @@ impl App {
         // They are below the list, so a press in the game leaves the other pages. What is being written is not lost: then it
         // waits until the form is closed.
         if !has_form && std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
-            (self.shop, self.regexes) = (None, None);
+            (self.shop, self.regexes, self.maps) = (None, None, None);
         }
-        let page = match (&self.settings, &self.shop, &self.regexes) {
+        let page = match (&self.settings, &self.shop, &self.regexes, &self.maps) {
             (Some(_), ..) => Page::Settings,
-            (_, Some(_), _) => Page::Shop,
+            (_, Some(_), ..) => Page::Shop,
             _ if has_form => Page::RegexForm,
-            (.., Some(_)) => Page::Regexes,
+            (_, _, Some(_), _) => Page::Regexes,
+            (.., Some(_)) => Page::Maps,
             _ => Page::List,
         };
         let chrome = Frame::new().fill(t.chrome);
@@ -265,6 +277,10 @@ impl App {
             return;
         }
         if let Some(page) = &mut self.regexes {
+            self.line = page.show(context, state, actions);
+            return;
+        }
+        if let Some(page) = &mut self.maps {
             self.line = page.show(context, state, actions);
             return;
         }
@@ -324,13 +340,13 @@ fn expire_notices(context: &egui::Context, state: &mut LockedState) {
     }
 }
 
-fn schedule_repaint(context: &egui::Context, state: &State, in_settings: bool) {
+fn schedule_repaint(context: &egui::Context, state: &State, has_clock: bool, has_maps: bool) {
     let ahead = |until: Option<Instant>| until.is_some_and(|until| until > Instant::now());
-    // The Proxies tab and the hint of the footer count down too.
-    if in_settings || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
+    // The clock of the map, the Proxies tab and the hint of the footer change every second.
+    if has_clock || ahead(state.waiting_until) || state.network.routes.iter().any(|r| ahead(r.limited_until)) {
         context.request_repaint_after(Duration::from_secs(1));
-    } else if !state.entries.is_empty() || state.shop.checked_at.is_some() {
-        context.request_repaint_after(Duration::from_secs(60)); // the ages of prices and listings
+    } else if !state.entries.is_empty() || state.shop.checked_at.is_some() || has_maps {
+        context.request_repaint_after(Duration::from_secs(60)); // the ages of prices, listings, looks and maps
     }
 }
 

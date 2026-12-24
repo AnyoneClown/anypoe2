@@ -7,6 +7,7 @@
 mod desktop;
 mod entry;
 mod leagues;
+mod maps;
 mod saved;
 mod shared;
 mod shop;
@@ -18,6 +19,7 @@ mod worker;
 pub use desktop::Desktop;
 pub use entry::{count, plural, Entry, Status};
 pub use leagues::is_private_league;
+pub use maps::{run_maps, Log, Maps};
 pub use shared::{run_keeper, LockedState, Shared};
 pub use shop::{Check, Sale, Shop, Verdict, Ware};
 pub use state::{Added, Before, Notice, State};

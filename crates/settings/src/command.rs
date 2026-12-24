@@ -10,20 +10,22 @@ pub enum Command {
     Add,
     Total,
     Toggle,
+    Clock,
     Trade,
     Clear,
 }
 
 impl Command {
     /// In the order of the settings page.
-    pub const ALL: [Self; 5] = [Self::Add, Self::Total, Self::Toggle, Self::Trade, Self::Clear];
+    pub const ALL: [Self; 6] = [Self::Add, Self::Total, Self::Toggle, Self::Clock, Self::Trade, Self::Clear];
 
     /// The title and the hint on the settings page.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Add => ("Add an item", "Prices the waystone, tablet or stack of currency under the cursor"),
+            Self::Add => ("Add an item", "Prices the waystone, tablet or stack of currency under the cursor. On the experience bar it tells how much you have gained"),
             Self::Total => ("Total of the inventory", "What the waystones and tablets you have priced in it are worth together"),
             Self::Toggle => ("Show or hide the panel", "Together with the prices over the items"),
+            Self::Clock => ("Clock of the map", "Puts it where the cursor is, or takes it away"),
             Self::Trade => ("Open the search on trade", "For the item selected in the list"),
             Self::Clear => ("Clear the list", "It can be undone for a few seconds"),
         }
@@ -39,6 +41,7 @@ impl Command {
             Self::Add => &settings.hotkey_add,
             Self::Total => &settings.hotkey_total,
             Self::Toggle => &settings.hotkey_toggle,
+            Self::Clock => &settings.hotkey_clock,
             Self::Trade => &settings.hotkey_trade,
             Self::Clear => &settings.hotkey_clear,
         }
@@ -49,6 +52,7 @@ impl Command {
             Self::Add => &mut settings.hotkey_add,
             Self::Total => &mut settings.hotkey_total,
             Self::Toggle => &mut settings.hotkey_toggle,
+            Self::Clock => &mut settings.hotkey_clock,
             Self::Trade => &mut settings.hotkey_trade,
             Self::Clear => &mut settings.hotkey_clear,
         }

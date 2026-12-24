@@ -14,6 +14,7 @@ pub enum Page {
     Regexes,
     /// One of them is being written, and the settings would take its place.
     RegexForm,
+    Maps,
     Settings,
 }
 
@@ -32,11 +33,12 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
     let mut right = bar.right();
     ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let size = vec2(34.0, TITLE_HEIGHT);
+        // The league needs the rest.
+        let size = vec2(29.0, TITLE_HEIGHT);
         let hint = match page {
             Page::Settings => "Close the settings without saving",
             Page::RegexForm => "Close the form without saving",
-            Page::Shop | Page::Regexes => "Back to the list",
+            Page::Shop | Page::Regexes | Page::Maps => "Back to the list",
             Page::List => "Close the program",
         };
         if icon_button(ui, Icon::Close, size, hint).clicked() {
@@ -45,6 +47,7 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
                 Page::Shop => Action::CloseShop,
                 Page::Regexes => Action::CloseRegexes,
                 Page::RegexForm => Action::CloseRegexForm,
+                Page::Maps => Action::CloseMaps,
                 Page::List => Action::CloseProgram,
             });
         }
@@ -54,6 +57,10 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         }
         if !matches!(page, Page::Settings | Page::RegexForm) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
+        }
+        let hint = "My maps: how long they take, and how the experience grows";
+        if page == Page::List && icon_button(ui, Icon::Clock, size, hint).clicked() {
+            actions.push(Action::OpenMaps);
         }
         if page == Page::List && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
             actions.push(Action::OpenShop);
@@ -86,7 +93,7 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
     let painter = ui.painter();
     logo(painter, pos2(bar.left() + 20.0, y), 10.0);
     let league = if state.settings.league.is_empty() { "Waystone Pricer" } else { &state.settings.league };
-    let galley = elided(painter, league, semibold(14.0), t.text, right - bar.left() - 50.0);
+    let galley = elided(painter, league, semibold(14.0), t.text, right - bar.left() - 46.0);
     let cut = galley.elided;
     let name = put(painter, pos2(bar.left() + 36.0, y), Align2::LEFT_CENTER, galley);
     if cut {

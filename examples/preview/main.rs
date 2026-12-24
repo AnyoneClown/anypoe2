@@ -2,8 +2,9 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regex-form`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After `tablets-`, the
-//! first five of them show tablets, and `tablets-only` shows a list without waystones. The options
+//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regex-form`, `maps`,
+//! `maps-days`, `maps-first`, `maps-none`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
+//! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
 //! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
 //! the real pictures, or `orbs=folder` for those saved as `chaos.png`, `Breach_Tablet.png` and so on.
@@ -12,6 +13,7 @@
 
 mod cells;
 mod items;
+mod maps;
 mod network;
 mod stacks;
 
@@ -19,6 +21,7 @@ use app::{run_worker, Shared};
 use cells::{cells, goods_tab, tips};
 use eframe::egui::{self, Event, PointerButton, Pos2};
 use items::{fill, fill_shop, STONES, TABLETS};
+use maps::{fill_maps, over_game};
 use network::network;
 use pictures::{set_pictures, stop_waiting};
 use settings::{Choice, SavedRegex, Settings, StashTab, ThemeName};
@@ -103,6 +106,7 @@ fn main() -> eframe::Result {
     let mut settings = Settings { league: "Conquerors of Wraeclast".into(), scale: number("s").unwrap_or(100), ..Default::default() };
     settings.theme = ThemeName::ALL.iter().map(|(t, _)| *t).find(|t| options.iter().any(|o| o == t.id())).unwrap_or_default();
     settings.compact = mode == "compact";
+    settings.clock = mode == "maps";
     settings.details_open = !options.iter().any(|o| o == "closed");
     if mode == "settings-5" {
         // Addresses that are reserved for documentation.
@@ -143,6 +147,10 @@ fn main() -> eframe::Result {
         tips(&output, number("h").unwrap_or(1440), settings.theme);
         return Ok(());
     }
+    if mode == "over-game" || mode == "experience" {
+        over_game(&output, number("h").unwrap_or(1440), settings.theme, mode == "over-game");
+        return Ok(());
+    }
     let shared = Shared::new(settings.clone());
     let rates = Rates::fixed(&[("divine", 294.0), ("chaos", 10.7), ("alch", 0.4), ("perfect-orb-of-transmutation", 34.0)]);
     let mut clicks = Vec::new();
@@ -170,6 +178,9 @@ fn main() -> eframe::Result {
                 (true, _) => fill(&shared, &rates, &STONES[4..], &TABLETS[2..], mode == "weaker"),
                 _ => fill(&shared, &rates, &STONES, &[], mode == "weaker"),
             }
+        }
+        if mode.starts_with("maps") && mode != "maps-none" {
+            fill_maps(&mut shared.lock().maps, mode == "maps-first");
         }
         if mode == "currency-tab" {
             goods_tab(&output, number("h").unwrap_or(1440), &shared.lock());
@@ -213,6 +224,9 @@ fn main() -> eframe::Result {
         }
         if mode == "regex-form" {
             app.edit_regex(Some(0));
+        }
+        if mode.starts_with("maps") {
+            app.open_maps(mode == "maps-days");
         }
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
             app.open_settings(tab - 1);
