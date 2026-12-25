@@ -106,6 +106,23 @@ impl Game {
         true
     }
 
+    /// Holds the keys while the cursor goes from one point to the next, and stays at each for this long.
+    pub(super) unsafe fn hold(&mut self, hotkey: Hotkey, points: &[POINT], ms: u64) {
+        assert!(self.is_active(), "the test window lost the focus, so no more keys are sent");
+        let mut held = Held::default();
+        SetCursorPos(points[0].x, points[0].y);
+        held.press(VK_CONTROL);
+        self.run(30);
+        held.press(hotkey.key as u16);
+        self.run(200);
+        for point in &points[1..] {
+            SetCursorPos(point.x, point.y);
+            self.run(ms);
+        }
+        drop(held);
+        self.run(200);
+    }
+
     /// Presses the keys one after another and releases them in the opposite order, like a person.
     pub(super) unsafe fn press(&mut self, hotkey: Hotkey) {
         let modifiers = [(CTRL, VK_CONTROL), (ALT, VK_LMENU), (SHIFT, VK_LSHIFT)];

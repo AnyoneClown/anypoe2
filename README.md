@@ -36,7 +36,7 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 
 1. Run the [setup](https://github.com/AnyoneClown/anypoe2/releases/latest/download/waystone-pricer-setup.exe). It is not signed, so Windows may ask: **More info**, then **Run anyway**.
 2. Set the game to **Windowed Fullscreen** and start Waystone Pricer. It finds the current league by itself.
-3. Point at an item in your inventory or stash and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>. Press it once more on the same item to open its details.
+3. Point at an item in your inventory or stash and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>, or hold it and move over all of them. Press it once more on the same item to open its details.
 
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> hides and shows everything. When there is a newer version, the panel offers it.
 

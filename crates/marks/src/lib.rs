@@ -13,6 +13,7 @@ mod label;
 mod layout;
 mod progress;
 mod reply;
+mod sweep;
 #[cfg(test)]
 mod testing;
 mod total;
@@ -27,5 +28,6 @@ pub use label::{Label, Stamp, Tone};
 pub use layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
 pub use progress::Progress;
 pub use reply::{reply, Hint, Reply, Tip};
+pub use sweep::{Cells, Step, Sweep};
 pub use total::{Sum, Total};
 pub use tracker::{Marks, Placed, Pressed};

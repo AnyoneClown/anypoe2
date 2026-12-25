@@ -7,17 +7,17 @@ use crate::game::{cursor, find_game, game_is_active};
 use crate::{clipboard, panel};
 use app::Before;
 use item::Class;
-use marks::{reply, Answer, Item, Known, Outcome, Placed, Point, Reply, Tip};
+use marks::{reply, Answer, Item, Known, Outcome, Placed, Point, Reply, Sweep, Tip};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, KillTimer, SetTimer};
 
 impl Input {
-    /// One press of the hotkey is exactly one Ctrl+C. The answer arrives later as a change of the
-    /// clipboard, so the next press does not have to wait for it.
+    /// The press of the hotkey is one Ctrl+C, and more of them follow only if it stays down. The answer arrives later
+    /// as a change of the clipboard, so the next press does not have to wait for it.
     pub(super) fn copy_item(&mut self) {
-        if !self.copying.is_waiting() {
+        if !self.copying.is_waiting() && self.sweep.is_none() {
             self.kept.keep(self.window, self.options.restore_clipboard);
         }
         self.tip.hide(); // it was about the previous press
@@ -25,18 +25,42 @@ impl Input {
         self.adds_up = false;
         self.dismissed = false;
         self.was_hidden = self.prices.marks.is_hidden();
-        self.copying.press(cursor(), Instant::now());
+        let (point, now) = (cursor(), Instant::now());
+        self.copying.press(point, now);
+        self.begin_sweep(point, now);
         unsafe { press_copy() };
         self.wait_for_answers();
     }
 
     pub(super) fn on_clipboard(&mut self) {
         // What other programs copy is none of our business.
-        let (number, at) = (clipboard::sequence(), Instant::now());
-        if !self.copying.is_waiting() || self.kept.is_back() {
+        let (number, at, cursor) = (clipboard::sequence(), Instant::now(), cursor());
+        let is_pressed = self.copying.is_waiting();
+        if !is_pressed && !self.sweep.as_ref().is_some_and(Sweep::is_waiting) || self.kept.is_back() {
             return;
         }
-        let item = match clipboard::read(self.window, Duration::from_millis(300)) {
+        let item = self.read_item();
+        self.kept.lose();
+        if is_pressed {
+            if let Some(sweep) = &mut self.sweep {
+                sweep.skip(item);
+            }
+            self.copying.answer(Answer { number, item, at });
+            self.shared.changed();
+            return self.wait_for_answers();
+        }
+        self.shared.changed();
+        let cells = self.prices.cells();
+        let place = self.sweep.as_mut().zip(cells).and_then(|(sweep, cells)| sweep.answer(item, cursor, at, &cells));
+        if let Some(point) = place {
+            self.put_swept(point, item);
+        }
+        self.go_over_items();
+    }
+
+    /// Puts the item on the clipboard into the list, if it can be priced.
+    fn read_item(&mut self) -> Item {
+        match clipboard::read(self.window, Duration::from_millis(300)) {
             None => Item::Unread,
             Some(text) => {
                 let mut state = self.shared.lock();
@@ -47,11 +71,7 @@ impl Input {
                     None => Item::Other,
                 }
             }
-        };
-        self.kept.lose();
-        self.copying.answer(Answer { number, item, at });
-        self.shared.changed();
-        self.wait_for_answers();
+        }
     }
 
     /// The game may still answer, or everything is known already.
@@ -86,12 +106,18 @@ impl Input {
             }
         }
         self.adds_up = false;
+        if self.sweep.is_none() {
+            self.give_back_clipboard();
+        }
+    }
+
+    pub(super) fn give_back_clipboard(&mut self) {
         // An item that was on the clipboard before is not worth restoring.
         self.kept.give_back(|text| item::parse(text).is_none());
     }
 
     /// Returns whether its price was over it already, and where it is now.
-    fn put(&mut self, point: Point, item: Item) -> (bool, Placed) {
+    pub(super) fn put(&mut self, point: Point, item: Item) -> (bool, Placed) {
         if self.options.price_marks {
             self.prices.put(&self.shared, point, item)
         } else {
@@ -119,15 +145,7 @@ impl Input {
             Outcome::Item(Item::Other) => return self.say("Nothing that can be priced", point),
             Outcome::Item(Item::Unread) => return self.say("The clipboard is busy, press again", point),
         };
-        if placed == Placed::WrongTab && !self.warned_about_tab {
-            // Nobody can read it while the panel is hidden.
-            self.warned_about_tab = panel::is_visible();
-            self.shared.lock().notify(
-                "No price on the item: see Settings, Panel. If this is your stash, choose the right kind of its tab there. \
-                 In the shop, begin with an item that has a price.",
-            );
-            self.shared.changed();
-        }
+        self.warn_about_tab(placed);
         // Over a stack there is room only for the price of all of it, and the card tells what one is worth.
         let is_marked = placed == Placed::Over;
         if !is_marked || known.class == Class::Good {
@@ -147,6 +165,18 @@ impl Input {
                 }
             }
             Reply::Panel => self.show_panel(),
+        }
+    }
+
+    pub(super) fn warn_about_tab(&mut self, placed: Placed) {
+        if placed == Placed::WrongTab && !self.warned_about_tab {
+            // Nobody can read it while the panel is hidden.
+            self.warned_about_tab = panel::is_visible();
+            self.shared.lock().notify(
+                "No price on the item: see Settings, Panel. If this is your stash, choose the right kind of its tab there. \
+                 In the shop, begin with an item that has a price.",
+            );
+            self.shared.changed();
         }
     }
 }

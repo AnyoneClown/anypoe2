@@ -22,7 +22,7 @@ impl Command {
     /// The title and the hint on the settings page.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Add => ("Add an item", "Prices the waystone, tablet or stack of currency under the cursor. On the experience bar it tells how much you have gained"),
+            Self::Add => ("Add an item", "Prices the waystone, tablet or stack of currency under the cursor, or all you move it over while you hold the key. On the experience bar it tells how much you have gained"),
             Self::Total => ("Total of the inventory", "What the waystones and tablets you have priced in it are worth together"),
             Self::Toggle => ("Show or hide the panel", "Together with the prices over the items"),
             Self::Clock => ("Clock of the map", "Puts it where the cursor is, or takes it away"),

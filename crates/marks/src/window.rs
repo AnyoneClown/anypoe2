@@ -33,9 +33,11 @@ pub(super) struct Copied {
 
 impl Copied {
     /// `shop` and `stash` tell how far the point is from the middle of a cell there, see
-    /// [`Grid::miss`](super::Grid); `None` when there is no cell.
-    pub fn new(point: (i32, i32), item: Known, shop: Option<f32>, stash: Option<f32>) -> Self {
+    /// [`Grid::miss`](super::Grid); `None` when there is no cell. Somebody who goes over the items with the hotkey
+    /// held points at the middle of none, so that distance tells nothing unless the item `is_aimed` at.
+    pub fn new(point: (i32, i32), item: Known, shop: Option<f32>, stash: Option<f32>, is_aimed: bool) -> Self {
         let aim = match (shop, stash) {
+            (Some(_), Some(_)) if !is_aimed => 0.0,
             (Some(shop), Some(stash)) => (stash - shop) * AIM,
             (Some(_), None) => CERTAIN,
             _ => -CERTAIN,

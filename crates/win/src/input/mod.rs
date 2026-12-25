@@ -1,12 +1,13 @@
 //! Hotkeys and copying the item under the cursor. All of it runs in one thread of its own.
 //!
 //! The thread itself is here: its messages, its timers and what it takes from the settings. What the hotkeys
-//! do is in `hotkeys`, and what becomes of a press on an item in `copy`.
+//! do is in `hotkeys`, what becomes of a press on an item in `copy`, and of a hotkey that stays down in `sweep`.
 
 mod copy;
 mod hotkeys;
 mod keys;
 mod maps;
+mod sweep;
 
 use super::clipboard::KeptText;
 use super::clock::ClockWindow;
@@ -17,7 +18,7 @@ use super::{panel, wide};
 use app::{Added, Shared};
 use hotkeys::read_hotkeys;
 use maps::Looking;
-use marks::{Copying, Point, Tabs, Tip};
+use marks::{Copying, Point, Sweep, Tabs, Tip};
 use settings::hotkey::{key_code, Hotkey};
 use settings::Command;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -42,6 +43,7 @@ const TIMER_COPY: usize = 2;
 const TIMER_PRICES: usize = 3;
 const TIMER_TIP: usize = 4;
 const TIMER_CLOCK: usize = 5;
+const TIMER_SWEEP: usize = 6;
 /// The change of the active window arrives as an event, and this is only a safety net. It also notices
 /// that the game has got another size.
 const TICK_MS: u32 = 1000;
@@ -51,6 +53,8 @@ const PRICES_MS: u32 = 30;
 const TIP_MS: u32 = 100;
 /// How often the clock looks whether there is a new second. It must not miss one.
 const CLOCK_MS: u32 = 200;
+/// How often the cursor is looked at while the hotkey is held. Windows has no timer that is quicker.
+const SWEEP_MS: u32 = 10;
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
 /// The input thread has been told about a change, and has not looked at it yet.
@@ -84,6 +88,8 @@ struct Input {
     raises_left: u8,
     /// The presses of the hotkey, and what the game has answered so far.
     copying: Copying,
+    /// The hotkey is held, and the items the cursor comes to are copied too.
+    sweep: Option<Sweep>,
     /// The last item it has answered with.
     added: Option<Added>,
     /// The total of the inventory was asked for before the game had answered, and is told after that.
@@ -139,6 +145,7 @@ pub fn run_input(shared: Arc<Shared>) {
             front: 0,
             raises_left: 0,
             copying: Copying::default(),
+            sweep: None,
             added: None,
             adds_up: false,
             kept: KeptText::default(),
@@ -164,6 +171,7 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_HOTKEY, id) if id < Command::ALL.len() => input.on_hotkey(Command::ALL[id]),
                 (WM_CLIPBOARDUPDATE, _) => input.on_clipboard(),
                 (WM_TIMER, TIMER_COPY) => input.finish_copying(),
+                (WM_TIMER, TIMER_SWEEP) => input.go_over_items(),
                 (WM_TIMER, TIMER_TICK) => input.on_foreground(),
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
@@ -194,6 +202,7 @@ impl Input {
     /// Nobody knows what is still right after a mistake, so the last press and all the prices are forgotten.
     fn start_over(&mut self) {
         self.copying = Copying::default();
+        self.sweep = None;
         self.adds_up = false;
         self.looking = None;
         self.prices.marks.clear();

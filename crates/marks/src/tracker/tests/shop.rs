@@ -8,6 +8,22 @@ use settings::Settings;
 use std::time::{SystemTime, UNIX_EPOCH};
 use trade::{Offer, Spot};
 
+/// Every item is copied near an edge of its cell, wherever the cursor has come from.
+#[test]
+fn going_over_the_items_does_not_move_them_to_another_window() {
+    let tabs = Tabs { waystones: Tab::new(StashTab::Normal, false), tablets: Tab::new(StashTab::Normal, false), shop: true };
+    for (tab, item) in [(Tab::SHOP, listed as fn(u64) -> Item), (tabs.waystones, |id| Item::Known(waystone(id)))] {
+        let mut marks = Marks::default();
+        marks.put_at(FULL_HD, &tabs, middle(tab, (0, 3)), item(1));
+        for column in 1..12 {
+            let (x, y) = middle(tab, (column, 3));
+            let placed = marks.sweep_at(FULL_HD, &tabs, (x - 20, y + 20), item(column as u64 + 1));
+            assert_eq!(placed, Placed::Over);
+        }
+        assert_eq!(seen(&marks), (tab, (0..12).map(|column| (column as u64 + 1, (column, 3))).collect()));
+    }
+}
+
 #[test]
 fn listed_items_get_their_prices_in_the_shop() {
     let (state, now) = (state(&["A", "B", "C", "D", "E"]), Instant::now());

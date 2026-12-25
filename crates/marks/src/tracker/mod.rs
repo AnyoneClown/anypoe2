@@ -18,7 +18,8 @@ pub(super) use self::loose::SAME_CELL;
 use self::shop::Shelf;
 use super::board::{Board, Mark, Place};
 use super::label::{Label, Stamp};
-use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Target};
+use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
+use super::sweep::Cells;
 use super::window::Trail;
 use app::State;
 use item::Class;
@@ -120,6 +121,12 @@ impl Marks {
     /// The tab whose cells are looked at now.
     pub fn tab(&self) -> Tab {
         self.tab
+    }
+
+    /// The cells the cursor may be over now.
+    pub fn cells(&self, game: Area, tabs: &Tabs) -> Cells {
+        let others = tabs.all().filter(|_| !self.is_stash_shown());
+        Cells::of(game, others.chain([self.tab]))
     }
 
     /// The price of this item is over this point of the screen now.

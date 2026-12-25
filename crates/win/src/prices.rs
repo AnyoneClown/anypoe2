@@ -8,7 +8,7 @@ use super::game::{cursor, game_area};
 use super::layered::Layered;
 use super::panel;
 use app::{Shared, Watched};
-use marks::{Area, Container, Item, Layout, Marks, Placed, Point, Pressed, Stamp, Tab, Tabs, Target};
+use marks::{Area, Cells, Container, Item, Layout, Marks, Placed, Point, Pressed, Stamp, Tab, Tabs, Target};
 use paint::{draw_loose, StampPainter};
 use pictures::pictures_version;
 use settings::ThemeName;
@@ -77,7 +77,7 @@ impl Keys {
     }
 }
 
-fn is_held(key: u16) -> bool {
+pub(super) fn is_held(key: u16) -> bool {
     unsafe { GetAsyncKeyState(key as i32) < 0 }
 }
 
@@ -119,10 +119,27 @@ impl Prices {
     pub fn put(&mut self, shared: &Shared, point: (i32, i32), item: Item) -> (bool, Placed) {
         let Some(game) = game_area() else { return (false, Placed::Nowhere) };
         let answer = self.marks.answer_at(game, &self.tabs, point, item);
+        self.read_shelf(shared, game, item);
+        answer
+    }
+
+    /// The same for an item the cursor has only gone over.
+    pub fn sweep(&mut self, shared: &Shared, point: Point, item: Item) -> Placed {
+        let Some(game) = game_area() else { return Placed::Nowhere };
+        let placed = self.marks.sweep_at(game, &self.tabs, point, item);
+        self.read_shelf(shared, game, item);
+        placed
+    }
+
+    fn read_shelf(&mut self, shared: &Shared, game: Area, item: Item) {
         if let (Item::Known(known), Some(grid)) = (item, Layout::of(game, self.marks.tab()).grid(Container::Stash)) {
             self.marks.read_shelf(&shared.lock(), known.id, grid);
         }
-        answer
+    }
+
+    /// The cells the cursor may be over now.
+    pub fn cells(&self) -> Option<Cells> {
+        Some(self.marks.cells(game_area()?, &self.tabs))
     }
 
     /// The price of this item is over it, as far as is known.

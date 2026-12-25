@@ -24,6 +24,15 @@ impl Marks {
 
     /// Something was copied at this point of the screen.
     pub(super) fn put_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> Placed {
+        self.lay(game, tabs, point, item, true)
+    }
+
+    /// The same while the cursor goes over the items with the hotkey held, so the player has aimed at none of them.
+    pub fn sweep_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> Placed {
+        self.lay(game, tabs, point, item, false)
+    }
+
+    fn lay(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item, is_aimed: bool) -> Placed {
         let target = |tab| Layout::of(game, tab).target(point.0, point.1);
         let known = match item {
             Item::Known(known) => known,
@@ -43,7 +52,7 @@ impl Marks {
             return Placed::Over;
         }
         if known.class == Class::Good {
-            return self.put_loose(game, point, known);
+            return self.put_loose(game, point, known, is_aimed);
         }
         let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
         let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));
@@ -52,7 +61,7 @@ impl Marks {
         if stash.is_none() && (shop.is_none() || !maybe_shop) {
             return if in_stash == Target::Tabs { Placed::WrongTab } else { Placed::Nowhere };
         }
-        let copied = Copied::new(point, known, shop, stash);
+        let copied = Copied::new(point, known, shop, stash, is_aimed);
         let is_first = self.trail.is_empty();
         self.trail.push(copied);
         let mut in_shop = if is_first { maybe_shop && copied.is_for_shop() } else { self.tab.in_shop };

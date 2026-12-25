@@ -37,6 +37,18 @@ fn click_at(marks: &mut Marks, point: (i32, i32), ctrl: bool) {
 }
 
 #[test]
+fn going_over_a_stack_leaves_one_price_in_the_middle() {
+    let mut marks = Marks::default();
+    let mut sweep = |x, id| assert_eq!(marks.sweep_at(FULL_HD, &tabs(StashTab::Waystones), (x, 300), omen(id)), Placed::Over);
+    // It comes in at the left edge, and is copied again before it goes out at the right one.
+    sweep(100, 1);
+    sweep(142, 1);
+    sweep(170, 2);
+    let hanging: Vec<_> = marks.loose.iter().map(|loose| (loose.id, loose.point)).collect();
+    assert_eq!(hanging, [(1, (121, 300)), (2, (170, 300))]);
+}
+
+#[test]
 fn a_price_hangs_where_its_stack_was_copied() {
     let mut state = State::default();
     for name in ["Omen of Chance", "Omen of Gambling", "Omen of Resurgence"] {

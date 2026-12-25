@@ -17,7 +17,7 @@ use app::Desktop;
 use game::Game;
 use marks::{Area, Cell, Container, Layout, Tab};
 use picture::save_png;
-use settings::hotkey::Hotkey;
+use settings::hotkey::{Hotkey, CTRL};
 use settings::StashTab;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
@@ -258,6 +258,21 @@ fn main() {
             let clicked = game.click_and_go(middle, next) && is_shown(true) && game.click(next);
             checks.check("a click counts where it was made", clicked && !is_shown(true));
             checks.check("all this without copying anything", game.copies == 13);
+
+            // The hotkey is held, and the cursor goes along a row of the inventory.
+            if add.modifiers == CTRL {
+                let row: Vec<POINT> = (0..8).map(|column| find(Container::Inventory, (column, 3)).1).collect();
+                game.hold(add, &row, 125);
+                // The same item lies in every cell, so each of them is asked twice to be sure.
+                let copies = game.copies - 13;
+                println!("     8 cells took {copies} presses");
+                checks.check("every item under the cursor is copied while the hotkey is held", (8..=16).contains(&copies));
+                checks.check("their prices are over them", is_shown(false));
+                save_png(&RECT { left: x, top: y, right: x + w, bottom: y + h }, &image.replace(".png", "-held.png"));
+                SetCursorPos(row[0].x, row[0].y - 60);
+                game.run(300);
+                checks.check("and nothing is after it has been released", game.copies == copies + 13);
+            }
         }
 
         DestroyWindow(hwnd);

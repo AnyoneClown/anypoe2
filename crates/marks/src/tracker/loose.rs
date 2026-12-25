@@ -16,6 +16,8 @@ use settings::StashTab;
 /// Two points that are not farther from each other than this are in the same cell, in units of the layout. A normal
 /// cell has a side of 78 of them.
 pub(crate) const SAME_CELL: f32 = 60.0;
+/// The diagonal of a normal cell.
+const ACROSS: f32 = 110.0;
 /// Where the price hangs: its size and how far its middle is below the point, so that it is in the lower part of the cell
 /// and the number of things in the stack stays visible.
 const PLACE: (f32, f32) = (130.0, 26.0);
@@ -29,7 +31,7 @@ pub(super) struct Loose {
 
 impl Marks {
     /// A stack was copied at this point outside the inventory.
-    pub(super) fn put_loose(&mut self, game: Area, point: (i32, i32), item: Known) -> Placed {
+    pub(super) fn put_loose(&mut self, game: Area, mut point: (i32, i32), item: Known, is_aimed: bool) -> Placed {
         if !Layout::of(game, Tab::GOODS).is_in_tab(point.0, point.1) {
             return Placed::Nowhere;
         }
@@ -41,6 +43,12 @@ impl Marks {
         if !self.may_lie_here(game, point) {
             self.change_tab();
             (self.tab, self.stash) = (Tab::GOODS, Stash::Goods);
+        }
+        // A cursor that goes over a stack may copy it near two of its edges. Then its price hangs between them.
+        let is_same = |loose: &Loose| !is_aimed && loose.id == item.id && apart(game, loose.point, point) <= ACROSS;
+        if let Some(i) = self.loose.iter().position(is_same) {
+            let other = self.loose.remove(i).point;
+            point = ((point.0 + other.0) / 2, (point.1 + other.1) / 2);
         }
         self.loose.retain(|loose| apart(game, loose.point, point) > SAME_CELL);
         self.loose.push(Loose { point, id: item.id });

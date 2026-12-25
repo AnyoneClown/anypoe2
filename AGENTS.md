@@ -76,6 +76,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | the prices in the tab of the currency, whose cells are not known | `marks/src/tracker/loose.rs` |
 | the new prices over a whole tab of the shop | `marks/src/tracker/shop.rs` |
 | what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
+| going over the items with the hotkey held | when the next one is copied, and which answer counts: `marks/src/sweep.rs`; the keys and the clipboard: `win/src/input/sweep.rs` |
 | copying an item, the windows | `win/src/` |
 | what a mistake in the program leaves in `error.log` | `src/crash.rs` |
 

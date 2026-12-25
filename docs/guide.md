@@ -29,7 +29,7 @@ When there is a newer version, the panel says so at the bottom. A click on **Upd
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings. When a league ends while the program is open, it goes on in the current one within an hour.
 3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
-4. Go on with the others. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
+4. Go on with the others: press **Ctrl+Q** on each, or [hold it](#many-items-at-once) and move the cursor over them. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
 **Ctrl+Shift+E** tells what the waystones and tablets you have priced in your inventory are [worth together](#the-whole-inventory).
@@ -71,13 +71,19 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 | red, `?` | no price was found |
 | green | the item you have just clicked in the inventory: its price stays for 20 seconds, while you type it into the price dialog. If you send it to a tab of the stash where you have priced something, the price goes away at once, unless you sell from there |
 
+### Many items at once
+
+Hold **Ctrl+Q** and move the cursor over the items in your inventory or in a tab of the stash: each of them is copied and gets its price, as if you had pressed the key on it. About eight cells in a second are not too fast, so a row of the inventory takes a second and a half. If you were quicker and an item was left out, move over it again. Those that have been copied already are left alone until you release the key.
+
+While you go over the items, no details open and stacks of currency get no card, so that nothing is in the way. A hotkey with Shift or Alt cannot be held like this: it prices one item for each press.
+
 Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied. [Currency](#currency-omens-and-runes) gets a card of its own there.
 
 ### The whole inventory
 
 Press **Ctrl+Shift+E** anywhere in the game, and a card beside the cursor adds up your inventory: what all of it is worth, how much of that the waystones make up and how much the tablets, and whether some of them still wait for a price, have none or have only a guess. If some prices are still on their way, the sum grows as they come. The card goes away by itself.
 
-It counts what you have priced there with **Ctrl+Q**, because the program [cannot look into the inventory](#limitations) by itself. So go over the items first, one press for each, and there is no need to wait for the prices. An item does not count any more when you have clicked it while its price was shown, to sell it or to put it away, and stacks of currency never do. The key only adds up the prices that are known and takes no searches; **Reprice** in the panel looks for newer ones. After a restart of the program or the game press **Ctrl+Q** on the items again: those whose prices are still fresh have them at once.
+It counts what you have priced there with **Ctrl+Q**, because the program [cannot look into the inventory](#limitations) by itself. So go over the items first, with a press for each or with the key [held](#many-items-at-once), and there is no need to wait for the prices. An item does not count any more when you have clicked it while its price was shown, to sell it or to put it away, and stacks of currency never do. The key only adds up the prices that are known and takes no searches; **Reprice** in the panel looks for newer ones. After a restart of the program or the game press **Ctrl+Q** on the items again: those whose prices are still fresh have them at once.
 
 ### Tabs of the stash
 
@@ -270,6 +276,6 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
-- The program does not look into the inventory by itself, so the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
+- The program does not look into the inventory by itself, so the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on or gone over while you held it.
 - The [maps](#my-maps) and their bosses are known in every language, but deaths, new levels and what was in a map only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

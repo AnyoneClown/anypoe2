@@ -61,6 +61,9 @@ impl Input {
         if !game_is_active() {
             return;
         }
+        if command != Command::Add {
+            self.end_sweep();
+        }
         match command {
             Command::Add => match game_area().filter(|game| is_on_bar(*game, cursor())) {
                 Some(game) => self.look_at_experience(game),
