@@ -4,7 +4,7 @@
 //! is not in the log: it comes from the presses of the player on the experience bar.
 
 use super::Shared;
-use journal::{Experience, Follower, Gain, Look, Played, Run};
+use journal::{usual, Experience, Follower, Gain, Look, Played, Run};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -62,6 +62,18 @@ impl Maps {
     /// The clock of the last map runs.
     pub fn is_running(&self) -> bool {
         self.played.inside_since.is_some()
+    }
+
+    /// How long the maps of this session usually took before the last one, which would pull it down while it is played.
+    pub fn usual(&self) -> Option<u32> {
+        usual(self.session().split_last()?.1)
+    }
+
+    /// How much of this time the last map has taken so far. More than all of it is all of it.
+    pub fn share(&self) -> Option<f32> {
+        self.session().last().filter(|run| run.is_map)?;
+        let usual = self.usual().filter(|usual| *usual > 0)?;
+        Some((self.played.seconds(self.now()) as f32 / usual as f32).min(1.0))
     }
 
     /// Since the last look before the maps played last.

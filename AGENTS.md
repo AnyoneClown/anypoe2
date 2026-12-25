@@ -112,8 +112,7 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 
 ## What must stay true
 
-- **One key press is one action in the game.** That is a rule of GGG. Nothing presses a key by itself or repeats a press, and nothing in the log of the game may cause one.
-- **The screen is read only for the experience**: one small picture for one press with the cursor on its bar, because GGG allows it once for every manual press. Never on a timer, and never for anything else.
+- **The screen is read only for the experience**: one small picture of the words over its bar when the player asks for it, and it is forgotten at once.
 - **No limit of trade is ever exceeded**, on any address, whatever fails. A fifth of every limit, but no more than 20 requests, is kept free.
 - **Nothing that may wait runs while the state is locked**: no function of `win`, no request, no file. `must_be_unlocked` tells when it does. The state may be locked first and the addresses in `net` after it, never the other way round.
 - **Drawing changes nothing.** The panel reads the state and collects `Action`s, which are carried out when it is unlocked.

@@ -1,9 +1,8 @@
 //! Prices over the inventory and the stash of the game: which cell holds which item, and when
 //! they are shown.
 //!
-//! GGG allows a program to read the screen only once for every key press, so nothing here looks at
-//! it. Where an item lies is known from the cursor at the moment it was copied, and what is open
-//! is concluded from the keys and clicks that open and close it.
+//! Nothing here looks at the screen. Where an item lies is known from the cursor at the moment it was
+//! copied, and what is open is concluded from the keys and clicks that open and close it.
 
 mod answers;
 mod board;

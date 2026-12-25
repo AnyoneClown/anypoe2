@@ -11,7 +11,7 @@ const NAMES: [&str; 5] = ["Prices", "Shop", "Maps", "XP", "Regex"];
 fn every_page_is_found_by_its_name() {
     let mut screen = Screen::with_stones(Settings::default());
     let places = NAMES.map(|name| screen.find(name));
-    let pages = [("Shop", "Sales"), ("Maps", "30 days"), ("XP", "Which level?"), ("Regex", "New"), ("Prices", "Sort")];
+    let pages = [("Shop", "Sales"), ("Maps", "30 days"), ("XP", "Which level?"), ("Regex", "Paste a regex"), ("Prices", "Sort")];
     for (name, what) in pages {
         screen.click(name);
         assert!(screen.sees(what), "{name}: {:?}", screen.texts);
@@ -71,12 +71,12 @@ fn a_page_that_was_opened_once_is_nothing_new() {
 fn nothing_else_opens_while_something_is_being_written() {
     let mut screen = Screen::new(Settings::default());
     screen.click("Regex");
-    screen.click("New");
+    screen.click("Paste a regex");
     assert!(!screen.sees("Prices") && !screen.sees("Maps"));
     screen.click("Cancel");
     assert!(screen.sees("Prices"));
     screen.open_settings("Panel");
     assert!(!screen.sees("Prices"));
     screen.click("Cancel");
-    assert!(screen.sees("New"), "the settings go back to where they were opened");
+    assert!(screen.sees("Paste a regex"), "the settings go back to where they were opened");
 }

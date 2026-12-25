@@ -53,8 +53,10 @@ pub(super) enum Action {
     /// Look at what the player has for sale.
     CheckShop,
     CopyRegex(String),
-    /// Opens the form for the one at this place, or for a new one.
-    EditRegex(Option<usize>),
+    /// Opens the form for the one at this place.
+    EditRegex(usize),
+    /// Opens the form for the one on the clipboard, or an empty one.
+    PasteRegex,
     /// Puts it at this place, or after the others.
     KeepRegex(Option<usize>, SavedRegex),
     ForgetRegex(usize),
@@ -101,6 +103,7 @@ impl App {
             | Action::Show(_)
             | Action::PickMap(_)
             | Action::EditRegex(_)
+            | Action::PasteRegex
             | Action::KeepRegex(..)
             | Action::ForgetRegex(_)
             | Action::CloseRegexForm
@@ -168,7 +171,10 @@ impl App {
                 let done = self.desktop().copy(&text);
                 let mut state = self.shared.lock();
                 if done {
-                    state.tell("Copied, now paste it into the search field of the stash")
+                    state.tell("Now click the search field of the stash and press Ctrl+V");
+                    if let Some(notice) = &state.notice {
+                        self.regexes.mark_copied(text, notice.at);
+                    }
                 } else {
                     state.notify("The clipboard is busy, try again")
                 }
@@ -224,6 +230,19 @@ impl App {
             }
             Action::EditRegex(at) => {
                 self.edit_regex(at);
+                self.desktop().set_editing(true);
+            }
+            Action::PasteRegex => {
+                let text = self.desktop().copied(Duration::from_millis(100));
+                let is_kept = |new: &SavedRegex| self.shared.lock().settings.regexes.iter().any(|old| old.text == new.text);
+                let pasted = match text.as_deref().map(SavedRegex::pasted) {
+                    None => Err("The clipboard is busy, press Ctrl+V here"),
+                    Some(None) => Err("Copy a regex first, then press Ctrl+V here"),
+                    // The one that was copied on this page is usually still there.
+                    Some(Some(regex)) if is_kept(&regex) => Err("It is saved already. Copy another one, then press Ctrl+V"),
+                    Some(Some(regex)) => Ok(regex),
+                };
+                self.regexes.add(pasted);
                 self.desktop().set_editing(true);
             }
             Action::KeepRegex(at, regex) => {

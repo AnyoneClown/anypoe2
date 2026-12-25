@@ -11,7 +11,7 @@ pub enum TradeError {
     Temporary(String),
     /// Trade did not accept this particular request, so repeating it is pointless.
     Rejected(String),
-    /// Trade refuses access altogether. GGG counts refused requests, so nothing else may be sent.
+    /// Trade refuses access altogether. Refused requests are counted too, so nothing else may be sent.
     Refused(String),
 }
 

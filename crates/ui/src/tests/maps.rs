@@ -192,6 +192,17 @@ fn every_way_back_leads_to_the_list() {
 }
 
 #[test]
+fn the_clock_does_not_move_with_the_seconds() {
+    let left = |seconds: u32, shown: &str| {
+        let screen = page(vec![run("Augury", 80, 60, seconds)], false);
+        // It is also in the row of the map, which is above it.
+        let clock = screen.texts.iter().filter(|(text, _)| text == shown).max_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        clock.unwrap().1.left()
+    };
+    assert_eq!(left(71, "1:11"), left(84, "1:24"));
+}
+
+#[test]
 fn nothing_moves_when_the_next_map_begins() {
     let mut screen = page(three(), false);
     let before = screen.find("usual map");

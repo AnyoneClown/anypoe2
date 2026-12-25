@@ -32,30 +32,90 @@ fn saved(screen: &Screen) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_regex_is_written_once_and_copied_with_a_click() {
+fn a_regex_is_pasted_once_and_copied_with_a_click() {
     let mut screen = screen_with(&[]);
-    assert!(screen.sees("Nothing saved yet"));
-    screen.click("New");
-    assert_eq!(screen.asked(), ["take the keyboard"]);
-    // The field is ready for Ctrl+V.
-    screen.frame(vec![Event::Paste(format!("{SAFE}\r\n"))]);
-    screen.wait();
-    assert!(screen.sees("16 of 250"));
-    screen.key(Key::Tab, Modifiers::NONE);
+    assert!(screen.sees("Your searches for the stash, one click away"));
+    screen.on_the_clipboard(&format!("{SAFE}\r\n"));
+    screen.click("Paste a regex");
+    assert_eq!(screen.asked(), ["paste", "take the keyboard"]);
+    assert!(screen.sees(SAFE) && screen.sees("16 of 250"));
+    // Only the name is left to write.
     write(&mut screen, "Safe");
-    screen.click("Save");
+    screen.key(Key::Enter, Modifiers::NONE);
     assert_eq!(screen.asked().last().unwrap(), "give the keyboard back");
     assert_eq!(saved(&screen), [("Safe".to_string(), SAFE.to_string())]);
     screen.click("Safe");
     assert_eq!(screen.asked(), [format!("copy {SAFE}")], "the game keeps the keyboard");
-    assert!(screen.sees("Copied, now paste it into the search field of the stash"));
+    assert!(screen.sees("Now click the search field of the stash and press Ctrl+V"));
     assert!(!screen.state().entries[0].is_outdated(), "it has nothing to do with the prices");
+}
+
+#[test]
+fn a_regex_is_told_in_words() {
+    const WORDS: &str = "without mage p or imum p  ·  with tier 1[56]";
+    let both = format!("{SAFE} {HIGH}");
+    let mut screen = screen_with(&[("Safe", &both), ("", HIGH), ("Broken", "\"tier 15")]);
+    assert!(screen.sees(WORDS), "{:?}", screen.texts);
+    assert!(screen.sees("with tier 1[56]"), "without a name it is all there is");
+    assert!(screen.sees("\"tier 15"), "nothing is claimed about a text with a mistake");
+    edit(&mut screen, "Safe");
+    assert!(screen.sees(WORDS));
+    screen.key(Key::A, Modifiers::COMMAND);
+    write(&mut screen, "\"tier 15");
+    assert!(screen.sees("Check the quotes, the brackets and the | signs"));
+}
+
+#[test]
+fn the_copied_one_is_marked_while_the_message_is_there() {
+    let mut screen = screen_with(&[("Safe", SAFE), ("High", HIGH)]);
+    let before = screen.texts.clone();
+    screen.click("High");
+    assert!(screen.sees("Copied") && screen.sees("Copy"), "only that one");
+    assert_eq!(screen.moved(&before), Vec::<String>::new());
+    screen.state().notice = None;
+    screen.wait();
+    assert!(!screen.sees("Copied"), "there may be something else on the clipboard now");
+}
+
+#[test]
+fn whatever_else_was_copied_is_not_taken_for_a_regex() {
+    let mut screen = screen_with(&[("Safe", SAFE)]);
+    // The one that was copied here a moment ago is usually still there.
+    for (copied, said) in [
+        (TABLET, "Copy a regex first, then press Ctrl+V here"),
+        ("", "Copy a regex first, then press Ctrl+V here"),
+        (SAFE, "It is saved already. Copy another one, then press Ctrl+V"),
+    ] {
+        screen.on_the_clipboard(copied);
+        screen.click("Paste a new one");
+        assert!(screen.sees("New regex") && screen.sees(said) && screen.sees("0 of 250"), "{copied}");
+        // The number of letters stands at the end of the same line.
+        assert!(screen.texts.iter().any(|(text, place)| text == said && place.right() < screen.find("0 of 250").x - 30.0));
+        screen.click("Cancel");
+        assert!(!screen.sees(said), "there is no field any more");
+    }
+    // The field is ready for Ctrl+V.
+    screen.click("Paste a new one");
+    screen.frame(vec![Event::Paste(format!("{HIGH}\r\n"))]);
+    screen.wait();
+    assert!(!screen.sees("It is saved already. Copy another one, then press Ctrl+V"));
+    screen.click("Save");
+    assert_eq!(saved(&screen).last().unwrap(), &(String::new(), HIGH.to_string()));
+}
+
+#[test]
+fn the_page_leads_to_where_regexes_are_made() {
+    for (regexes, link) in [(&[][..], "Open poe2.re"), (&[("Safe", SAFE)][..], "Make one on poe2.re")] {
+        let mut screen = screen_with(regexes);
+        screen.click(link);
+        assert_eq!(screen.asked(), ["open https://poe2.re"]);
+    }
 }
 
 #[test]
 fn a_regex_needs_no_name_and_enter_saves_it() {
     let mut screen = screen_with(&[("Safe", SAFE)]);
-    screen.click("New");
+    screen.click("Paste a new one");
     screen.click("Save");
     assert!(screen.sees("New regex"), "there is nothing to save yet");
     screen.click(r#""!mage p|imum p" "tier 1[56]""#);
@@ -63,7 +123,7 @@ fn a_regex_needs_no_name_and_enter_saves_it() {
     screen.key(Key::Enter, Modifiers::NONE);
     assert_eq!(saved(&screen).last().unwrap(), &(String::new(), HIGH.to_string()));
     screen.asked();
-    screen.click(HIGH);
+    screen.click("with tier 1[56]");
     assert_eq!(screen.asked(), [format!("copy {HIGH}")]);
 }
 
@@ -106,7 +166,7 @@ fn a_form_that_is_left_changes_nothing() {
 #[test]
 fn a_press_in_the_game_waits_for_the_form() {
     let mut screen = screen_with(&[]);
-    screen.click("New");
+    screen.click("Paste a regex");
     write(&mut screen, HIGH);
     screen.app.shared.show_details(true);
     screen.wait();
@@ -119,7 +179,7 @@ fn a_press_in_the_game_waits_for_the_form() {
 #[test]
 fn a_text_the_game_would_cut_is_kept_with_a_warning() {
     let mut screen = screen_with(&[]);
-    screen.click("New");
+    screen.click("Paste a regex");
     write(&mut screen, &"a".repeat(251));
     assert!(screen.sees("251 of 250") && screen.sees("The game takes only the beginning of it"));
     screen.click("Save");

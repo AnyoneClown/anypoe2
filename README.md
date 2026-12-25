@@ -42,9 +42,9 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 
 The [guide](docs/guide.md) tells the rest: [the panel](docs/guide.md#the-panel), [prices over the items](docs/guide.md#prices-over-the-items), [your shop](docs/guide.md#my-shop), [your maps](docs/guide.md#my-maps), [where a price comes from](docs/guide.md#where-the-price-comes-from), [settings](docs/guide.md#settings) and [limitations](docs/guide.md#limitations).
 
-## Fair play
+## What it reads
 
-One key press is one action in the game, as the rules of Grinding Gear Games ask. The program reads the text that the game copies and the log that it writes. It looks at the screen only when you ask for your experience: one small picture for one key press. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
+The program reads the text that the game copies and the log that it writes. It looks at the screen only when you ask for your experience: one small picture, which is forgotten at once. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
 
 This is a fan project, not affiliated with or endorsed by Grinding Gear Games.
 

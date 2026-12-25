@@ -1,8 +1,7 @@
 //! Reads the experience from the words that the game shows over its bar.
 //!
-//! GGG allows a program to read the screen once for every key press of the player, and here nothing else does. So one press
-//! is one picture, only of the place where these words are, and it is forgotten as soon as it has been read. The game gets
-//! no key for it.
+//! One press is one picture, only of the place where these words are, and it is forgotten as soon as it has been read. The
+//! game gets no key for it.
 
 use super::letters::{set_again, Separators};
 use super::ocr::{largest_side, recognize, Gray};

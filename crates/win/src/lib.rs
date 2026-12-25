@@ -1,10 +1,6 @@
 //! Everything specific to Windows: hotkeys, copying an item, the game window and the panel over it.
 //!
-//! GGG's rule: one key press by the player is one action in the game. So nothing here walks
-//! through the inventory, repeats a press or acts in the game on a timer. The timers only look
-//! after the panel itself.
-//!
-//! The screen is looked at in one place only, `experience`, and only once for a press of the player.
+//! The screen is looked at in one place only, `experience`. The timers only look after the panel itself.
 //!
 //! No function here may be called while `Shared` is locked: a window call can wait for another
 //! thread, and that thread may be waiting for the lock.

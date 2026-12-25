@@ -131,15 +131,18 @@ pub(super) fn over_game(output: &str, height: i32, theme: ThemeName, all: bool) 
         maps.looks = looks(points);
         cards.push(draw_progress(&Progress::of(&maps).unwrap(), height, theme));
     }
-    let clock = |time: &str, note: &str, is_running| draw_clock(&Clock { time: time.into(), note: note.into(), is_running }, height, theme);
+    let clock = |time: &str, note: &str, share: Option<f32>, is_running: bool| {
+        let is_paused = !is_running && share.is_some();
+        draw_clock(&Clock { time: time.into(), note: note.into(), share, is_running, is_paused }, height, theme)
+    };
     let mut clocks: Vec<Picture> = vec![
-        clock("3:42", "map 17, usually 2:17", true),
-        clock("3:42", "map 17, paused", false),
-        clock("0:48", "map 1", true),
-        clock("0:00", "no map yet", false),
-        clock("1:11:11", "map 117, usually 12:17", true),
-        clock("0:00", "no log of the game", false),
-        clock("7:08", "not a usual map", true),
+        clock("4:04", "map 17  ·  usually 5:30", Some(0.74), true),
+        clock("4:04", "map 17  ·  usually 5:30", Some(0.74), false),
+        clock("0:48", "map 1", None, true),
+        clock("0:00", "no map yet", None, false),
+        clock("1:11:11", "map 117  ·  usually 12:17", Some(1.0), true),
+        clock("0:00", "no log of the game", None, false),
+        clock("7:08", "not a usual map", None, true),
     ];
     if !all {
         return columns(output, height, &[vec![cards.swap_remove(1)], vec![clocks.swap_remove(0)]]);

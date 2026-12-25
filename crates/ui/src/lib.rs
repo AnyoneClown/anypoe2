@@ -139,8 +139,8 @@ impl App {
         self.page = Page::Regexes;
     }
 
-    /// Opens the form for the one at this place, or for a new one. For the preview example.
-    pub fn edit_regex(&mut self, at: Option<usize>) {
+    /// Opens the form for the one at this place. For the preview example.
+    pub fn edit_regex(&mut self, at: usize) {
         self.page = Page::Regexes;
         let state = self.shared.lock();
         self.regexes.edit(&state, at);

@@ -37,9 +37,9 @@ const SIZE: egui::Vec2 = vec2(460.0, 900.0);
 /// Three modifiers that trade knows and one that it does not.
 const TABLET: &str = "Item Class: Tablet\nRarity: Rare\nPlanar Challenge\nBreach Tablet\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\nAdds an Otherworldly Breach to a Map\n7 uses remaining\n--------\n{ Prefix Modifier }\n20(15-25)% increased Pack Size in Map\n{ Prefix Modifier }\nRunic Monsters in your Maps are Duplicated\n{ Suffix Modifier }\nRerolling Favours at Ritual Altars in Map costs 20(30-20)% reduced Tribute\n{ Suffix Modifier }\nSomething that was added to the game yesterday\n";
 
-/// Writes down what the panel asks the system for.
+/// Writes down what the panel asks the system for. On its clipboard is the second one, and at first a tablet.
 #[derive(Clone, Default)]
-struct Asked(Arc<Mutex<Vec<String>>>);
+struct Asked(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>);
 
 impl Asked {
     fn note(&self, what: impl Into<String>) {
@@ -79,7 +79,7 @@ impl Desktop for Asked {
 
     fn copied(&self, _: Duration) -> Option<String> {
         self.note("paste");
-        Some(TABLET.into())
+        Some(self.1.lock().unwrap().clone().unwrap_or(TABLET.into()))
     }
 
     fn start_setup(&self, setup: &std::path::Path) -> bool {
@@ -322,6 +322,10 @@ impl Screen {
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
         self.wait();
+    }
+
+    fn on_the_clipboard(&self, text: &str) {
+        *self.asked.1.lock().unwrap() = Some(text.into());
     }
 
     /// What the panel has asked the system for since the last time.

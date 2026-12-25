@@ -166,7 +166,7 @@ impl ShopCheck {
                 }
                 None => Some(why),
             },
-            // GGG restricts those who send them again.
+            // Sending it again would only make it worse.
             Err(TradeError::Rejected(why) | TradeError::Refused(why)) => Some(why),
         };
         if let Some(why) = failed {

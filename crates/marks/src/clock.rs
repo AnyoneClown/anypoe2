@@ -3,14 +3,18 @@
 //! Nothing in the log tells that a map is finished. So it shows the time in the map, and stands still outside of it.
 
 use app::{Log, Maps};
-use journal::{clock, usual};
+use journal::clock;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Clock {
     pub time: String,
-    /// Which map it is.
+    /// Which map it is, and how long one usually takes.
     pub note: String,
+    /// How much of this time is over.
+    pub share: Option<f32>,
     pub is_running: bool,
+    /// It has been running, and goes on when the player comes back to the map.
+    pub is_paused: bool,
 }
 
 impl Clock {
@@ -18,20 +22,18 @@ impl Clock {
         let session = maps.session();
         let Some(last) = session.last() else {
             let note = if maps.log == Log::Read { "no map yet" } else { "no log of the game" };
-            return Self { time: clock(0), note: note.into(), is_running: false };
+            return Self { time: clock(0), note: note.into(), share: None, is_running: false, is_paused: false };
         };
         let is_running = maps.is_running();
         let is_loaded = maps.is_inside() && last.seconds == 0;
         let count = session.iter().filter(|run| run.is_map).count();
-        // The one that is being played would pull it down.
-        let usual = usual(&session[..session.len() - 1]);
-        let note = match usual {
+        let note = match maps.usual() {
             _ if !last.is_map => "not a usual map".into(),
-            _ if !is_running && !is_loaded => format!("map {count}, paused"),
-            Some(usual) => format!("map {count}, usually {}", clock(usual)),
+            Some(usual) => format!("map {count}  ·  usually {}", clock(usual)),
             None => format!("map {count}"),
         };
-        Self { time: clock(maps.played.seconds(maps.now())), note, is_running }
+        let time = clock(maps.played.seconds(maps.now()));
+        Self { time, note, share: maps.share(), is_running, is_paused: !is_running && !is_loaded }
     }
 }
 
@@ -58,28 +60,36 @@ mod tests {
         maps
     }
 
-    fn shown(maps: &Maps) -> (String, String, bool) {
-        let Clock { time, note, is_running } = Clock::of(maps);
-        (time, note, is_running)
+    fn shown(maps: &Maps) -> (String, String, [bool; 2]) {
+        let Clock { time, note, is_running, is_paused, .. } = Clock::of(maps);
+        (time, note, [is_running, is_paused])
     }
 
     #[test]
     fn the_clock_tells_which_map_it_is_and_what_is_usual() {
         // A second may pass while this is checked.
-        let near = |maps: &Maps, times: [&str; 2], note: &str, is_running: bool| {
-            let (time, said, runs) = shown(maps);
+        let near = |maps: &Maps, times: [&str; 2], note: &str, state: [bool; 2]| {
+            let (time, said, is) = shown(maps);
             assert!(times.contains(&time.as_str()), "{time}");
-            assert_eq!((said.as_str(), runs), (note, is_running));
+            assert_eq!((said.as_str(), is), (note, state));
         };
-        near(&maps(&[], None), ["0:00"; 2], "no map yet", false);
-        near(&maps(&[0], Some(48)), ["0:48", "0:49"], "map 1", true);
-        near(&maps(&[100, 137, 400, 20], Some(202)), ["3:42", "3:43"], "map 4, usually 2:17", true);
-        near(&maps(&[100, 137, 400, 222], None), ["3:42"; 2], "map 4, paused", false);
+        near(&maps(&[], None), ["0:00"; 2], "no map yet", [false; 2]);
+        near(&maps(&[0], Some(48)), ["0:48", "0:49"], "map 1", [true, false]);
+        near(&maps(&[100, 137, 400, 20], Some(202)), ["3:42", "3:43"], "map 4  ·  usually 2:17", [true, false]);
+        near(&maps(&[100, 137, 400, 222], None), ["3:42"; 2], "map 4  ·  usually 2:17", [false, true]);
+    }
+
+    #[test]
+    fn the_line_tells_how_much_of_the_usual_time_is_over() {
+        let share = |seconds: &[u32]| Clock::of(&maps(seconds, None)).share;
+        assert_eq!(share(&[100, 200, 400, 50]), Some(0.25));
+        assert_eq!(share(&[100, 200, 400, 900]), Some(1.0));
+        assert_eq!(share(&[50]), None, "there is no other map yet");
     }
 
     #[test]
     fn without_the_log_there_is_no_map() {
-        assert_eq!(shown(&Maps::default()), ("0:00".into(), "no log of the game".into(), false));
+        assert_eq!(shown(&Maps::default()), ("0:00".into(), "no log of the game".into(), [false; 2]));
     }
 
     #[test]
@@ -89,5 +99,6 @@ mod tests {
         played.runs[2].is_map = false;
         maps.played = played.into();
         assert_eq!(shown(&maps).1, "not a usual map");
+        assert_eq!(Clock::of(&maps).share, None);
     }
 }

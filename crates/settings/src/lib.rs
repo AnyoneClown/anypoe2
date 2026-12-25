@@ -9,7 +9,7 @@ mod storage;
 
 pub use choices::*;
 pub use command::Command;
-pub use regex::{SavedRegex, LONGEST_REGEX};
+pub use regex::{terms, SavedRegex, Term, LONGEST_REGEX};
 
 use item::{Item, Measure, PropDef, Role, PROPS};
 use net::Connection;

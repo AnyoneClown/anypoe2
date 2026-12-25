@@ -135,15 +135,15 @@ In the game, press the hotkey on one item of a tab of your shop. Everything else
 
 ## Regex for the stash
 
-<img src="regex.png" width="300" alt="Three saved texts with their names, and one without">
+<img src="regex.png" width="300" alt="Four saved regexes, what each of them finds in words, and the first one is copied">
 
-The page **Regex** keeps the texts you use in the search field of the stash, so you do not have to look for them every time.
+The page **Regex** keeps the texts you use in the search field of the stash, so you do not have to look for them every time. Below the name of each one is what it finds, in words: `"!mage p|imum p" "tier 1[56]"` is **without** mage p or imum p, and **with** tier 1[56]. Point at it to see the text itself.
 
-- **New** opens a form. Paste or write the text, give it a name if you want one, and press Enter or **Save**.
+- Copy a regex, on [poe2.re](https://poe2.re) for example, and press **Paste a regex**, which is called **Paste a new one** later. It is already in the form, so give it a name if you want one, and press Enter or **Save**.
 - A click on a saved one copies it. Then click the search field of the stash in the game and press Ctrl+V.
 - The pencil changes one or deletes it.
 
-The game takes up to 250 characters, and the form counts them. The program changes nothing in the text, except that several lines become one. Everything is kept in `settings.json`, and **Reset to defaults** leaves it alone.
+The game takes up to 250 characters, and the form counts them. If a quote or a bracket is missing, the form asks you to check them. The program changes nothing in the text, except that several lines become one. Everything is kept in `settings.json`, and **Reset to defaults** leaves it alone.
 
 ## My maps
 
@@ -161,7 +161,7 @@ The log does not tell when a map is finished. So the time is that **in the map**
 
 ### The clock
 
-**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you, and it gets dim and stands still while you are outside. Clicks go through it to the game. The switch at the bottom of the page does the same, and it comes back where it was.
+**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you. The line below the time is full when the map has taken as long as usual. Two small bars before the time mean that it stands still: you are outside, or nobody has touched the keyboard for a quarter of an hour. Clicks go through it to the game. The switch at the bottom of the page does the same, and it comes back where it was.
 
 ## Experience
 
@@ -196,7 +196,7 @@ The last one is a link to a list, which is read again at every start. HTTP, HTTP
 The tab shows for every address how many searches it has used, whether its limit is reached and when it will be free again. Each search goes to the address that has been used the least, and none of them goes over its own limit. For this, every line needs an IP address of its own: two that lead to the same one do not know of each other. A proxy that does not answer, or that trade does not let in, is left out and checked again later. Your own connection can be switched off.
 
 > [!WARNING]
-> The [terms of use](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy) of Grinding Gear Games forbid getting around the limits of their website. They do not mention proxies, but this may well be seen as that, so using them is your own risk. Without proxies on the list, nothing of this is used.
+> With proxies you search more often than the trade site lets one address, so using them is your own risk. Without proxies on the list, nothing of this is used.
 
 Logins and links are kept as plain text in `settings.json`. Do not share this file.
 
@@ -270,6 +270,6 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
-- There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press. That is why the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
+- The program does not look into the inventory by itself, so the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
 - The [maps](#my-maps) and their bosses are known in every language, but deaths, new levels and what was in a map only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

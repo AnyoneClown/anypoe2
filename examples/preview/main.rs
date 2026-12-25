@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regex-form`, `maps`,
+//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`,
 //! `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
 //! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
@@ -17,7 +17,7 @@ mod maps;
 mod network;
 mod stacks;
 
-use app::{run_worker, Shared};
+use app::{run_worker, Desktop, Shared};
 use cells::{cells, goods_tab, tips};
 use eframe::egui::{self, Event, PointerButton, Pos2};
 use items::{fill, fill_shop, STONES, TABLETS};
@@ -40,6 +40,15 @@ struct Preview {
     frame: u32,
     /// Where to click, frame by frame.
     clicks: Vec<Pos2>,
+}
+
+/// Whatever the player copies here is not really on the clipboard.
+struct NoSystem;
+
+impl Desktop for NoSystem {
+    fn copy(&self, _: &str) -> bool {
+        true
+    }
 }
 
 impl eframe::App for Preview {
@@ -118,7 +127,7 @@ fn main() -> eframe::Result {
         settings.proxies.push("socks5://198.51.100.14:1080".into());
     }
     settings.warn_mods.insert("Players are periodically Cursed with Elemental Weakness".into());
-    if mode.starts_with("regex") {
+    if mode.starts_with("regex") && mode != "regexes-none" {
         settings.regexes = REGEXES.iter().filter_map(|(name, text)| SavedRegex::new(name, text)).collect();
     }
     let scale = settings.scale as f32 / 100.0;
@@ -212,22 +221,26 @@ fn main() -> eframe::Result {
             };
         }
     }
+    if mode == "regexes" {
+        // The first one is copied, and then the mouse is away.
+        clicks = vec![Pos2::new(200.0, 110.0), Pos2::new(200.0, height - 90.0)];
+    }
     let viewport =
         egui::ViewportBuilder::default().with_inner_size([PANEL_WIDTH * scale, height * scale]).with_decorations(false).with_active(false);
     let native = eframe::NativeOptions { viewport, ..Default::default() };
     let create = move |cc: &eframe::CreationContext| {
-        let mut app = App::new(shared.clone(), &cc.egui_ctx, ());
+        let mut app = App::new(shared.clone(), &cc.egui_ctx, NoSystem);
         if mode == "modifiers" {
             app.open_modifiers();
         }
         if is_shop {
             app.open_shop(mode == "sales");
         }
-        if mode == "regexes" {
+        if mode.starts_with("regexes") {
             app.open_regexes();
         }
         if mode == "regex-form" {
-            app.edit_regex(Some(0));
+            app.edit_regex(0);
         }
         if mode.starts_with("maps") {
             let map = with_death(&shared.lock().maps).filter(|_| mode == "maps-one");

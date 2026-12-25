@@ -67,7 +67,7 @@ pub(super) struct Queue {
     pub(super) silent_until: Option<Instant>,
     /// How often the player had picked something by then.
     picks: u64,
-    /// Refused requests in a row. GGG restricts those who keep sending them.
+    /// Refused requests in a row. Whoever keeps sending them is let in even later.
     refusals: usize,
     failed_at: Option<Instant>,
 }

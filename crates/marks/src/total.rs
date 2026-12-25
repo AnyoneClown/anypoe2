@@ -1,7 +1,7 @@
 //! What all the waystones and tablets in the inventory are worth together, as it is told beside the cursor.
 //!
-//! The inventory itself cannot be read: every item in it has to be copied with a press of its own, because one press may be
-//! only one action in the game. So this adds up what has been priced there, and asks neither the game nor trade for anything.
+//! The inventory itself is not read: every item in it is copied with a press of its own. So this adds up what has been priced
+//! there, and asks neither the game nor trade for anything.
 
 use super::card::{Headline, Worth};
 use super::label::{is_unsure, Tone};

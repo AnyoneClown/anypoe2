@@ -99,16 +99,22 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
     let mut line = Rect::NOTHING;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(96.0, 40.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(84.0, 40.0), Sense::hover());
         let p = ui.painter();
-        p.rect(rect, 6, t.background, stroke(1.0, t.line), StrokeKind::Inside);
         let session = maps.session();
         let time = clock(if session.is_empty() { 0 } else { maps.played.seconds(maps.now()) });
         let number = session.iter().filter(|run| run.is_map).count();
-        let ink = if settings.clock && maps.is_running() { t.text } else { t.faint };
-        p.text(pos2(rect.left() + 10.0, rect.top() + 13.0), Align2::LEFT_CENTER, time, semibold(16.0), ink);
+        let is_bright = settings.clock && maps.is_running();
+        // It begins where the widest digits would, so it does not move with the seconds.
+        let widest = p.layout_no_wrap(time.replace(|sign: char| sign.is_ascii_digit(), "4"), semibold(18.0), t.text).size().x;
+        let begin = pos2(rect.center().x - widest / 2.0, rect.top() + 10.0);
+        p.text(begin, Align2::LEFT_CENTER, time, semibold(18.0), if is_bright { t.text } else { t.faint });
+        let y = rect.top() + 23.0;
+        p.hline(rect.x_range(), y, stroke(2.0, t.line));
+        let done = if is_bright { t.accent } else { t.accent.lerp_to_gamma(t.chrome, 0.4) };
+        p.hline(rect.left()..=rect.left() + rect.width() * maps.share().unwrap_or(0.0), y, stroke(2.0, done));
         let below = if number == 0 { "no map yet".into() } else { format!("map {number}") };
-        p.text(pos2(rect.left() + 10.0, rect.top() + 29.0), Align2::LEFT_CENTER, below, regular(11.0), t.faint);
+        p.text(rect.center_top() + vec2(0.0, 33.0), Align2::CENTER_CENTER, below, regular(12.0), t.dim);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut is_on = settings.clock;

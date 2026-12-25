@@ -12,7 +12,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 /// Pauses before an address that does not work is checked again, in seconds.
 const OWN_PAUSES: [u64; 4] = [5, 15, 30, 60];
 pub(super) const PROXY_PAUSES: [u64; 4] = [60, 300, 900, 1800];
-/// GGG counts refused requests, so an address that is refused stays silent for longer.
+/// Refused requests are counted too, so an address that is refused stays silent for longer.
 pub(super) const REFUSED_PAUSES: [u64; 3] = [300, 1800, 7200];
 
 /// How soon to look again when nobody knows how long something takes: a check, or an answer that will tell
