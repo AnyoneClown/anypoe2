@@ -9,7 +9,8 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Currency, omens and runes](#currency-omens-and-runes)
 - [My shop](#my-shop)
 - [Regex for the stash](#regex-for-the-stash)
-- [My maps](#my-maps): [experience](#experience), [the clock](#the-clock)
+- [My maps](#my-maps): [the clock](#the-clock)
+- [Experience](#experience)
 - [Proxies](#proxies)
 - [Where the price comes from](#where-the-price-comes-from): [how sure it is](#how-sure-it-is), [what matters on a tablet](#what-matters-on-a-tablet)
 - [Settings](#settings)
@@ -41,10 +42,12 @@ If the game runs as administrator, start this program as administrator too.
 
 <img src="panel.png" width="300" alt="A list of priced waystones with the details of the selected one"> <img src="modifiers.png" width="300" alt="The modifiers of a waystone, one of them marked as dangerous">
 
+The tabs at the top lead to the five pages: **Prices**, [**Shop**](#my-shop), [**Maps**](#my-maps), [**XP**](#experience) and [**Regex**](#regex-for-the-stash). Below every name is what is going on there, such as how many prices in your shop need a change or how many maps are left to your next level. A dot marks a page you have not opened yet. Every page stays as you left it, and Escape leads back to the prices.
+
 - Click an item to see its details. They stay open for the items that follow, until you close them. Middle-click removes an item; **Undo** at the bottom of the panel brings it back.
 - New items go on top, and nothing else in the list moves by itself. **Sort** puts waystones of the same tier and tablets of the same type together, the dearest first.
 - The row of a tablet begins with the modifiers [players pay for](#what-matters-on-a-tablet). Point at a line that is cut to read all of it.
-- The buttons at the top choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for items whose search has failed.
+- The buttons above the list choose which properties of waystones are compared. If some prices were found with other conditions, **Reprice** lights up. It also searches again for prices older than 10 minutes and for items whose search has failed.
 - In the details, the tiles set what a listing must have: `−` and `+` move the limit, a click switches it off. **Search again** applies them to this item only, and every limit that is on must then be met.
 - **Note** copies the price as `~b/o 35 chaos`, ready to paste into the price field of the item. **Trade** opens the same search on the trade site.
 - On the **Modifiers** tab of a waystone, click a modifier you do not want to run. From then on every waystone with it gets a warning sign.
@@ -113,7 +116,7 @@ These are not asked prices but what was really paid, from the history that GGG p
 
 <img src="shop.png" width="300" alt="Waystones and tablets for sale, with a word about every price">
 
-The label at the top of the panel opens your shop. Write your account on the **Search** tab of the settings first, and click **Check**: the program finds all waystones and tablets you have for sale and compares their prices with similar listings.
+Write your account on the **Search** tab of the settings first, and click **Check** on the page **Shop**: the program finds all waystones and tablets you have for sale and compares their prices with similar listings.
 
 | Word | Meaning |
 | --- | --- |
@@ -122,7 +125,7 @@ The label at the top of the panel opens your shop. Write your account on the **S
 | Not sold for 4 days | the price is right, but nobody has bought it for three days or longer |
 | Hard to compare | there are too few similar listings to tell, or their prices differ too much |
 
-The number at the top tells how many of them need another price. Point at a row to see its modifiers, or click it for the same details as in the list: **Note** copies the suggested price, and **Trade** opens the similar listings on the trade site. Another click on the row closes them.
+The tab tells how many of them need another price. Point at a row to see its modifiers, or click it for the same details as in the list: **Note** copies the suggested price, and **Trade** opens the similar listings on the trade site. Another click on the row closes them.
 
 Checking takes only the searches that your list does not need: ten items take about a minute, and a shop with a hundred of them takes some twenty minutes, because trade allows only so many searches in five minutes. You can go on pricing in the meantime.
 
@@ -134,7 +137,7 @@ In the game, press the hotkey on one item of a tab of your shop. Everything else
 
 <img src="regex.png" width="300" alt="Three saved texts with their names, and one without">
 
-**Regex** below the list keeps the texts you use in the search field of the stash, so you do not have to look for them every time.
+The page **Regex** keeps the texts you use in the search field of the stash, so you do not have to look for them every time.
 
 - **New** opens a form. Paste or write the text, give it a name if you want one, and press Enter or **Save**.
 - A click on a saved one copies it. Then click the search field of the stash in the game and press Ctrl+V.
@@ -144,26 +147,35 @@ The game takes up to 250 characters, and the form counts them. The program chang
 
 ## My maps
 
-<img src="maps.png" width="300" alt="The maps of a session: how many, how long they took, and how the experience has grown"> <img src="maps-days.png" width="300" alt="How long the maps of every area level take, how often one ends with a death, and the sessions of the last days">
+<img src="maps.png" width="260" alt="The maps of a session with their bosses, how long each of them took, and when the player was in them"> <img src="map.png" width="260" alt="What has happened in one map and when, and how the same map went the other times"> <img src="maps-days.png" width="260" alt="The maps and deaths of the last days, how long those of every area level take, and what was in them">
 
-The stopwatch at the top of the panel opens your maps. They are counted from `Client.txt`, the log that the game writes itself, so there is nothing to start or to stop, and those you have played before you installed the program are there too. Start the game once, and the program knows where the log is.
+The page **Maps** has every map you have played. They are counted from `Client.txt`, the log that the game writes itself, so there is nothing to start or to stop, and those you have played before you installed the program are there too. Start the game once, and the program knows where the log is.
 
-- **This session** begins with the first map after a break of two hours. It has a bar for every map, red for one with a death, and the dashed line is your usual time: half of your maps were quicker, and half were slower. Point at a bar or a row to know more.
-- **30 days** tells how long the maps of every area level take you and in how many of them you have died, so you can see which waystones are worth it. A plain waystone of tier 15 has the level 79, and an irradiated map is one level higher.
+- **This session** begins with the first map after a break of two hours. At the top is when you were in a map and when you were not, with a red one where you have died, and how long you usually need from one map to the next. Every row tells the boss of the map and what you have met there. The line across its bar is your usual time: half of your maps were quicker, and half were slower.
+- **Click a map** to see what has happened in it and when, and how the same map went the other times. Another click closes it.
+- **30 days** tells how many maps and deaths every day had, how long the maps of every area level take you and in how many of them you have died, so you can see which waystones are worth it. A plain waystone of tier 15 has the level 79, and an irradiated map is one level higher. Below is the same for the maps with Delirium, a Ritual, an Abyss, a rogue exile or an Azmeri wisp.
+
+What was in a map is known from what its characters say, and from the way down into an abyss. A map may have had more than that: an abyss you have not gone into, or a boss you have not met, leaves nothing in the log.
 
 The log does not tell when a map is finished. So the time is that **in the map**: it goes on until you leave, stands still in the hideout and when nobody has touched the keyboard for a quarter of an hour, and continues when you come back to the same map. Towers, the hardest bosses and other special places are in the list, but not in the number of maps and the usual time.
 
-### Experience
+### The clock
+
+**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you, and it gets dim and stands still while you are outside. Clicks go through it to the game. The switch at the bottom of the page does the same, and it comes back where it was.
+
+## Experience
+
+<img src="xp.png" width="300" alt="About how many maps are left to the next level, and how many maps every level before it took">
+
+The page **XP** tells about how many maps are left to your next level, and how many maps, how much time and how many deaths every level before it took. One block is one map. The levels come from the log, so those of the last 30 days are there from the start. If you play several characters, it is about the one that has got a level or whose experience was read last.
+
+How much of the level you have is not in the log: the game tells it only over the experience bar, at the lower edge of the screen. Hold the cursor on the bar until the numbers appear and press **Ctrl+Q**. One look is enough if you have played at least five maps on this level. Look again after a death, because it takes some of the experience.
 
 <img src="experience.png" width="736" alt="The card with the experience gained since the last look, and the clock with the time in the map">
 
-The game tells your experience only over its bar, at the lower edge of the screen. Hold the cursor on the bar until the numbers appear and press **Ctrl+Q**. The first time, the program remembers them. Do it again after a few maps, and a card tells how much of the level you have gained since then, how much one map brings, and about how many maps and how much time the next level takes. The same is on the page with the maps, for the whole session.
+A card beside the cursor tells at once what was read. From the second look on it tells how much you have gained since the first one and how much one map brings.
 
 For this, and for nothing else, the program looks at the screen: it takes one picture of these numbers for your key press, reads it on your computer and forgets it. The game must be in **Windowed Fullscreen**. The smaller the game is, the harder the numbers are to read: in 1080p it often takes more than one try. What cannot be read, or does not agree with itself, is never guessed.
-
-### The clock
-
-**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you, and it gets dim and stands still while you are outside. Clicks go through it to the game. The button below the page with the maps switches it as well, and it comes back where it was.
 
 ## Proxies
 
@@ -259,5 +271,5 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
 - There is deliberately no automatic scan of the inventory: the rules of GGG allow one action for one key press. That is why the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on.
-- The [maps](#my-maps) are counted in every language, but deaths only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
+- The [maps](#my-maps) and their bosses are known in every language, but deaths, new levels and what was in a map only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

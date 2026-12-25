@@ -39,7 +39,7 @@ fn usual_x(game: &RECT, width: i32) -> i32 {
 fn panel_rect(game: &RECT, width: i32, free_position: Option<[i32; 2]>) -> Place {
     let [x, y] = free_position.unwrap_or([usual_x(game, width), game.top]);
     let inside = |value: i32, from: i32, to: i32| value.clamp(from, to.max(from));
-    let y = inside(y, game.top, game.bottom - width * 7 / 5);
+    let y = inside(y, game.top, game.bottom - width * 3 / 2);
     (inside(x, game.left, game.right - width), y, width, game.bottom - y)
 }
 
@@ -77,7 +77,7 @@ mod tests {
         let at = |x, y| panel_rect(&GAME, 460, Some([x, y]));
         assert_eq!(at(100, 50), (100, 50, 460, 1030));
         // Never too low for the listings.
-        assert_eq!(at(5000, 900), (1460, 436, 460, 644));
+        assert_eq!(at(5000, 900), (1460, 390, 460, 690));
         assert_eq!(at(100, i32::MIN), (100, 0, 460, 1080), "at the top");
         assert_eq!(panel_rect(&SMALL, 460, Some([-500, 400])), (-500, 100, 460, 600));
     }
@@ -89,7 +89,7 @@ mod tests {
             assert_eq!(drop(x, y), None, "{x} {y}");
         }
         assert_eq!(drop(794, 60), Some([794, 60]));
-        assert_eq!(drop(-50, 5000), Some([0, 436]));
+        assert_eq!(drop(-50, 5000), Some([0, 390]));
         // At the top it stays at the top, also of a game on the monitor above.
         assert_eq!(drop(130, 22), Some([130, i32::MIN]));
         let above = RECT { left: 0, top: -1080, right: 1920, bottom: 0 };

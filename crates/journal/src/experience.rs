@@ -25,6 +25,11 @@ impl Experience {
         (points <= LEVELS[99]).then_some(Self(points))
     }
 
+    /// That of a character who has just reached this level.
+    pub fn at(level: u32) -> Option<Self> {
+        LEVELS.get((level as usize).checked_sub(1)?).copied().map(Self)
+    }
+
     pub fn points(self) -> u64 {
         self.0
     }

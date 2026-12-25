@@ -1,0 +1,119 @@
+# The bosses of an area: its id, who they are, and, where others speak for them, who else is heard there.
+# There is a & between two bosses. The names are those of the English game, from poe2db.tw/us/Maps and from what they say
+# in the log. The areas of a quest end in _Quest and are the same ones.
+MapAcademy	Tycho, the Black Praetor & Saphira, The Dread Consort
+MapAlpineRidge	Ignatia, the Flame-Sworn & Gelida, the Frost-Tongue
+MapAridPlains	Akthi, the Final Sting & Anundr, the Sandworm
+MapAugury	Gressor-Kul, the Apex
+MapAzmerianRanges	Morwyn, the Kinslayer
+MapBackwash	Yaota, the Loathsome
+MapBastille	Veynar, the Frostbane	Oswin, The Dread Warden
+MapBazaar	Viper Napuatzi
+MapBirdColony	Chetza, the Feathered Plague
+MapBloodwood	Gorian, the Moving Earth
+MapBloomingField	The Black Crow
+MapBluff	Gressor-Kul, the Apex
+MapBurialBog	Grudgelash, Vile Thorn
+MapCabaret	Valentino, the Bohemian
+MapCaldera	The Ravenous Fang
+MapCanyon	Morvak, the Infernal
+MapCavernCity	Zahmir, the Blade Sovereign	Zarokh, the Temporal
+MapCenotes	Bahlak, the Sky Seer
+MapChannel	Hask, the Fallen Son
+MapCliffside	Brakkus, the Juggernaut	Cnaeus, of the Order & Vel Anxa, of the Order & Herius, of the Order
+MapCreek	Tierney, the Hateful
+MapCrimsonShores	Volkhar, the Emberborn
+MapCrypt	Meltwax, Mockery of Faith
+MapDecay	The Fungus Behemoth
+MapDeforestation	Morwyn, the Kinslayer
+MapDerelictMansion	Varloch, the Ashen Lord & Avelyne, the Withered Rose
+MapDeserted	Lord of the Pit
+MapDomicile	Netor, the Gem-Crusted
+MapEpitaph	Tycho, the Black Praetor & Saphira, The Dread Consort
+MapExcavation	Aurelian, the Grand Adjudicator
+MapFlotsam	Malgor, the Nautilord
+MapForge	Vastweld, the Colossal Guardian
+MapFortress	Pirasha, the Forgotten Prisoner
+MapFrozenFalls	Thraeven, Wing of Winter
+MapGhetto	Margot, the Castrator
+MapGreenhouse	Rootgrasp, the Hateful Forest
+MapGrimhaven	Tycho, the Black Praetor & Saphira, The Dread Consort
+MapHeadland	Hask, the Fallen Son
+MapHiddenGrotto	Zar Wali, the Bone Tyrant
+MapHive	The Fungus Behemoth
+MapIceCave	The Frostborn Fiend
+MapKingdomsEdge	Lord of the Pit
+MapLoftySummit	Oloton, the Remorseless
+MapMarrow	Zar Wali, the Bone Tyrant
+MapMausoleum	Ravaging Blightfiend
+MapMesa	Karash, The Dune Dweller
+MapMezzanine	Acheron, Priest of the Damned
+MapMineshaft	Vorrik, The Infernal Engineer
+MapMire	Riona, Winter's Cackle
+MapMortuary	Micata, the Remade
+MapNecropolis	Tycho, the Black Praetor & Saphira, The Dread Consort
+MapOasis	Ishtaroth, the Perennial
+MapOrnateChambers	Serath, the Scaled One
+MapOvergrown	Tetzcatl, the Blazing Guardian
+MapOverlook	Viper Napuatzi
+MapPenitentiary	Incarnation of Death
+MapPit	Brakkus, the Juggernaut	Cnaeus, of the Order & Vel Anxa, of the Order & Herius, of the Order
+MapPlantation	Varloch, the Ashen Lord
+MapPlaza	The Heinous Violation
+MapPort	Malgor, the Nautilord
+MapPrecipice	Vastweld, the Colossal Guardian
+MapRavine	Tetzcatl, the Blazing Guardian
+MapRazedFields	Elvara, the Savage Flame & Rael, the Frost Hand
+MapReservoir	Grudgelash, Vile Thorn
+MapRiverhold	Thariel, the Umbral Wraith
+MapRiverside	Zekoa, the Headcrusher
+MapRockpools	Brughor, the Insatiable
+MapRugosa	Syvora, Daughter of the Deep
+MapRupture	Zekoa, the Headcrusher
+MapRustbowl	Gozen, Rebellious Rustlord	The Rust King
+MapSanctuary	Pirasha, the Forgotten Prisoner
+MapSandspit	The Sandstrider
+MapSavanna	Caedron, the Hyena Lord
+MapSeepage	The Fungus Behemoth
+MapSeptic	The Rabid King
+MapSevenWaters	Manassa, the Serpent Queen
+MapSinkhole	Yama The White
+MapSinterRift	Brughor, the Insatiable
+MapSlash	The Black Crow
+MapSlick	Vorrik, The Infernal Engineer
+MapSnowfall	Thariel, the Umbral Wraith
+MapSpiderWoods	Rootgrasp, the Hateful Forest
+MapSpring_	Manassa, the Serpent Queen
+MapSteamingSprings	Manassa, the Serpent Queen
+MapSteppe	Gozen, Rebellious Rustlord	The Rust King
+MapStronghold	The Shackled Horror
+MapSuburb	Tycho, the Black Praetor & Saphira, The Dread Consort
+MapSulphuricCaverns	The Bone Colossus & Lord of the Pit
+MapSump	Brakka, the Withered Crone
+MapSunTemple	Tonqui, Seer of the Sun
+MapTrenches	Gorian, the Moving Earth
+MapUrbanPark	Thariel, the Umbral Wraith
+MapVaalCity	Viper Napuatzi
+MapVaalFactory	Tetzcatl, the Blazing Guardian
+MapVaalFoundry	Gulzal, the Living Furnace
+MapVaalVault	Ytzara, Blood Oracle & Maztli, Flesh-Shaper
+MapWaywardIsle	Lord of the Pit
+MapWetlands	Caedron, the Hyena Lord
+MapWharf	Raynor, the Subjugator
+MapWillow	Connal, the Tormented
+MapWoodland	Murtagh, the Engorged & Colm, the Rancorous
+MapUberBoss_CopperCitadel	Jamanra, the Abomination
+MapUberBoss_Delirium	The Raven Trickster
+MapUberBoss_Divinity	The Arbiter of Divinity
+MapUberBoss_FallenStar	The Aberration
+MapUberBoss_IronCitadel	Geonor, the Putrid Wolf	Count Geonor
+MapUberBoss_JadeCitadel	Manoki, the Chosen	Manoki, the Fevered & Manoki, the Defiled
+MapUberBoss_Monolith	The Arbiter of Ash
+MapUberBoss_Ritual	The Bodach
+MapUberBoss_StoneCitadel	Doryani, Royal Thaumaturge
+ExpeditionSubArea_MedvedBoss	Medved, the Fallen Seer
+ExpeditionSubArea_OlrothBoss	Olroth, Origin of the Fall
+ExpeditionSubArea_UhtredBoss	Uhtred, the Stardrinker
+ExpeditionSubArea_VoranaBoss	Vorana, Last to Fall
+RitualLeagueBoss	The King in the Mists
+ChayulaLeague_TowerBoss	It That Was Esh & It That Was Tul

@@ -18,8 +18,10 @@ mod regexes;
 mod settings_page;
 mod shop;
 mod tablets;
+mod tabs;
 mod updates;
 mod window;
+mod xp;
 
 use super::*;
 use app::Status;
@@ -223,7 +225,7 @@ impl Screen {
     /// The texts that are at another place than in the picture before. Those that are not in both of
     /// them, or are there several times, do not count, and neither does the footer: it has other news.
     fn moved(&self, before: &[(String, Rect)]) -> Vec<String> {
-        let footer = self.footer();
+        let footer = if self.sees("Sort") { self.footer() } else { Vec::new() };
         let place = |texts: &[(String, Rect)], text: &str| {
             let mut places = texts.iter().filter(|(t, _)| t == text).map(|(_, r)| r.min);
             places.next().filter(|_| places.next().is_none())

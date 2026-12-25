@@ -10,7 +10,7 @@ fn screen_with(regexes: &[(&str, &str)]) -> Screen {
     let regexes = regexes.iter().map(|(name, text)| SavedRegex::new(name, text).unwrap()).collect();
     let mut screen = Screen::with_stones(Settings { regexes, ..Settings::default() });
     screen.click("Regex");
-    assert!(screen.sees("Stash regex"));
+    assert!(!screen.sees("Third Stone"));
     screen.asked();
     screen
 }

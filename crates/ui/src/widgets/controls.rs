@@ -34,8 +34,6 @@ pub(crate) enum Tone {
     Plain,
     Accent,
     Danger,
-    /// It is on.
-    Chosen,
 }
 
 pub(crate) fn button(ui: &mut Ui, kind: Option<Icon>, text: &str, tone: Tone, enabled: bool) -> Response {
@@ -49,7 +47,6 @@ pub(crate) fn button(ui: &mut Ui, kind: Option<Icon>, text: &str, tone: Tone, en
     let (fill, border, ink) = match tone {
         Tone::Accent => (if hovered { t.accent.lerp_to_gamma(Color32::WHITE, 0.18) } else { t.accent }, t.accent, t.on_accent),
         Tone::Danger if hovered => (t.bad.gamma_multiply(0.25), t.bad, t.text),
-        Tone::Chosen => (if hovered { t.hover } else { t.selected }, t.accent.gamma_multiply(0.75), t.text),
         _ if hovered => (t.hover, t.faint, t.text),
         _ => (t.surface, t.line, t.text),
     };

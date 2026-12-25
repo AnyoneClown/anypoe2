@@ -66,7 +66,9 @@ impl Gain {
         let runs = &played.runs;
         let current = played.is_inside.then(|| runs.len().wrapping_sub(1));
         let end = |number: usize| if Some(number) == current { i64::MAX } else { runs[number].ended };
-        let all: Vec<usize> = (0..runs.len()).filter(|number| end(*number) > from.at && runs[*number].started < to.at).collect();
+        let who = played.reached_by(&to).map(|reached| reached.who);
+        let is_between = |number: &usize| end(*number) > from.at && runs[*number].started < to.at && runs[*number].is_of(who);
+        let all: Vec<usize> = (0..runs.len()).filter(is_between).collect();
         let [first, ..] = all[..] else { return None };
         if Some(first) == current && from.at >= runs[first].started && to.at - from.at < AGAIN {
             return None;
@@ -164,7 +166,8 @@ mod tests {
     }
 
     fn played(runs: &[Run], is_inside: bool) -> Played {
-        Played { runs: runs.to_vec(), is_inside, inside_since: runs.last().filter(|_| is_inside).map(|run| run.ended), tells_deaths: true }
+        let inside_since = runs.last().filter(|_| is_inside).map(|run| run.ended);
+        Played { runs: runs.to_vec(), is_inside, inside_since, tells_deaths: true, ..Played::default() }
     }
 
     fn of(looks: &[Look], runs: &[Run], is_inside: bool) -> Option<Gain> {

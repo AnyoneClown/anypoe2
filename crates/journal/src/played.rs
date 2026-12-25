@@ -4,10 +4,12 @@
 //! it and comes back, and no other map has them. Its clock runs only while the player is in it, and in what is entered
 //! straight from it, such as the depths of an abyss.
 //!
-//! Nothing in the log tells that a map is finished. So this is the time in the map, and not the time to clear it.
+//! Nothing in the log tells that a map is finished. So this is the time in the map, and not the time to clear it. What was in
+//! it is known from those who have spoken there, and whoever says nothing is not known.
 
 use super::line::Event;
-use std::collections::{BTreeMap, HashSet};
+use super::{bosses, Look};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The game notices only after this long that nobody is there.
 const IDLE: i64 = 15 * 60;
@@ -17,6 +19,53 @@ const BREAK: i64 = 2 * 3600;
 const OPEN: usize = 10;
 /// Below this level it is still the campaign.
 const FIRST_LEVEL: u32 = 65;
+
+/// What the log tells about the inside of a map. Only an English game does, except for the abyss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happened {
+    Delirium,
+    Ritual,
+    /// The player has gone down into its depths.
+    Abyss,
+    Wisp,
+    Exile(&'static str),
+    /// The boss of the map has begun to speak.
+    Boss,
+    /// The boss has said what only a dying one says.
+    Killed,
+    /// The player has died.
+    Death,
+}
+
+impl Happened {
+    /// What a mechanic is called.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Delirium => Some("Delirium"),
+            Self::Ritual => Some("Ritual"),
+            Self::Abyss => Some("Abyss"),
+            Self::Wisp => Some("Azmeri wisp"),
+            Self::Exile(_) => Some("Rogue exile"),
+            Self::Boss | Self::Killed | Self::Death => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    /// What the clock of the map has shown.
+    pub at: u32,
+    pub what: Happened,
+}
+
+/// A character of the player has got a new level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub level: u32,
+    pub at: i64,
+    /// The number of the character. Its name is not kept.
+    pub who: u32,
+}
 
 /// One map, however many times it was entered.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +82,39 @@ pub struct Run {
     pub deaths: u32,
     /// An ordinary map. The others are towers, the last bosses, and whatever is entered from the hideout.
     pub is_map: bool,
+    /// Whose area it is, or nobody when that is not known.
+    pub bosses: &'static [&'static str],
+    /// From when to when the player was in it. The time of all of them is that of the map.
+    pub stays: Vec<(i64, i64)>,
+    /// How much of the time was spent in the depths of an abyss.
+    pub below: u32,
+    /// From the first to the last one.
+    pub moments: Vec<Moment>,
+    /// The character that has played it. Known only if it has got a level before the player logged out.
+    pub who: Option<u32>,
+}
+
+impl Run {
+    /// Nothing tells that another character has played it.
+    pub(crate) fn is_of(&self, who: Option<u32>) -> bool {
+        self.who.is_none() || self.who == who
+    }
+
+    /// When the player has died in it. The moments are those of its clock, which does not run all the time. `inside_since`
+    /// belongs to the run the player is in.
+    pub(crate) fn deaths_at(&self, inside_since: Option<i64>) -> impl Iterator<Item = i64> + '_ {
+        let deaths = self.moments.iter().filter(|moment| moment.what == Happened::Death);
+        deaths.map(move |moment| {
+            let mut left = moment.at as i64;
+            for (from, to) in &self.stays {
+                if left <= to - from {
+                    return from + left;
+                }
+                left -= to - from;
+            }
+            inside_since.unwrap_or(self.ended) + left
+        })
+    }
 }
 
 /// All that is known about the maps.
@@ -46,6 +128,11 @@ pub struct Played {
     pub inside_since: Option<i64>,
     /// Only the sentences of an English game are known, and without them nobody knows who has died.
     pub tells_deaths: bool,
+    /// When nobody was at the keyboard or the game was closed, and since when that is so now.
+    pub away: Vec<(i64, i64)>,
+    pub away_since: Option<i64>,
+    /// Those of all characters of the player, in the order in which they were reached.
+    pub levels: Vec<Reached>,
 }
 
 impl Played {
@@ -59,6 +146,19 @@ impl Played {
     pub fn finished(&self) -> &[Run] {
         let count = self.runs.len() - (self.is_inside && !self.runs.is_empty()) as usize;
         &self.runs[..count]
+    }
+
+    /// How the character that has this experience got to its level. `None` when the log does not tell.
+    pub(crate) fn reached_by(&self, look: &Look) -> Option<Reached> {
+        let mut known = Vec::new();
+        let earlier = self.levels.iter().rev().filter(|reached| reached.at <= look.at);
+        // Every character has the level it has got last.
+        let mut last = earlier.filter(|reached| {
+            let is_last = !known.contains(&reached.who);
+            known.push(reached.who);
+            is_last
+        });
+        last.find(|reached| reached.level == look.experience.level()).copied()
     }
 
     /// Those of the last time.
@@ -84,7 +184,10 @@ pub fn since(runs: &[Run], moment: i64) -> &[Run] {
 
 /// How long a map usually takes: as many were quicker as were slower. A few long ones change nothing in it.
 pub fn usual<'a>(runs: impl IntoIterator<Item = &'a Run>) -> Option<u32> {
-    let mut all: Vec<u32> = runs.into_iter().filter(|run| run.is_map).map(|run| run.seconds).collect();
+    middle(runs.into_iter().filter(|run| run.is_map).map(|run| run.seconds).collect())
+}
+
+pub(crate) fn middle(mut all: Vec<u32>) -> Option<u32> {
     all.sort_unstable();
     let middle = all.len() / 2;
     match all.len() {
@@ -137,7 +240,9 @@ fn place(id: &str) -> Place {
     if id.starts_with("Hideout") || id == "Abyss_Pinnacle" || id.ends_with("_Claimable") || is_town || is_campaign {
         Place::Rest
     } else if id.starts_with("Map") {
-        Place::Map(!id.starts_with("MapUberBoss") && !id.contains("Tower"))
+        // The reactors are the gateways of a quest, and the halls of the Mothersoul belong to it too.
+        let is_special = ["MapUberBoss", "MapUniqueReactor", "MapMothersoul"].iter().any(|start| id.starts_with(start));
+        Place::Map(!is_special && !id.contains("Tower"))
     } else {
         Place::Other
     }
@@ -153,6 +258,16 @@ struct Stay {
     is_loaded: bool,
     /// The game has noticed that nobody is there. Only another area or a key ends that.
     is_idle: bool,
+    /// These are the depths of an abyss.
+    is_below: bool,
+}
+
+/// Somebody has got a new level. It may still turn out that this was not the player.
+struct Grown {
+    name: String,
+    login: u32,
+    level: u32,
+    at: i64,
 }
 
 /// Reads the log line by line.
@@ -161,8 +276,8 @@ pub(crate) struct Reader {
     pub played: Played,
     /// Something is different from what it was.
     pub changed: bool,
-    /// The area of every run, and the seed.
-    areas: Vec<(String, u32)>,
+    /// The area of every run, the seed, and the login in which it was entered first.
+    areas: Vec<(String, u32, u32)>,
     stay: Stay,
     /// The player has come here straight from the last run.
     is_near: bool,
@@ -170,6 +285,11 @@ pub(crate) struct Reader {
     others: HashSet<String>,
     /// Those whose deaths the last run counts. The one who was there first is seen only when they leave.
     fallen: Vec<String>,
+    grown: Vec<Grown>,
+    /// How many times the player has logged in. In between it is always the same character.
+    login: u32,
+    /// When the player has come to this area.
+    came: i64,
     /// The moment of the last line. After a crash nothing else tells when it was.
     pub at: i64,
 }
@@ -177,7 +297,12 @@ pub(crate) struct Reader {
 impl Reader {
     pub fn read(&mut self, at: i64, event: Event) {
         // The computer has slept, or the game has not told in English that nobody was there. If it does tell, it knows better.
-        let is_silent = at - self.at > IDLE && event != Event::Idle(true);
+        // And when it has been started again, it was over at the last line before that.
+        let is_silent = at - self.at > IDLE && !matches!(event, Event::Idle(true) | Event::Start);
+        if is_silent && self.at > 0 && self.played.away_since.is_none() {
+            self.go_away(self.at);
+            self.come_back(at);
+        }
         if let Some(since) = self.played.inside_since.filter(|_| is_silent) {
             self.stop(self.at.max(since));
             self.go_on(at);
@@ -207,18 +332,16 @@ impl Reader {
             Event::Gone => {
                 self.leave(at);
                 self.is_near = false;
+                self.login += 1;
+                self.go_away(at);
             }
             Event::Seen(name) => {
                 self.speaks_english();
                 if !self.others.contains(name) {
                     self.others.insert(name.into());
-                    let count = self.fallen.len();
-                    self.fallen.retain(|fallen| fallen != name);
-                    let theirs = (count - self.fallen.len()) as u32;
-                    if let Some(run) = self.played.runs.last_mut().filter(|_| theirs > 0) {
-                        run.deaths -= theirs;
-                        self.changed = true;
-                    }
+                    self.take_back(name);
+                    self.grown.retain(|grown| grown.name != name);
+                    self.tell_levels();
                 }
             }
             Event::Died(name) => {
@@ -227,12 +350,30 @@ impl Reader {
                     if let Some(run) = self.played.runs.last_mut() {
                         run.deaths += 1;
                         self.fallen.push(name.into());
-                        self.changed = true;
+                        self.note(at, Happened::Death);
+                    }
+                }
+            }
+            Event::Grown(name, level) => {
+                self.speaks_english();
+                if !self.others.contains(name) {
+                    self.grown.push(Grown { name: name.into(), login: self.login, level, at });
+                    self.tell_levels();
+                }
+            }
+            Event::Speaks(voice) => {
+                if let Some((id, ..)) = self.areas.last().filter(|_| self.stay.counts) {
+                    if voice.is_boss_of(id) {
+                        self.note(at, if voice.is_last { Happened::Killed } else { Happened::Boss });
+                    } else if let Some(met) = voice.met {
+                        self.note(at, met);
                     }
                 }
             }
             Event::Idle(true) => {
                 self.speaks_english();
+                // Whoever has come to another area was there.
+                self.go_away((at - IDLE).max(self.came));
                 if let Some(since) = self.played.inside_since {
                     self.stop((at - IDLE).max(since));
                 }
@@ -240,6 +381,7 @@ impl Reader {
             }
             Event::Idle(false) => {
                 self.stay.is_idle = false;
+                self.come_back(at);
                 self.go_on(at);
             }
         }
@@ -250,6 +392,95 @@ impl Reader {
     pub fn end(&mut self) {
         self.leave(self.at);
         self.is_near = false;
+        self.login += 1;
+        self.go_away(self.at);
+    }
+
+    fn go_away(&mut self, since: i64) {
+        if self.played.away_since.is_none() {
+            // The game notices late that nobody is there, and then this may reach back into the time before the last line.
+            let back = self.played.away.last().map_or(since, |(_, back)| *back);
+            self.played.away_since = Some(since.max(back));
+            self.changed = true;
+        }
+    }
+
+    fn come_back(&mut self, at: i64) {
+        if let Some(since) = self.played.away_since.take() {
+            self.played.away.push((since, at));
+            self.changed = true;
+        }
+    }
+
+    /// Writes down what has happened in the last run, if that is something new.
+    fn note(&mut self, at: i64, what: Happened) {
+        let at = self.played.seconds(at);
+        let Some(run) = self.played.runs.last_mut() else { return };
+        match what {
+            Happened::Death => {}
+            // Some of them come back once more, so only the last time was their death.
+            Happened::Killed => run.moments.retain(|moment| moment.what != what),
+            _ if run.moments.iter().any(|moment| moment.what == what) => return,
+            _ => {}
+        }
+        run.moments.push(Moment { at, what });
+        self.changed = true;
+    }
+
+    /// The deaths of this one were not those of the player.
+    fn take_back(&mut self, name: &str) {
+        let Some(run) = self.played.runs.last_mut() else { return };
+        while let Some(number) = self.fallen.iter().rposition(|fallen| fallen == name) {
+            // They are the last ones of this run, in the same order.
+            let later = self.fallen.len() - 1 - number;
+            let mut deaths = (0..run.moments.len()).rev().filter(|i| run.moments[*i].what == Happened::Death);
+            if let Some(moment) = deaths.nth(later) {
+                run.moments.remove(moment);
+            }
+            run.deaths -= 1;
+            self.fallen.remove(number);
+            self.changed = true;
+        }
+    }
+
+    /// Works out which of those who have got a level were characters of the player, and who has played which run.
+    fn tell_levels(&mut self) {
+        let mut logins: HashMap<&str, HashSet<u32>> = HashMap::new();
+        for grown in &self.grown {
+            logins.entry(&grown.name).or_default().insert(grown.login);
+        }
+        // Only one of them in every login. The player is in more of them than a friend whom nobody has seen coming or
+        // leaving, and when that does not tell it, was there first.
+        let mut players: HashMap<u32, &str> = HashMap::new();
+        for grown in &self.grown {
+            let player = players.entry(grown.login).or_insert(&grown.name);
+            if logins[grown.name.as_str()].len() > logins[*player].len() {
+                *player = &grown.name;
+            }
+        }
+        let mut names: Vec<&str> = Vec::new();
+        let mut levels: Vec<Reached> = Vec::new();
+        for Grown { name, level, at, .. } in self.grown.iter().filter(|grown| players[&grown.login] == grown.name) {
+            let number = names.iter().position(|known| known == name).unwrap_or(names.len());
+            if number == names.len() {
+                names.push(name);
+            }
+            let who = number as u32;
+            // Before that another character had this name.
+            if levels.iter().any(|reached| reached.who == who && reached.level >= *level) {
+                levels.retain(|reached| reached.who != who);
+            }
+            levels.push(Reached { level: *level, at: *at, who });
+        }
+        for (run, (_, _, login)) in self.played.runs.iter_mut().zip(&self.areas) {
+            let player = players.get(login);
+            let who = player.and_then(|player| names.iter().position(|name| name == player)).map(|number| number as u32);
+            self.changed |= std::mem::replace(&mut run.who, who) != who;
+        }
+        if self.played.levels != levels {
+            self.played.levels = levels;
+            self.changed = true;
+        }
     }
 
     fn speaks_english(&mut self) {
@@ -258,6 +489,8 @@ impl Reader {
 
     fn enter(&mut self, at: i64, id: &str, level: u32, seed: u32) {
         self.leave(at);
+        self.come_back(at);
+        self.came = at;
         let count = self.areas.len();
         let same = (count.saturating_sub(OPEN)..count).rev().find(|run| self.areas[*run].0 == id && self.areas[*run].1 == seed);
         let place = place(id);
@@ -267,7 +500,7 @@ impl Reader {
             Place::Other => self.is_near || same.is_some() || level >= FIRST_LEVEL,
         };
         let is_part = place == Place::Other && self.is_near;
-        self.stay = Stay { counts, ..Stay::default() };
+        self.stay = Stay { counts, is_below: is_part && id.starts_with("Abyss_"), ..Stay::default() };
         self.changed |= std::mem::replace(&mut self.played.is_inside, counts) != counts;
         match same {
             _ if !counts || is_part => {}
@@ -281,15 +514,19 @@ impl Reader {
                 self.changed = true;
             }
             None => {
-                self.areas.push((id.into(), seed));
+                self.areas.push((id.into(), seed, self.login));
                 self.stay.is_nameless = true;
                 let is_map = place == Place::Map(true);
-                self.played.runs.push(Run { level, started: at, ended: at, is_map, ..Run::default() });
+                self.played.runs.push(Run { level, started: at, ended: at, is_map, bosses: bosses::of(id), ..Run::default() });
+                self.tell_levels();
                 self.fallen.clear();
                 self.changed = true;
             }
         }
         self.is_near = counts;
+        if self.stay.is_below {
+            self.note(at, Happened::Abyss);
+        }
     }
 
     /// The clock runs from now on, if it does not already and this is a place where it should.
@@ -303,8 +540,15 @@ impl Reader {
     fn stop(&mut self, at: i64) {
         let Some(since) = self.played.inside_since.take() else { return };
         if let Some(run) = self.played.runs.last_mut() {
-            run.seconds += (at - since).max(0) as u32;
+            let seconds = (at - since).max(0) as u32;
+            run.seconds += seconds;
+            run.below += if self.stay.is_below { seconds } else { 0 };
             run.ended = at.max(since);
+            if seconds > 0 {
+                run.stays.push((since, run.ended));
+            }
+            // Somebody has spoken after the player had gone.
+            run.moments.iter_mut().for_each(|moment| moment.at = moment.at.min(run.seconds));
         }
         self.changed = true;
     }
@@ -320,12 +564,13 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::line;
+    use crate::{line, Experience};
 
     const AUGURY: &str = "Generating level 80 area \"MapAugury\" with seed 7";
     const BLUFF: &str = "Generating level 79 area \"MapBluff\" with seed 8";
     const HIDEOUT: &str = "Generating level 65 area \"HideoutFelled\" with seed 1";
     const LEAVING: &str = "Got Instance Details from login server";
+    const LOGIN: &str = "Async connecting to fra02.login.pathofexile2.com:20481";
     const LOADED: &str = "[LOADING SCREEN] (Somewhere) Duration = 1.5 seconds";
     const DEATH: &str = ": Player has been slain.";
 
@@ -480,6 +725,9 @@ mod tests {
             ("MapUberBoss_IronCitadel", 80, Some(false)),
             ("MapPrecursorTowerSwamp", 79, Some(false)),
             ("MapLostTowers", 79, Some(false)),
+            ("MapUniqueReactor_02", 79, Some(false)),
+            ("MapUniqueUntaintedParadise", 80, Some(true)),
+            ("MapMothersoul_Female_Quest", 80, Some(false)),
             ("Sanctum_4_Foyer_3", 80, Some(false)),
             ("Conquerors_GoblinCamp_Endgame", 66, Some(false)),
             ("Conquerors_GoblinCamp", 23, None),
@@ -511,6 +759,11 @@ mod tests {
             ("33:00", "Closing game gracefully"),
         ]);
         assert_eq!(short(&played), [(80, 160, 0)], "it goes on after the start of the game");
+        assert_eq!(played.runs[0].stays.len(), 2);
+        // Nothing else has told that the game was gone, and the player comes back on the next day.
+        let lines = [("00:00", AUGURY), ("00:00", LOADED), ("01:40", "anything"), ("30:00", "start")];
+        let played = read(&lines);
+        assert_eq!((played.runs[0].ended - played.runs[0].started, played.away_since), (100, Some(played.runs[0].ended)));
         // Back from the login, the next area is not a part of the map.
         let depths = "Generating level 80 area \"RitualLeagueBoss\" with seed 9";
         let gone = "Abnormal disconnect: An unexpected disconnection occurred.";
@@ -538,8 +791,151 @@ mod tests {
         assert_eq!(short(&read(&lines)), [(80, 0, 0), (79, 60, 0)]);
     }
 
+    #[test]
+    fn a_map_tells_what_was_in_it() {
+        let boss = "Gressor-Kul, the Apex: You will feed us.";
+        let lines = [
+            ("00:00", "The Raven: Not in a map yet."),
+            ("00:10", AUGURY),
+            ("00:10", LOADED),
+            ("00:40", "Drusian, The Artillerist: Ha!"),
+            ("00:50", "Drusian, The Artillerist: Ha!"),
+            ("01:10", "The Raven: Look!"),
+            ("01:20", "Thariel, the Umbral Wraith: The Mists remain..."),
+            ("01:30", DEATH),
+            ("01:40", LEAVING),
+            ("01:41", "Generating level 80 area \"Abyss_Depths1\" with seed 9"),
+            ("01:42", LOADED),
+            ("02:42", LEAVING),
+            ("02:43", AUGURY),
+            ("02:43", LOADED),
+            ("03:00", boss),
+            ("03:10", boss),
+            ("03:13", LEAVING),
+            ("03:13", HIDEOUT),
+            ("03:20", "The Raven: Not in a map any more."),
+        ];
+        let run = read(&lines).runs.remove(0);
+        let moments: Vec<_> = run.moments.iter().map(|moment| (moment.at, moment.what)).collect();
+        let exile = Happened::Exile("Drusian, the Artillerist");
+        assert_eq!(
+            moments,
+            [(30, exile), (60, Happened::Delirium), (80, Happened::Death), (90, Happened::Abyss), (90 + 60 + 17, Happened::Boss)],
+            "the boss of another map is somebody else"
+        );
+        assert_eq!((run.bosses, run.below, run.seconds), (&["Gressor-Kul, the Apex"][..], 60, 180));
+        assert_eq!(run.stays.iter().map(|(from, to)| to - from).collect::<Vec<_>>(), [90, 60, 30]);
+    }
+
+    #[test]
+    fn a_boss_is_dead_when_he_has_said_so_for_the_last_time() {
+        let words = "Thariel, the Umbral Wraith: The Mists remain... ";
+        let map = "Generating level 80 area \"MapSnowfall\" with seed 3";
+        let lines = [("00:00", map), ("00:00", LOADED), ("01:00", words), ("01:30", DEATH), ("02:00", words)];
+        let what = |lines| read(lines).runs[0].moments.iter().map(|moment| (moment.at, moment.what)).collect::<Vec<_>>();
+        assert_eq!(what(&lines), [(90, Happened::Death), (120, Happened::Killed)]);
+    }
+
+    #[test]
+    fn the_deaths_of_a_friend_leave_the_story_of_the_map() {
+        let friend = ": Friend has been slain.";
+        let lines = [
+            ("00:00", AUGURY),
+            ("00:00", LOADED),
+            ("01:00", DEATH),
+            ("02:00", friend),
+            ("03:00", DEATH),
+            ("04:00", friend),
+            ("05:00", ": Friend has left the area."),
+        ];
+        let run = read(&lines).runs.remove(0);
+        assert_eq!((run.deaths, run.moments.iter().map(|moment| moment.at).collect()), (2, vec![60, 180]));
+    }
+
+    #[test]
+    fn only_the_levels_of_the_player_are_told() {
+        let of = |lines: &[(&str, &str)]| read(lines).levels.iter().map(|reached| reached.level).collect::<Vec<_>>();
+        let lines = [
+            ("00:00", ": Old (Witch) is now level 93"),
+            ("00:30", LOGIN),
+            ("01:00", ": Player (Blood Mage) is now level 94"),
+            ("02:00", ": Player (Blood Mage) is now level 95"),
+            ("03:00", ": Friend (Monk) is now level 40"),
+            ("04:00", ": Friend has left the area."),
+            ("05:00", ": Friend (Monk) is now level 41"),
+        ];
+        assert_eq!(of(&lines[..2]), [93]);
+        assert_eq!(of(&lines), [93, 94, 95]);
+        assert_eq!(of(&lines[..5]), [93, 94, 95], "nobody has seen the friend yet, but the player was there first");
+        // The next time the friend is the first one, but the player is known already.
+        let again = [LOGIN, ": Friend (Monk) is now level 41", ": Player (Blood Mage) is now level 96"].map(|line| ("06:00", line));
+        assert_eq!(of(&[&lines[..4], &again].concat()), [93, 94, 95, 96]);
+        // The name was given to a new one.
+        assert_eq!(of(&[lines[3], ("03:00", ": Player (Witch) is now level 2"), ("04:00", ": Player (Witch) is now level 3")]), [2, 3]);
+    }
+
+    #[test]
+    fn it_is_known_which_character_has_played_a_map() {
+        let grown = |name: &str, level: u32| format!(": {name} (Witch) is now level {level}");
+        let third = "Generating level 80 area \"MapSnowfall\" with seed 3";
+        let (old, new, again) = (grown("Old", 95), grown("New", 80), grown("Old", 96));
+        let lines = [
+            ("00:00", AUGURY),
+            ("02:00", &old),
+            ("03:00", HIDEOUT),
+            ("03:30", LOGIN),
+            ("04:00", &new),
+            ("05:00", BLUFF),
+            ("07:00", LOGIN),
+            ("08:00", third),
+        ];
+        let who = |lines: &[(&str, &str)]| read(lines).runs.iter().map(|run| run.who).collect::<Vec<_>>();
+        assert_eq!(who(&lines), [Some(0), Some(1), None], "nobody knows yet who it is this time");
+        let lines = [&lines[..], &[("09:00", &again)]].concat();
+        assert_eq!(who(&lines), [Some(0), Some(1), Some(0)]);
+        let played = read(&lines);
+        let look = |level, minutes: i64| Look { at: played.levels[0].at + minutes * 60, experience: Experience::at(level).unwrap() };
+        assert_eq!(played.reached_by(&look(95, 4)), Some(played.levels[0]));
+        assert_eq!(played.reached_by(&look(80, 20)), Some(played.levels[1]));
+        assert_eq!(played.reached_by(&look(95, 20)), None, "it has another level by now");
+        assert_eq!(played.reached_by(&look(80, 1)), None);
+    }
+
+    #[test]
+    fn a_death_has_its_moment_of_the_day() {
+        let death = Moment { at: 90, what: Happened::Death };
+        let mut run = Run { stays: vec![(1000, 1060), (2000, 2060)], ended: 2060, moments: vec![death], ..Run::default() };
+        let of = |run: &Run, since| run.deaths_at(since).collect::<Vec<_>>();
+        assert_eq!(of(&run, None), [2030]);
+        run.moments = vec![death, Moment { at: 150, what: Happened::Death }];
+        assert_eq!(of(&run, Some(3000)), [2030, 3030]);
+    }
+
+    #[test]
+    fn it_is_known_when_nobody_was_there() {
+        let on = ": AFK mode is now ON. Autoreply \"This player is AFK.\"";
+        let gone = "Closing game gracefully";
+        let lines = [
+            ("00:00", HIDEOUT),
+            ("20:00", on),
+            ("25:00", ": AFK mode is now OFF."),
+            ("30:00", gone),
+            ("40:00", HIDEOUT),
+            ("41:00", "anything"),
+            ("57:00", "anything"),
+        ];
+        let played = read(&lines);
+        let start = played.away[0].0 - 5 * 60;
+        let away: Vec<_> = played.away.iter().map(|(from, to)| ((from - start) / 60, (to - start) / 60)).collect();
+        assert_eq!((away, played.away_since), (vec![(5, 25), (30, 40), (41, 57)], None));
+        assert_eq!(read(&lines[..4]).away_since, Some(start + 30 * 60));
+        // Whoever has come to another area five minutes ago was there.
+        let since = read(&[("00:00", HIDEOUT), ("10:00", BLUFF), ("15:00", on)]).away_since;
+        assert_eq!(since, Some(start + 10 * 60));
+    }
+
     fn run(started: i64, seconds: u32, level: u32, deaths: u32) -> Run {
-        Run { name: "A".into(), level, started, ended: started + seconds as i64, seconds, deaths, is_map: true }
+        Run { name: "A".into(), level, started, ended: started + seconds as i64, seconds, deaths, is_map: true, ..Run::default() }
     }
 
     #[test]

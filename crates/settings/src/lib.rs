@@ -97,6 +97,8 @@ pub struct Settings {
     pub warn_mods: BTreeSet<String>,
     /// For the search field of the stash, in the order the player has added them.
     pub regexes: Vec<SavedRegex>,
+    /// The tabs of the panel that the player has opened once. The others have a dot.
+    pub seen_pages: BTreeSet<String>,
 
     // ---- hotkeys ----
     /// Add the item under the cursor.
@@ -155,6 +157,7 @@ impl Default for Settings {
             clock_place: None,
             warn_mods: BTreeSet::new(),
             regexes: Vec::new(),
+            seen_pages: BTreeSet::new(),
             hotkey_add: "Ctrl+Q".into(),
             hotkey_total: "Ctrl+Shift+E".into(),
             hotkey_toggle: "Ctrl+Shift+Q".into(),
@@ -204,6 +207,7 @@ impl Settings {
             free_position: other.free_position,
             details_open: other.details_open,
             regexes: other.regexes.clone(),
+            seen_pages: other.seen_pages.clone(),
             clock: other.clock,
             clock_place: other.clock_place,
             ..self.clone()

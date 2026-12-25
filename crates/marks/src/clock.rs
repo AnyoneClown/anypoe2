@@ -53,7 +53,7 @@ mod tests {
             end = started - 60;
         }
         maps.played =
-            Played { runs, is_inside: inside_for.is_some(), inside_since: inside_for.map(|seconds| now - seconds), tells_deaths: true }
+            Played { runs, is_inside: inside_for.is_some(), inside_since: inside_for.map(|seconds| now - seconds), ..Played::default() }
                 .into();
         maps
     }

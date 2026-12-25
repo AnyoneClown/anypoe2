@@ -9,8 +9,7 @@ use super::{format, proxies, show_details, Action, SIDE};
 use app::{plural, Check, Sale, State, Status, Verdict, Ware};
 use eframe::egui::style::ScrollAnimation;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, Frame, Key, Layout, Margin, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui,
-    UiBuilder,
+    self, pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui, UiBuilder,
 };
 use item::Item;
 use trade::{currency_names, unix_now, Offer, Rates};
@@ -52,9 +51,6 @@ impl ShopPage {
     /// Returns the place of the line with the messages.
     pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
-        if context.input(|i| i.key_pressed(Key::Escape)) {
-            actions.push(Action::CloseShop);
-        }
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
         let bottom = egui::TopBottomPanel::bottom("shop").frame(chrome).show_separator_line(false);
         let line = bottom.show(context, |ui| self.footer(ui, state, actions)).inner;
@@ -64,17 +60,7 @@ impl ShopPage {
         }
         let scrolls = std::mem::take(&mut self.scrolls);
         egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
-            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 12, bottom: 8 }).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("My shop").font(semibold(20.0)).color(t.text));
-                    // This place is always here, so the prices move nothing when they come.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(text) = to_change(state).filter(|_| self.tab == Tab::Wares) {
-                            note(ui, text, t.warn);
-                        }
-                    });
-                });
-                ui.add_space(4.0);
+            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 8 }).show(ui, |ui| {
                 if let Some(tab) = segmented(ui, &TABS, self.tab, Some(ui.available_width())) {
                     self.tab = tab;
                 }
@@ -135,22 +121,16 @@ impl ShopPage {
             if button(ui, Some(Icon::Refresh), "Check", Tone::Accent, is_ready).on_hover_text(hint).clicked() {
                 actions.push(Action::CheckShop);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if button(ui, None, "Back to the list", Tone::Plain, true).clicked() {
-                    actions.push(Action::CloseShop);
-                }
-            });
         });
         line
     }
 }
 
-/// How many prices are too low or too high, if there are any.
-fn to_change(state: &State) -> Option<String> {
+/// How many prices are too low or too high.
+pub(super) fn wrong(state: &State) -> usize {
     let (rates, now) = (state.rates.unwrap_or_default(), unix_now());
     let is_wrong = |ware: &&Ware| matches!(ware.verdict(&rates, now), Verdict::Cheap | Verdict::Dear);
-    let (wrong, all) = (state.shop.wares.iter().filter(is_wrong).count(), state.shop.wares.len());
-    (wrong > 0).then(|| format!("{wrong} of {all} {} another price", if wrong == 1 { "needs" } else { "need" }))
+    state.shop.wares.iter().filter(is_wrong).count()
 }
 
 fn sum(values: impl Iterator<Item = f64>) -> (usize, f64) {

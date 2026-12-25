@@ -1,0 +1,132 @@
+//! The page with the levels.
+
+use super::*;
+use app::Log;
+use journal::{Experience, Happened, Moment, Played, Reached, Run};
+
+const HOUR: i64 = 3600;
+
+/// Twenty maps of three minutes on level 94 and ten on level 95, the last one just now.
+fn page() -> Screen {
+    let now = unix_now();
+    let run = |i: i64| {
+        let started = now - (30 - i) * 300;
+        let (ended, stays) = (started + 180, vec![(started, started + 180)]);
+        Run { name: "Augury".into(), level: 80, started, ended, seconds: 180, is_map: true, stays, ..Run::default() }
+    };
+    let mut runs: Vec<_> = (0..30).map(run).collect();
+    runs[3].deaths = 2;
+    let levels = vec![Reached { level: 94, at: now - 30 * 300 - 1, who: 0 }, Reached { level: 95, at: now - 10 * 300 - 1, who: 0 }];
+    let mut screen = Screen::new(Settings::default());
+    let mut state = screen.state();
+    state.maps.log = Log::Read;
+    state.maps.played = Played { runs, levels, tells_deaths: true, ..Played::default() }.into();
+    drop(state);
+    screen.wait();
+    screen.click("XP");
+    screen
+}
+
+/// So much of level 95.
+fn share(share: f64) -> Experience {
+    let start = Experience::at(95).unwrap();
+    Experience::new(start.points() + (start.whole() as f64 * share).ceil() as u64).unwrap()
+}
+
+#[test]
+fn before_a_look_it_tells_what_was_played() {
+    let mut screen = page();
+    for text in [
+        "10 maps",
+        "on level 95 so far",
+        "30 min in maps",
+        "One look tells how many are left to level 96",
+        "What every level took",
+        "Level 94",
+        "20 maps, 1 h",
+        "2 deaths",
+    ] {
+        assert!(screen.sees(text), "{text:?} is missing: {:?}", screen.texts);
+    }
+    assert!(screen.sees("Point at the experience bar") && screen.sees("Q"));
+    screen.state().settings.hotkey_add = String::new();
+    screen.wait();
+    assert!(screen.sees("Choose the first hotkey in the settings"));
+}
+
+#[test]
+fn one_look_tells_how_many_maps_are_left() {
+    let mut screen = page();
+    let before = screen.texts.clone();
+    screen.state().maps.look(unix_now(), share(0.4));
+    screen.wait();
+    for text in
+        ["≈ 15 maps", "to level 96", "40.0%", "1 h 15 min, 4.0% a map, 48.0% an hour", "seen just now", "10 maps on level 95, 30 min"]
+    {
+        assert!(screen.sees(text), "{text:?} is missing: {:?}", screen.texts);
+    }
+    let moved: Vec<_> = screen.moved(&before);
+    assert!(moved.is_empty(), "{moved:?}");
+    screen.click("Prices");
+    assert!(screen.sees("≈ 15 maps"), "the tab tells it on every page");
+}
+
+#[test]
+fn a_death_after_the_look_asks_for_another_one() {
+    let mut screen = page();
+    screen.state().maps.look(unix_now() - 700, share(0.4));
+    let mut state = screen.state();
+    let mut played = (*state.maps.played).clone();
+    for number in [28, 29] {
+        played.runs[number].deaths = 1;
+        played.runs[number].moments = vec![Moment { at: 60, what: Happened::Death }];
+    }
+    state.maps.played = played.into();
+    drop(state);
+    screen.wait();
+    assert!(screen.sees("2 deaths since, seen 11 min ago") && screen.sees("2 deaths"), "{:?}", screen.texts);
+    let place = |part: &str| screen.texts.iter().find(|(text, _)| text.contains(part)).unwrap().1;
+    assert!(place(" a map").right() + 20.0 < place("since, seen").left(), "they are on the same line");
+}
+
+#[test]
+fn the_last_level_has_no_next_one() {
+    let mut screen = page();
+    let mut state = screen.state();
+    let mut played = (*state.maps.played).clone();
+    played.levels[0].level = 99;
+    played.levels[1].level = 100;
+    state.maps.played = played.into();
+    drop(state);
+    screen.wait();
+    assert!(screen.sees("on the last level") && screen.sees("Level 99"), "{:?}", screen.texts);
+    assert!(!screen.texts.iter().any(|(text, _)| text.contains("101")), "{:?}", screen.texts);
+}
+
+#[test]
+fn a_long_hotkey_has_its_place() {
+    let mut screen = page();
+    screen.state().settings.hotkey_add = "Ctrl+Alt+Shift+F12".into();
+    screen.wait();
+    let place = |part: &str| screen.texts.iter().find(|(text, _)| text == part).unwrap().1;
+    assert!(place("Point at the experience bar").right() < place("Ctrl").left(), "{:?}", screen.texts);
+}
+
+#[test]
+fn a_level_nobody_knows_has_no_numbers() {
+    let mut screen = Screen::new(Settings::default());
+    screen.click("XP");
+    assert!(screen.sees("Which level?") && !screen.sees("What every level took"));
+}
+
+#[test]
+fn a_look_a_long_time_ago_still_counts() {
+    let mut screen = Screen::new(Settings::default());
+    screen.state().maps.look(unix_now() - 30 * HOUR, share(0.4));
+    screen.click("XP");
+    assert!(
+        screen.sees("0 maps") && screen.sees("seen 1 d ago") && screen.sees("After a few more maps another look tells how many are left"),
+        "{:?}",
+        screen.texts
+    );
+}

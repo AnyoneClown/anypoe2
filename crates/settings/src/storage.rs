@@ -255,7 +255,7 @@ mod tests {
         };
         assert!(alike(|s| s.undercut = 5) && alike(|s| s.skip_bait = false) && alike(|s| s.scale = 120));
         assert!(alike(|s| s.free_position = Some([1, 2])) && alike(|s| s.details_open = true));
-        assert!(alike(|s| (s.clock, s.clock_place) = (true, Some([1, 2]))));
+        assert!(alike(|s| (s.clock, s.clock_place) = (true, Some([1, 2]))) && alike(|s| s.seen_pages.extend(["xp".to_string()])));
         assert!(!alike(|s| s.sample = 9) && !alike(|s| s.similarity = 70) && !alike(|s| s.widen_search = false));
         assert!(!alike(|s| s.listing_status = ListingStatus::Any) && !alike(|s| s.listed_within = ListedWithin::Hour1));
     }
@@ -269,6 +269,7 @@ mod tests {
             details_open: true,
             clock: true,
             clock_place: Some([30, 400]),
+            seen_pages: ["maps".to_string()].into(),
             ..Default::default()
         };
         assert_eq!(Settings::from_json(&serde_json::to_string(&s).unwrap()), Some(s));

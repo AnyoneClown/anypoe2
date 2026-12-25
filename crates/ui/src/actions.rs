@@ -1,6 +1,7 @@
 //! Everything the panel can be asked to do, and how it is done.
 
-use super::{App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
+use super::title_bar::Page;
+use super::{tabs, App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
 use app::{count, State, Update};
 use eframe::egui;
 use item::{Limits, Measure};
@@ -43,16 +44,14 @@ pub(super) enum Action {
     Update,
     /// It is here: start its setup and close the program.
     Install(Release, PathBuf),
-    OpenShop,
-    CloseShop,
-    OpenMaps,
-    CloseMaps,
+    /// Open the page of this tab, as it was left.
+    Show(Page),
+    /// Show the details of the map that was entered at this moment, or close them.
+    PickMap(i64),
     /// Show the time in the map over the game, or hide it.
     SwitchClock,
     /// Look at what the player has for sale.
     CheckShop,
-    OpenRegexes,
-    CloseRegexes,
     CopyRegex(String),
     /// Opens the form for the one at this place, or for a new one.
     EditRegex(Option<usize>),
@@ -99,16 +98,12 @@ impl App {
             | Action::ToggleWarning(_)
             | Action::ToggleModifier(..)
             | Action::ForgetModifier(_)
-            | Action::OpenShop
-            | Action::CloseShop
-            | Action::OpenRegexes
-            | Action::CloseRegexes
+            | Action::Show(_)
+            | Action::PickMap(_)
             | Action::EditRegex(_)
             | Action::KeepRegex(..)
             | Action::ForgetRegex(_)
             | Action::CloseRegexForm
-            | Action::OpenMaps
-            | Action::CloseMaps
             | Action::ForgetSale(..)
             | Action::CloseProgram => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
@@ -220,10 +215,13 @@ impl App {
                 }
             }
             Action::ForgetModifier(measure) => self.change_settings(|s| s.forget_modifier(measure)),
-            Action::OpenShop => self.open_shop(false),
-            Action::CloseShop => self.shop = None,
-            Action::OpenRegexes => self.open_regexes(),
-            Action::CloseRegexes => self.regexes = None,
+            Action::Show(page) => {
+                self.page = page;
+                let unseen = tabs::unseen(&self.shared.lock().settings, page);
+                if let Some(id) = unseen {
+                    self.change_settings(|s| s.seen_pages.extend([id.to_string()]));
+                }
+            }
             Action::EditRegex(at) => {
                 self.edit_regex(at);
                 self.desktop().set_editing(true);
@@ -244,8 +242,7 @@ impl App {
                 self.close_regex_form();
             }
             Action::CloseRegexForm => self.close_regex_form(),
-            Action::OpenMaps => self.open_maps(false),
-            Action::CloseMaps => self.maps = None,
+            Action::PickMap(started) => self.maps.pick(started),
             Action::SwitchClock => self.change_settings(|s| s.clock = !s.clock),
             Action::CheckShop => self.shared.lock().check_shop(),
             Action::ForgetSale(id, at) => self.shared.lock().forget_sale(&id, at),
@@ -275,17 +272,13 @@ impl App {
             }
             Action::UseOwnConnection(on) => self.change_settings(|s| s.own_connection = on),
             Action::CheckProxies => self.shared.lock().check_proxies(),
-            Action::Pick(id) => match &mut self.shop {
-                Some(shop) => shop.pick(Some(id)),
-                None => {
-                    self.shared.lock().pick(id);
-                    self.shared.show_details(true);
-                }
-            },
-            Action::CloseDetails => match &mut self.shop {
-                Some(shop) => shop.pick(None),
-                None => self.shared.show_details(false),
-            },
+            Action::Pick(id) if self.page == Page::Shop => self.shop.pick(Some(id)),
+            Action::Pick(id) => {
+                self.shared.lock().pick(id);
+                self.shared.show_details(true);
+            }
+            Action::CloseDetails if self.page == Page::Shop => self.shop.pick(None),
+            Action::CloseDetails => self.shared.show_details(false),
             Action::Remove(id) => self.shared.lock().remove(id),
             Action::Search(id, custom) => self.shared.lock().search_again(id, custom),
             Action::Reprice => self.shared.lock().reprice(),
@@ -297,9 +290,7 @@ impl App {
 
     /// The game gets the keyboard back.
     fn close_regex_form(&mut self) {
-        if let Some(page) = &mut self.regexes {
-            page.close_form();
-        }
+        self.regexes.close_form();
         self.desktop().set_editing(false);
     }
 

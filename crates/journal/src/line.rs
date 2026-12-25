@@ -1,5 +1,6 @@
 //! What one line of the log says.
 
+use super::bosses::{voice, Voice};
 use super::when;
 
 /// What the game writes about the player. Everything else is `Other`, and above all what people say to each other.
@@ -24,6 +25,10 @@ pub(crate) enum Event<'a> {
     /// This one comes or goes, and the player sees it. So it is somebody else, and what happens to them does not matter.
     Seen(&'a str),
     Died(&'a str),
+    /// This one has reached a level.
+    Grown(&'a str, u32),
+    /// A character of the game says something. Who it is matters, and the words do not.
+    Speaks(Voice),
     /// The game has seen no key and no click for a quarter of an hour, or it sees them again.
     Idle(bool),
     Other,
@@ -64,6 +69,9 @@ fn event(line: &str) -> Option<Event<'_>> {
     if words.starts_with("[LOADING SCREEN]") {
         return Some(Event::Loaded);
     }
+    if let Some(voice) = words.split_once(": ").and_then(|(who, words)| voice(who, words)) {
+        return Some(Event::Speaks(voice));
+    }
     let is_login = words.strip_prefix("Async connecting to ").is_some_and(|place| place.contains(".login"));
     (is_login || words.starts_with("Closing game") || words.starts_with("Abnormal disconnect")).then_some(Event::Gone)
 }
@@ -78,7 +86,11 @@ fn about_somebody(words: &str) -> Option<Event<'_>> {
     match words {
         "has been slain." | "has committed suicide." => Some(Event::Died(name)),
         "has joined the area." | "has left the area." => Some(Event::Seen(name)),
-        _ => None,
+        // The class stands between them, and it may have two words.
+        _ => {
+            let (_, level) = words.strip_prefix('(')?.split_once(") is now level ")?;
+            Some(Event::Grown(name, level.parse().ok()?))
+        }
     }
 }
 
@@ -109,6 +121,8 @@ mod tests {
             (": Somebody has committed suicide.", Event::Died("Somebody")),
             (": Somebody has joined the area.", Event::Seen("Somebody")),
             (": Somebody has left the area.", Event::Seen("Somebody")),
+            (": Somebody (Blood Mage) is now level 95", Event::Grown("Somebody", 95)),
+            ("The Raven: Look!", Event::Speaks(voice("The Raven", "Look!").unwrap())),
             (": AFK mode is now ON. Autoreply \"This player is AFK.\"", Event::Idle(true)),
             (": AFK mode is now OFF.", Event::Idle(false)),
         ] {
@@ -126,6 +140,11 @@ mod tests {
             "$Somebody: [SCENE] Set Source [Augury]",
             "Somebody: Got Instance Details from login server",
             ": Somebody else has been slain.",
+            "Somebody: : Player (Witch) is now level 95",
+            "Somebody: The Raven: Look!",
+            "<Guild> Somebody: The Raven: Look!",
+            "#Somebody: The Raven: Look!",
+            "Raven: Look!",
         ] {
             assert_eq!(says(words), Event::Other, "{words}");
         }

@@ -25,10 +25,7 @@ pub(crate) enum Icon {
     Person,
     Hide,
     Sort,
-    Shop,
-    Search,
     Edit,
-    Clock,
 }
 
 /// Points around a centre, given in units of `r`.
@@ -92,26 +89,10 @@ pub(crate) fn icon(painter: &Painter, icon: Icon, c: Pos2, r: f32, color: Color3
                 line(&[(-0.9, y), (end, y)]);
             }
         }
-        Icon::Shop => {
-            // A label with a price, on a string.
-            closed(&[(-0.9, -0.15), (-0.15, -0.9), (0.9, -0.9), (0.9, 0.15), (0.15, 0.9)]);
-            painter.circle_filled(c + vec2(0.42, -0.42) * r, r * 0.2, color);
-        }
-        Icon::Search => {
-            painter.add(Shape::closed_line(arc(c + vec2(-0.2, -0.2) * r, r * 0.62, 0.0, 1.0), s));
-            line(&[(0.27, 0.27), (0.9, 0.9)]);
-        }
         Icon::Edit => {
             // A pencil.
             closed(&[(-0.9, 0.9), (-0.72, 0.2), (0.35, -0.87), (0.87, -0.35), (-0.2, 0.72)]);
             line(&[(0.05, -0.57), (0.57, -0.05)]);
-        }
-        Icon::Clock => {
-            // The kind that is stopped with a press.
-            let c = c + vec2(0.0, 0.15) * r;
-            painter.add(Shape::closed_line(arc(c, r * 0.8, 0.0, 1.0), s));
-            painter.add(Shape::line(at(c, r, &[(0.0, -0.4), (0.0, 0.05), (0.3, 0.25)]), s));
-            line(&[(-0.3, -1.0), (0.3, -1.0)]);
         }
         Icon::Plus => {
             line(&[(-0.75, 0.0), (0.75, 0.0)]);

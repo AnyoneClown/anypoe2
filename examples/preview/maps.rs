@@ -2,31 +2,43 @@
 
 use super::cells::columns;
 use app::{Log, Maps};
-use journal::{Experience, Look, Played, Run};
+use journal::{Experience, Happened, Look, Moment, Played, Reached, Run};
 use marks::{Clock, Progress};
 use paint::{draw_clock, draw_progress, Picture};
 use settings::ThemeName;
 
-/// The name, the level and the seconds, from the first to the last one.
-const SESSION: [(&str, u32, u32); 17] = [
-    ("Stronghold", 79, 201),
-    ("Mezzanine", 80, 329),
-    ("Seepage", 81, 327),
-    ("Penitentiary", 80, 306),
-    ("Bastille", 80, 125),
-    ("Academy", 81, 178),
-    ("Academy", 80, 138),
-    ("Excavation", 79, 95),
-    ("Urban Park", 79, 129),
-    ("Septic", 79, 101),
-    ("The Jade Isles, Refuge of the Forgotten Fleet", 79, 82),
-    ("Bastille", 80, 70),
-    ("Mausoleum", 80, 163),
-    ("Penitentiary", 80, 197),
-    ("Augury", 80, 135),
-    ("Mausoleum", 81, 112),
-    ("Headland", 80, 0),
-];
+/// The name, the bosses, the level, the seconds, and what was in it.
+type Made = (&'static str, &'static [&'static str], u32, u32, &'static [Happened]);
+
+/// From the first to the last one.
+const SESSION: [Made; 17] = {
+    use Happened::*;
+    [
+        ("Stronghold", &["The Shackled Horror"], 79, 201, &[]),
+        ("Mezzanine", &["Acheron, Priest of the Damned"], 80, 329, &[Ritual]),
+        ("Seepage", &["The Fungus Behemoth"], 81, 327, &[Delirium, Exile("Taua, the Ruthless")]),
+        ("Penitentiary", &["Incarnation of Death"], 80, 306, &[Exile("Taua, the Ruthless"), Delirium]),
+        ("Bastille", &["Veynar, the Frostbane"], 80, 125, &[Boss, Killed]),
+        ("Epitaph", &["Tycho, the Black Praetor", "Saphira, The Dread Consort"], 81, 178, &[Abyss]),
+        ("Epitaph", &["Tycho, the Black Praetor", "Saphira, The Dread Consort"], 80, 138, &[]),
+        ("Digsite", &["Aurelian, the Grand Adjudicator"], 79, 95, &[]),
+        ("Riverhold", &["Thariel, the Umbral Wraith"], 79, 129, &[Delirium]),
+        ("Septic", &["The Rabid King"], 79, 101, &[]),
+        ("The Jade Isles, Refuge of the Forgotten Fleet", &[], 79, 82, &[]),
+        ("Bastille", &["Veynar, the Frostbane"], 80, 70, &[Boss, Killed]),
+        ("Mausoleum", &["Ravaging Blightfiend"], 80, 163, &[Wisp]),
+        (
+            "Epitaph",
+            &["Tycho, the Black Praetor", "Saphira, The Dread Consort"],
+            80,
+            306,
+            &[Exile("Raok, the Bloodthirsty"), Delirium, Abyss, Death, Boss],
+        ),
+        ("Augury", &["Gressor-Kul, the Apex"], 80, 135, &[Exile("Ulfred, the Afflicted"), Exile("Vasa, of the Death Akhara")]),
+        ("Mausoleum", &["Ravaging Blightfiend"], 81, 112, &[]),
+        ("Headland", &["Hask, the Fallen Son"], 80, 0, &[Delirium]),
+    ]
+};
 /// The days before now, how many maps, and how long they took.
 const BEFORE: [(i64, u32, u32); 8] =
     [(0, 4, 301), (1, 38, 224), (2, 19, 260), (3, 31, 238), (4, 34, 271), (6, 17, 306), (9, 52, 243), (14, 44, 251)];
@@ -41,37 +53,58 @@ pub(super) fn fill_maps(maps: &mut Maps, first: bool) {
         name: name.into(),
         level,
         started,
-        ended: started + seconds as i64 + 40,
+        ended: started + seconds as i64,
         seconds,
-        deaths: 0,
         is_map: true,
+        stays: vec![(started, started + seconds as i64)],
+        ..Run::default()
     };
     let count = if first { 2 } else { SESSION.len() };
-    for (name, level, seconds) in SESSION[SESSION.len() - count..].iter().rev() {
-        end -= if *seconds == 0 { 0 } else { *seconds as i64 + 150 };
-        runs.push(map(name, *level, end, *seconds));
+    for (i, (name, bosses, level, seconds, met)) in SESSION[SESSION.len() - count..].iter().rev().enumerate() {
+        end -= if *seconds == 0 { 0 } else { *seconds as i64 + [150, 57, 41, 700, 90][i % 5] };
+        let at = |i: usize| (*seconds).max(60) * (i as u32 + 1) / (met.len() as u32 + 1);
+        let mut run = map(name, *level, end, *seconds);
+        run.bosses = bosses;
+        run.moments = met.iter().enumerate().map(|(i, what)| Moment { at: at(i), what: *what }).collect();
+        run.deaths = met.contains(&Happened::Death) as u32;
+        run.below = 65;
+        runs.push(run);
     }
     if !first {
-        runs[13].deaths = 1; // the Penitentiary
         for (days, count, usual) in BEFORE {
             // Every session has a break of some hours before the next one.
             let mut end = now - days * 86_400 - 5 * 3600;
             for i in 0..count {
                 let seconds = usual * (60 + i * 37 % 90) / 100;
                 end -= seconds as i64 + 90;
-                let mut run = map("Bluff", 81 - i % 5, end, seconds);
+                let mut run = map(["Bluff", "Penitentiary", "Epitaph"][i as usize % 3], 81 - i % 5, end, seconds);
                 run.deaths = (i % 23 == 7) as u32;
+                let what = [Happened::Delirium, Happened::Ritual, Happened::Abyss, Happened::Wisp, Happened::Exile("Taua, the Ruthless")];
+                run.moments = what.get(i as usize % 12).map(|what| Moment { at: 20, what: *what }).into_iter().collect();
                 runs.push(run);
             }
         }
     }
     runs.sort_by_key(|run| run.started);
-    maps.played = Played { runs, is_inside: true, inside_since: Some(now - 72), tells_deaths: true }.into();
+    let levels = [(89, 24), (90, 19), (91, 12), (92, 9), (93, 5), (94, 3)];
+    let mut levels = levels.map(|(level, days)| Reached { level, at: now - days * 86_400 - 20 * 3600, who: 0 }).to_vec();
+    levels.push(Reached { level: 95, at: now - 5 * 3600, who: 0 });
+    let away = vec![(now - 3000, now - 2500)];
+    if first {
+        levels.clear();
+    }
+    maps.played =
+        Played { runs, is_inside: true, inside_since: Some(now - 72), tells_deaths: true, levels, away, ..Played::default() }.into();
     if !first {
         let start = maps.played.session()[0].started;
         look(maps, start - 60, 2_891_637_000);
         look(maps, now - 250, 2_958_905_000);
     }
+}
+
+/// The map whose details are shown: the one in which the player has died.
+pub(super) fn with_death(maps: &Maps) -> Option<i64> {
+    maps.session().iter().rev().find(|run| run.deaths > 0).map(|run| run.started)
 }
 
 fn look(maps: &mut Maps, at: i64, points: u64) {

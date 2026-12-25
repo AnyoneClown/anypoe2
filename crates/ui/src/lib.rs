@@ -1,5 +1,5 @@
 //! The panel: a list of items, the details of the selected one, the shop of the player, the texts for the search field
-//! of the stash, their maps, and the settings.
+//! of the stash, their maps, their levels, and the settings.
 //!
 //! Drawing only reads the state and collects `Action`s; they are carried out afterwards, when the
 //! state is no longer locked. Each part of the panel has a file or a folder of its own.
@@ -15,11 +15,13 @@ mod proxies;
 mod regex_page;
 mod settings_page;
 mod shop_page;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
 mod title_bar;
 mod widgets;
+mod xp_page;
 
 use actions::Action;
 use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
@@ -34,6 +36,7 @@ use std::time::{Duration, Instant};
 use theme::theme;
 use title_bar::{title_bar, Page};
 use widgets::stroke;
+use xp_page::XpPage;
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to notice that the wrong button was pressed.
@@ -52,11 +55,13 @@ pub struct App {
     settings: Option<SettingsPage>,
     /// The number of the tab the settings were left on.
     settings_tab: usize,
-    /// Open instead of the list. The settings are shown over it.
-    shop: Option<ShopPage>,
-    /// The same. Only one of the three is open.
-    regexes: Option<RegexPage>,
-    maps: Option<MapsPage>,
+    /// The tab that is open. The settings are shown over it.
+    page: Page,
+    /// Every page stays as it was left.
+    shop: ShopPage,
+    maps: MapsPage,
+    xp: XpPage,
+    regexes: RegexPage,
     details: details::Details,
     /// The theme and the scale applied last.
     look: Option<(ThemeName, i32)>,
@@ -99,9 +104,11 @@ impl App {
             desktop: Box::new(desktop),
             settings: None,
             settings_tab: 0,
-            shop: None,
-            regexes: None,
-            maps: None,
+            page: Page::default(),
+            shop: ShopPage::default(),
+            maps: MapsPage::default(),
+            xp: XpPage,
+            regexes: RegexPage::default(),
             details: Default::default(),
             look: None,
             shown: 0,
@@ -123,23 +130,31 @@ impl App {
 
     /// Opens the shop, or the sales in it. For the preview example.
     pub fn open_shop(&mut self, with_sales: bool) {
-        self.shop = Some(if with_sales { ShopPage::with_sales() } else { ShopPage::default() });
+        self.page = Page::Shop;
+        self.shop = if with_sales { ShopPage::with_sales() } else { ShopPage::default() };
     }
 
     /// Opens the texts for the search field of the stash. For the preview example.
     pub fn open_regexes(&mut self) {
-        self.regexes = Some(RegexPage::default());
+        self.page = Page::Regexes;
     }
 
     /// Opens the form for the one at this place, or for a new one. For the preview example.
     pub fn edit_regex(&mut self, at: Option<usize>) {
+        self.page = Page::Regexes;
         let state = self.shared.lock();
-        self.regexes.get_or_insert_default().edit(&state, at);
+        self.regexes.edit(&state, at);
     }
 
-    /// Opens the maps of this session, or those of the last days. For the preview example.
-    pub fn open_maps(&mut self, with_days: bool) {
-        self.maps = Some(if with_days { MapsPage::with_days() } else { MapsPage::default() });
+    /// Opens the maps of this session, or those of the last days, or one of them. For the preview example.
+    pub fn open_maps(&mut self, with_days: bool, map: Option<i64>) {
+        self.page = Page::Maps;
+        self.maps = MapsPage::new(with_days, map);
+    }
+
+    /// Opens the page with the levels. For the preview example.
+    pub fn open_levels(&mut self) {
+        self.page = Page::Xp;
     }
 
     /// Shows the modifiers of the selected item. For the preview example.
@@ -167,8 +182,8 @@ impl App {
         }
         let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
         let mut texts = names.chain([state.settings.league.as_str()]);
-        let has_maps = self.maps.is_some() && state.maps.played.runs.iter().any(|run| theme::needs_system_fonts(&run.name));
-        let has_regexes = self.regexes.as_ref().is_some_and(|page| page.needs_system_fonts(state));
+        let has_maps = self.page == Page::Maps && state.maps.played.runs.iter().any(|run| theme::needs_system_fonts(&run.name));
+        let has_regexes = self.page == Page::Regexes && self.regexes.needs_system_fonts(state);
         self.has_system_fonts = has_maps || has_regexes || texts.any(theme::needs_system_fonts);
         self.has_system_fonts
     }
@@ -229,8 +244,8 @@ impl App {
             if let Update::Loaded(release, setup) = &state.update {
                 actions.push(Action::Install(release.clone(), setup.clone()));
             }
-            let has_clock = self.settings.is_some() || self.maps.is_some() && state.maps.is_running();
-            schedule_repaint(context, &state, has_clock, self.maps.is_some());
+            let has_clock = self.settings.is_some() || self.page == Page::Maps && state.maps.is_running();
+            schedule_repaint(context, &state, has_clock, matches!(self.page, Page::Maps | Page::Xp));
         }
         if needs_fonts {
             must_be_unlocked();
@@ -250,19 +265,16 @@ impl App {
 
     fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
         let t = theme();
-        let has_form = self.regexes.as_ref().is_some_and(RegexPage::has_form);
+        let has_form = self.page == Page::Regexes && self.regexes.has_form();
         // They are below the list, so a press in the game leaves the other pages. What is being written is not lost: then it
         // waits until the form is closed.
         if !has_form && std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
-            (self.shop, self.regexes, self.maps) = (None, None, None);
+            self.page = Page::List;
         }
-        let page = match (&self.settings, &self.shop, &self.regexes, &self.maps) {
-            (Some(_), ..) => Page::Settings,
-            (_, Some(_), ..) => Page::Shop,
+        let page = match self.page {
+            _ if self.settings.is_some() => Page::Settings,
             _ if has_form => Page::RegexForm,
-            (_, _, Some(_), _) => Page::Regexes,
-            (.., Some(_)) => Page::Maps,
-            _ => Page::List,
+            page => page,
         };
         let chrome = Frame::new().fill(t.chrome);
         egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
@@ -272,17 +284,21 @@ impl App {
             self.line = page.show(context, state, actions);
             return;
         }
-        if let Some(page) = &mut self.shop {
-            self.line = page.show(context, state, actions);
-            return;
+        // What is being written has to be saved or left first.
+        if !has_form {
+            egui::TopBottomPanel::top("tabs").frame(chrome).exact_height(tabs::HEIGHT).show_separator_line(false).show(context, |ui| {
+                tabs::tabs(ui, state, page, actions);
+            });
+            if page != Page::List && context.input(|i| i.key_pressed(egui::Key::Escape)) {
+                actions.push(Action::Show(Page::List));
+            }
         }
-        if let Some(page) = &mut self.regexes {
-            self.line = page.show(context, state, actions);
-            return;
-        }
-        if let Some(page) = &mut self.maps {
-            self.line = page.show(context, state, actions);
-            return;
+        match page {
+            Page::Shop => return self.line = self.shop.show(context, state, actions),
+            Page::Maps => return self.line = self.maps.show(context, state, actions),
+            Page::Xp => return self.line = self.xp.show(context, state, actions),
+            Page::Regexes | Page::RegexForm => return self.line = self.regexes.show(context, state, actions),
+            Page::List | Page::Settings => {}
         }
 
         let frame = chrome.inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 9 });

@@ -227,7 +227,7 @@ fn why_nothing_was_found_can_be_read_in_a_low_panel() {
     let mut screen = Screen::with_tablet(Settings { match_corrupted: true, ..Default::default() });
     let id = screen.state().entries[0].id;
     screen.price(id, None);
-    screen.size.y = 600.0;
+    screen.size.y = 646.0;
     screen.wait();
     let last = "The switch for corrupted items is in the settings, on the Search tab.";
     assert!(!screen.sees(last), "there is no room for it");

@@ -41,7 +41,7 @@ const HEADER: f32 = 46.0;
 impl Details {
     /// The same for every item, with a price or without, so that nothing moves when the price comes.
     pub(super) fn height(window: f32) -> f32 {
-        (window * 0.55).clamp(250.0, 470.0)
+        ((window - crate::tabs::HEIGHT) * 0.55).clamp(250.0, 470.0)
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) {

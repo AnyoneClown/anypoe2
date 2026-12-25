@@ -135,7 +135,7 @@ fn read(follower: &mut Option<Follower>, path: &PathBuf, since: i64, is_running:
     }
     let Some(follower) = follower else { return Ok(false) };
     let mut has_changed = is_new || follower.read_on()?;
-    if !is_running && follower.played().is_inside {
+    if !is_running && (follower.played().is_inside || follower.played().away_since.is_none()) {
         has_changed |= follower.stop();
     }
     Ok(has_changed)
@@ -182,6 +182,7 @@ mod tests {
         assert!(step(None) && !step(None));
         let maps = &shared.lock().maps;
         assert_eq!((maps.is_inside(), maps.played.runs[0].seconds, &maps.path), (false, 180, &Some(path)));
+        assert_eq!(maps.played.away_since, Some(maps.played.runs[0].ended));
         let _ = fs::remove_dir_all(folder);
     }
 

@@ -68,12 +68,9 @@ impl RegexPage {
             });
             return line;
         }
-        if context.input(|i| i.key_pressed(Key::Escape)) {
-            actions.push(Action::CloseRegexes);
-        }
         let line = bottom.show(context, |ui| footer(ui, state, actions)).inner;
         page.show(context, |ui| {
-            Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 12, bottom: 8 }).show(ui, |ui| title(ui, "Stash regex"));
+            ui.add_space(10.0);
             if state.settings.regexes.is_empty() {
                 empty(ui);
                 return;
@@ -184,11 +181,6 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         if button(ui, Some(Icon::Plus), "New", Tone::Accent, true).clicked() {
             actions.push(Action::EditRegex(None));
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, None, "Back to the list", Tone::Plain, true).clicked() {
-                actions.push(Action::CloseRegexes);
-            }
-        });
     });
     line
 }

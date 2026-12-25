@@ -3,7 +3,7 @@
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
 //! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regex-form`, `maps`,
-//! `maps-days`, `maps-first`, `maps-none`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
+//! `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
 //! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
 //! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
@@ -21,7 +21,7 @@ use app::{run_worker, Shared};
 use cells::{cells, goods_tab, tips};
 use eframe::egui::{self, Event, PointerButton, Pos2};
 use items::{fill, fill_shop, STONES, TABLETS};
-use maps::{fill_maps, over_game};
+use maps::{fill_maps, over_game, with_death};
 use network::network;
 use pictures::{set_pictures, stop_waiting};
 use settings::{Choice, SavedRegex, Settings, StashTab, ThemeName};
@@ -107,6 +107,10 @@ fn main() -> eframe::Result {
     settings.theme = ThemeName::ALL.iter().map(|(t, _)| *t).find(|t| options.iter().any(|o| o == t.id())).unwrap_or_default();
     settings.compact = mode == "compact";
     settings.clock = mode == "maps";
+    // Only the pictures of the beginning have the dots of what is new.
+    if mode != "empty" {
+        settings.seen_pages = ["maps", "xp", "regex"].map(String::from).into();
+    }
     settings.details_open = !options.iter().any(|o| o == "closed");
     if mode == "settings-5" {
         // Addresses that are reserved for documentation.
@@ -168,7 +172,7 @@ fn main() -> eframe::Result {
             fill_shop(&shared, &rates);
         }
         if mode == "shop-details" {
-            clicks = vec![Pos2::new(200.0, 497.0)]; // a row that the details would hide
+            clicks = vec![Pos2::new(200.0, 543.0)]; // a row that the details would hide
         }
         if mode.starts_with("currency") {
             fill_stacks(&shared, &rates);
@@ -179,8 +183,8 @@ fn main() -> eframe::Result {
                 _ => fill(&shared, &rates, &STONES, &[], mode == "weaker"),
             }
         }
-        if mode.starts_with("maps") && mode != "maps-none" {
-            fill_maps(&mut shared.lock().maps, mode == "maps-first");
+        if mode != "maps-none" && mode != "empty" {
+            fill_maps(&mut shared.lock().maps, mode == "maps-first" || mode == "xp-first");
         }
         if mode == "currency-tab" {
             goods_tab(&output, number("h").unwrap_or(1440), &shared.lock());
@@ -202,9 +206,9 @@ fn main() -> eframe::Result {
         if mode == "limits" {
             // Raises one limit and switches another one off; works with the usual size only.
             clicks = if tablets {
-                vec![Pos2::new(258.0, 532.0), Pos2::new(400.0, 464.0)]
+                vec![Pos2::new(258.0, 557.0), Pos2::new(400.0, 489.0)]
             } else {
-                vec![Pos2::new(81.0, 481.0), Pos2::new(230.0, 461.0)]
+                vec![Pos2::new(81.0, 506.0), Pos2::new(230.0, 486.0)]
             };
         }
     }
@@ -226,7 +230,11 @@ fn main() -> eframe::Result {
             app.edit_regex(Some(0));
         }
         if mode.starts_with("maps") {
-            app.open_maps(mode == "maps-days");
+            let map = with_death(&shared.lock().maps).filter(|_| mode == "maps-one");
+            app.open_maps(mode == "maps-days", map);
+        }
+        if mode.starts_with("xp") {
+            app.open_levels();
         }
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
             app.open_settings(tab - 1);

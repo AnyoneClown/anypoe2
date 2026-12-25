@@ -230,9 +230,24 @@ mod tests {
         let since = std::env::var("WAYSTONE_SINCE").map_or(0, |text| when::read(&text).unwrap());
         let started = std::time::Instant::now();
         let follower = Follower::new(&path, since).unwrap();
-        eprintln!("{} runs in {:?}", follower.played().runs.len(), started.elapsed());
-        for run in &follower.played().runs {
-            println!("{}\t{}\t{}\t{}\t{}\t{}", run.started, run.name, run.level, run.is_map, run.seconds, run.deaths);
+        let played = follower.played();
+        eprintln!("{} runs in {:?}", played.runs.len(), started.elapsed());
+        for run in &played.runs {
+            let (name, bosses, met) = (&run.name, run.bosses.join(" & "), run.met().join(", "));
+            println!("{}\t{name}\t{}\t{}\t{}\t{}\t{bosses}\t{met}", run.started, run.level, run.is_map, run.seconds, run.deaths);
         }
+        let (all, session) = (&played.runs, played.session());
+        eprintln!(
+            "{:?}\n{:?}\n{:?}",
+            crate::by_level(all),
+            crate::by_met(all),
+            crate::Road::of(&[], played).map(|road| played.took(&road))
+        );
+        eprintln!(
+            "{} in the last session, {:?}, {:?}",
+            session.len(),
+            played.between(session),
+            played.outside(session, session.last().map_or(0, |run| run.ended))
+        );
     }
 }

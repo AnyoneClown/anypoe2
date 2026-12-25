@@ -7,14 +7,16 @@ use app::State;
 use eframe::egui::{pos2, vec2, Align, Align2, Layout, Rect, Sense, Ui, UiBuilder};
 
 /// What is below the title.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Page {
+    #[default]
     List,
     Shop,
-    Regexes,
-    /// One of them is being written, and the settings would take its place.
-    RegexForm,
     Maps,
+    Xp,
+    Regexes,
+    /// One of them is being written. It has to be saved or left before anything else can be opened.
+    RegexForm,
     Settings,
 }
 
@@ -38,17 +40,15 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         let hint = match page {
             Page::Settings => "Close the settings without saving",
             Page::RegexForm => "Close the form without saving",
-            Page::Shop | Page::Regexes | Page::Maps => "Back to the list",
             Page::List => "Close the program",
+            _ => "Back to the prices",
         };
         if icon_button(ui, Icon::Close, size, hint).clicked() {
             actions.push(match page {
                 Page::Settings => Action::CloseSettings { save: false },
-                Page::Shop => Action::CloseShop,
-                Page::Regexes => Action::CloseRegexes,
                 Page::RegexForm => Action::CloseRegexForm,
-                Page::Maps => Action::CloseMaps,
                 Page::List => Action::CloseProgram,
+                _ => Action::Show(Page::List),
             });
         }
         let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
@@ -57,13 +57,6 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         }
         if !matches!(page, Page::Settings | Page::RegexForm) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
-        }
-        let hint = "My maps: how long they take, and how the experience grows";
-        if page == Page::List && icon_button(ui, Icon::Clock, size, hint).clicked() {
-            actions.push(Action::OpenMaps);
-        }
-        if page == Page::List && icon_button(ui, Icon::Shop, size, "My shop: what I sell and what I have sold").clicked() {
-            actions.push(Action::OpenShop);
         }
         right = ui.min_rect().left();
     });

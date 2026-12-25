@@ -4,8 +4,7 @@ use super::*;
 use app::Check;
 use trade::Offer;
 
-/// These signs in the title have no words.
-const SHOP: Pos2 = Pos2::new(329.0, 17.0);
+/// This sign in the title has no words.
 const SETTINGS: Pos2 = Pos2::new(387.0, 17.0);
 
 fn offer(name: &str, amount: f64) -> Offer {
@@ -35,7 +34,7 @@ fn shop(offers: &[Offer]) -> Screen {
     entry.set_result(result, conditions, &settings);
     entry.status = Status::Done;
     drop(state);
-    screen.click_at(SHOP);
+    screen.click("Shop");
     screen
 }
 
@@ -43,7 +42,7 @@ fn shop(offers: &[Offer]) -> Screen {
 fn every_price_gets_a_word() {
     let mut screen = shop(&[offer("First Stone", 40.0), offer("Second Stone", 5.0)]);
     for text in [
-        "My shop",
+        "1 to change",
         "First Stone",
         "Too cheap  ·  listed 2 h ago",
         "worth 100 ex",
@@ -58,8 +57,8 @@ fn every_price_gets_a_word() {
     assert_eq!(screen.state().shop.check, Check::Wanted);
     screen.wait();
     assert!(screen.sees("Looking at your shop…"));
-    screen.click("Back to the list");
-    assert!(!screen.sees("My shop"));
+    screen.click("Prices");
+    assert!(!screen.sees("First Stone"));
 }
 
 #[test]
@@ -104,7 +103,7 @@ fn a_row_shows_the_details_below_the_rows() {
     screen.double_click(screen.find("First Stone"));
     assert!(screen.sees("Reliable"), "the second click of a double click has not closed them");
     screen.click("First Stone");
-    assert!(!screen.shows_details() && screen.sees("My shop"));
+    assert!(!screen.shows_details() && screen.sees("For sale"));
     let is_open = screen.state().settings.details_open;
     assert_eq!((screen.rows(), is_open), (vec!["Third Stone".to_string()], false), "it is not about the list");
 }
@@ -182,18 +181,18 @@ fn a_good_price_that_nobody_pays_tells_the_days_once() {
 #[test]
 fn how_many_need_another_price_moves_nothing() {
     let mut screen = shop(&[offer("First Stone", 40.0), offer("Second Stone", 5.0)]);
-    assert!(screen.sees("1 of 2 needs another price"));
-    let places = |screen: &Screen| ["My shop", "For sale", "First Stone", "Second Stone"].map(|text| screen.find(text));
+    assert!(screen.sees("1 to change"));
+    let places = |screen: &Screen| ["For sale", "First Stone", "Second Stone"].map(|text| screen.find(text));
     let before = places(&screen);
     screen.state().shop.wares[0].offer.amount = 100.0;
     screen.wait();
-    assert!(!screen.texts.iter().any(|(text, _)| text.contains("another price")));
+    assert!(screen.sees("2 for sale"));
     assert_eq!(places(&screen), before);
     screen.state().shop.wares[0].offer.amount = 400.0;
     screen.wait();
-    assert!(screen.sees("1 of 2 needs another price"), "too dear is wrong too");
-    screen.click("Sales");
-    assert!(!screen.sees("1 of 2 needs another price"));
+    assert!(screen.sees("1 to change"), "too dear is wrong too");
+    screen.click("Prices");
+    assert!(screen.sees("1 to change"), "it is seen on every page");
 }
 
 #[test]
@@ -234,15 +233,15 @@ fn asking_for_the_details_in_the_game_leaves_the_shop() {
     let mut screen = shop(&[offer("First Stone", 40.0)]);
     assert!(screen.state().add(&stone("Third Stone")));
     screen.wait();
-    assert!(screen.sees("My shop"), "the first press changes nothing here");
+    assert!(screen.sees("For sale"), "the first press changes nothing here");
     // The second time they are open already.
     for _ in 0..2 {
         screen.app.shared.show_details(true);
         screen.wait();
-        assert!(!screen.sees("My shop") && screen.shows_details());
+        assert!(!screen.sees("For sale") && screen.shows_details());
         assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Third Stone").count(), 2, "in the list and in the details");
-        screen.click_at(SHOP);
-        assert!(screen.sees("My shop"));
+        screen.click("Shop");
+        assert!(screen.sees("For sale"));
     }
 }
 

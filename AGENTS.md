@@ -19,7 +19,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | Crate | What it does | Uses |
 | --- | --- | --- |
 | `item` | reads the copied text of an item, and writes such a text for one found on trade; the rules of every kind, the tables of tablets and of what is exchanged, which modifiers players pay for | |
-| `journal` | what the log of the game tells about the maps, and what the words over the experience bar mean | |
+| `journal` | what the log of the game tells about the maps and the levels, and what the words over the experience bar mean | |
 | `net` | the own connection and the proxies, and the limit of each | |
 | `update` | whether there is a newer version on GitHub, and its setup | `net` |
 | `settings` | everything the player can choose, and `settings.json`; how a file next to the program is written | `item`, `net` |
@@ -66,7 +66,11 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | the card of a stack beside the cursor | what it says: `marks/src/card.rs`; how it looks: `paint/src/card.rs` |
 | the card with the total of the inventory | what it says: `marks/src/total.rs`; how it looks: `paint/src/card.rs` |
 | what counts as a map, as its time and as a death | `journal/src/line.rs`, `follow.rs`, `played.rs`; the thread that follows the log: `app/src/maps.rs` |
-| the page with the maps | `ui/src/maps_page.rs` |
+| the bosses of the maps, and who tells what was in one | `journal/src/bosses.txt`, `bosses.rs` |
+| what many maps tell together, such as the breaks between them and what every level took | `journal/src/sums.rs`; how far the next level is: `road.rs` |
+| the tabs at the top, and what is said below their names | `ui/src/tabs.rs` |
+| the page with the maps | `ui/src/maps_page/`: this session, the last days, and one map |
+| the page with the levels | `ui/src/xp_page.rs` |
 | how the experience is read | from the screen to words: `win/src/experience.rs`, `letters.rs`, `ocr.rs`; from words to a number: `journal/src/experience.rs`; how much was gained: `journal/src/gain.rs` |
 | the card with the experience, and the clock of the map | what they say: `marks/src/progress.rs`, `clock.rs`; how they look: `paint/src/maps.rs`; where the clock is: `win/src/clock.rs` |
 | the prices in the tab of the currency, whose cells are not known | `marks/src/tracker/loose.rs` |

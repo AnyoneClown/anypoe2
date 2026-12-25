@@ -179,6 +179,7 @@ impl SettingsPage {
             free_position: current.free_position,
             details_open: current.details_open,
             regexes: current.regexes.clone(),
+            seen_pages: current.seen_pages.clone(),
             clock: current.clock,
             clock_place: current.clock_place,
             ..self.draft.clone()

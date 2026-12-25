@@ -86,9 +86,9 @@ fn the_name_of_the_league_is_whole_beside_the_rate() {
     screen.hover(beside.center());
     assert_eq!(screen.texts.iter().filter(|(text, _)| text == league).count(), 1, "there is nothing to add");
     // The hint has the whole name of a longer one.
-    let longer = "Hardcore Conquerors of Wraeclast (PL12345)";
+    let longer = "Hardcore Conquerors of all of Wraeclast (PL12345)";
     screen.state().settings.league = longer.into();
-    screen.app.shop = None;
+    screen.click("Prices");
     screen.wait();
     screen.hover(place(&screen, longer).center());
     assert_eq!(screen.texts.iter().filter(|(text, _)| text == longer).count(), 2);
