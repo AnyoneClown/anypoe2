@@ -36,6 +36,8 @@ use trade::{unix_now, Call, Goods, LoadIcons, Market, Rates, TradeClient, TradeE
 /// Pauses after every failed attempt to load the pictures of the currencies and tablets, in seconds.
 const ICON_PAUSES: [u64; 3] = [20, 120, 600];
 const LEAGUE_PAUSES: [u64; 4] = [30, 60, 300, 900];
+/// The same if the player adds an item meanwhile, and there is no league to price it in.
+const LEAGUE_PAUSE: Duration = Duration::from_secs(5);
 /// How often to look for a new league, or for one that is over, once the list is known.
 const LEAGUES_EVERY: Duration = Duration::from_secs(3600);
 
@@ -120,6 +122,9 @@ struct Worker<M> {
     leagues_asked: bool,
     /// It has come once, so nobody waits for the next one.
     leagues_known: bool,
+    /// When it did not load the last time, and how often the player had picked something by then. Nothing if trade has
+    /// refused it: then the player cannot make it sooner.
+    leagues_failed: Option<(Instant, u64)>,
     /// The last one was without the league that is compared in.
     league_missed: bool,
     settings_changed: bool,
@@ -146,6 +151,7 @@ impl<M: Market> Worker<M> {
             leagues: Retry::new(&LEAGUE_PAUSES),
             leagues_asked: false,
             leagues_known: false,
+            leagues_failed: None,
             league_missed: false,
             settings_changed: false,
             run: Box::new(|job| drop(spawn(job))),
@@ -164,6 +170,7 @@ impl<M: Market> Worker<M> {
     fn start_over(&mut self) {
         (self.rates, self.leagues) = (KnownRates::default(), Retry::new(&LEAGUE_PAUSES));
         (self.leagues_asked, self.leagues_known, self.league_missed) = (false, false, false);
+        self.leagues_failed = None;
         (self.icons, self.goods) = (Retry::new(&ICON_PAUSES), KnownGoods::default());
         (self.loads_icons, self.pictured) = (false, BTreeSet::new());
         self.shop = ShopCheck::default();
@@ -224,6 +231,10 @@ impl<M: Market> Worker<M> {
         // Without a connection they have to wait for one, and it will be announced.
         if let Some(load) = self.pictures(state, now) {
             return Ok(Task::Icons(load));
+        }
+        let is_picked = |picks: u64| state.settings.league.is_empty() && state.picks != picks;
+        if let Some((failed_at, _)) = self.leagues_failed.filter(|(_, picks)| is_picked(*picks)) {
+            self.leagues.at = self.leagues.at.map(|at| at.min(failed_at + LEAGUE_PAUSE));
         }
         if self.leagues.is_due(now) {
             return Ok(Task::Leagues);
@@ -296,7 +307,7 @@ impl<M: Market> Worker<M> {
                 state.network = self.market.network();
             }
             News::Rates { league, answer } => self.rates.hear(state, &league, *answer, now),
-            News::Goods { hour, answer } => self.goods.hear(state, hour, answer, now),
+            News::Goods { hour, answer } => self.goods.hear(state, hour, answer, now, unix_now()),
             News::Shop { number, answer } => {
                 if let Some(found) = self.shop.hear(state, number, answer, now, unix_now()) {
                     state.learn_shop(found);
@@ -337,7 +348,7 @@ impl<M: Market> Worker<M> {
     }
 
     fn hear_leagues(&mut self, state: &mut State, answer: Result<Vec<String>, TradeError>, now: Instant) {
-        self.leagues_asked = false;
+        (self.leagues_asked, self.leagues_failed) = (false, None);
         let refused = matches!(answer, Err(TradeError::Refused(_)));
         let problem = match answer {
             Ok(leagues) if !leagues.is_empty() => {
@@ -363,6 +374,7 @@ impl<M: Market> Worker<M> {
         // Refused requests are counted, so the next one is sent much later.
         let failed = if refused { Retry::fails_badly } else { Retry::fails };
         failed(&mut self.leagues, now);
+        self.leagues_failed = (!refused).then_some((now, state.picks));
         if state.settings.league.is_empty() {
             state.trade_problem = Some(format!("Could not load the leagues: {problem}"));
         }

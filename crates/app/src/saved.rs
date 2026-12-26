@@ -285,7 +285,10 @@ impl Snapshot {
 /// Puts what was saved into an empty state. The settings have to be there already. Returns the order of the
 /// rows, or `None` when the text is damaged.
 pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
-    let file: File = serde_json::from_str(text).ok()?;
+    let file: Value = serde_json::from_str(text).ok()?;
+    let count = |place: &str| file.pointer(place).and_then(Value::as_array).map_or(0, Vec::len);
+    let [items, wares, sales] = ["/items", "/shop/wares", "/shop/sales"].map(count);
+    let file: File = serde_json::from_value(file).ok()?;
     // The settings are gone, and without these two the prices and the shop would go too.
     if state.settings.league.is_empty() {
         state.settings.league = file.league.clone();
@@ -300,10 +303,14 @@ pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
     }
     let kept = file.items.into_iter().filter_map(|item| serde_json::from_value::<Kept<Listing>>(item).ok());
     let mut entries: Vec<Entry> = kept.filter_map(|kept| in_any_case(|| kept.into_entry(state, is_same_league))).collect();
+    state.lost = items - entries.len();
     entries.sort_by_key(|entry| Reverse(entry.id));
     entries.dedup_by_key(|entry| entry.id);
     state.entries = entries;
+    // The wares of another account or league are left out because nobody wants them any more.
+    let is_same_shop = file.shop.account == state.settings.account.trim() && file.shop.league == state.settings.league;
     state.shop = file.shop.into_shop(state);
+    state.lost += sales - state.shop.sales.len() + if is_same_shop { wares - state.shop.wares.len() } else { 0 };
     state.maps = file.maps.into_maps();
     let mut order = file.order;
     let mut seen = std::collections::HashSet::new();
@@ -444,6 +451,7 @@ mod tests {
         assert!(state.restore(&file.to_string()));
         assert_eq!((state.entries.len(), state.shown().len(), state.selected), (1, 1, None));
         assert_eq!((state.shop.wares.len(), state.shop.sales.len()), (1, 1));
+        assert_eq!(state.lost, 2 + 1 + 1, "the player has to be told");
         assert_eq!((state.rates.unwrap().get("divine"), state.rates.unwrap().get("chaos")), (None, rates().get("chaos")));
         assert!(!State::default().restore("{\"items\": [") && State::default().restore("{}"));
     }
@@ -464,6 +472,7 @@ mod tests {
         state.settings.league = "Standard".into();
         assert!(state.restore(&file));
         assert_eq!((state.settings.league.as_str(), state.settings.account.as_str(), state.shop.wares.len()), ("Standard", "", 0));
+        assert_eq!(state.lost, 0, "nobody misses the shop of another league");
     }
 
     #[test]

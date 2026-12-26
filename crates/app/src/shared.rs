@@ -2,7 +2,8 @@
 
 use super::watched::{Held, Locked};
 use super::worker::News;
-use super::{must_be_unlocked, State};
+use super::{must_be_unlocked, State, Trouble};
+use settings::file::Damaged;
 use settings::Settings;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -40,6 +41,8 @@ pub struct Shared {
     /// The same for the list. Of what is in its file only the number of the state and a sum are remembered.
     save_list: OnceLock<Box<SaveList>>,
     saved_list: Mutex<Option<(u64, u64)>>,
+    /// What could not be saved when the panel was closed. There is no place in it any more to tell that.
+    pub unsaved: OnceLock<String>,
 }
 
 impl Shared {
@@ -96,6 +99,28 @@ impl Shared {
         Ok(())
     }
 
+    /// Brings back the list of the last time. If not all of it can be read, `keep` has to keep the file, because the next
+    /// `save_list` replaces it, and the player is told where it is.
+    pub fn restore_list(&self, saved: &str, keep: impl FnOnce() -> Damaged) {
+        let (is_read, lost) = {
+            let mut state = self.lock();
+            (state.restore(saved), state.lost)
+        };
+        match lost {
+            _ if !is_read => self.tell_damaged(Trouble::ListDamaged, "The list was damaged. It begins anew", &keep()),
+            0 => {}
+            1 => self.tell_damaged(Trouble::ItemsLost, "One saved item could not be read. The others are here", &keep()),
+            _ => self.tell_damaged(Trouble::ItemsLost, &format!("{lost} saved items could not be read. The others are here"), &keep()),
+        }
+    }
+
+    /// The player is told once about every damaged file.
+    pub fn tell_damaged(&self, trouble: Trouble, what: &str, damaged: &Damaged) {
+        if !damaged.is_known {
+            self.lock().troubles.insert(trouble, format!("{what}, {}", damaged.words()));
+        }
+    }
+
     /// From now on this is how the list is written down.
     pub fn save_list_with(&self, save: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
         let _ = self.save_list.set(Box::new(save));
@@ -130,11 +155,23 @@ impl Shared {
     pub fn save_settings_later(self: &Arc<Self>) {
         let shared = self.clone();
         thread::spawn(move || {
-            if let Err(error) = shared.save_settings() {
-                shared.lock().notify(format!("The settings could not be saved: {error}"));
-                shared.changed();
-            }
+            let result = shared.save_settings();
+            shared.tell_saved(Trouble::SettingsUnsaved, "settings", result);
         });
+    }
+
+    /// The player is told what could not be saved, for as long as it is not.
+    fn tell_saved(&self, trouble: Trouble, name: &str, result: io::Result<()>) {
+        let mut state = self.lock();
+        if let Err(error) = result {
+            state.troubles.insert(trouble, format!("The {name} could not be saved: {error}"));
+        } else if state.troubles.contains_key(&trouble) {
+            state.troubles.remove(&trouble);
+        } else {
+            return;
+        }
+        drop(state);
+        self.changed();
     }
 
     /// Opens or closes the details, also for the next start of the program. Not to be called while the
@@ -150,7 +187,7 @@ impl Shared {
             state.picks += open as u64;
         }
         let shared = self.clone();
-        thread::spawn(move || shared.save_settings()); // not worth a message when it fails
+        thread::spawn(move || shared.save_settings()); // not worth a message when it fails, and the keeper tries it again
     }
 
     /// From now on this is called whenever something has changed. It must not wait for anything: the state may
@@ -177,26 +214,26 @@ impl Shared {
     }
 }
 
-/// Keeps the list in its file up to date for as long as the program is open.
+/// Keeps the list in its file up to date for as long as the program is open, and tries the settings again if they could not
+/// be saved when they were changed.
 pub fn run_keeper(shared: Arc<Shared>) {
     let mut has_failed = false;
     loop {
         thread::sleep(KEEP_EVERY);
         keep_list(&shared, &mut has_failed);
+        // Whoever has changed them has told already that it did not work.
+        if let Ok(Ok(())) = catch_unwind(AssertUnwindSafe(|| shared.save_settings())) {
+            shared.tell_saved(Trouble::SettingsUnsaved, "settings", Ok(()));
+        }
     }
 }
 
 fn keep_list(shared: &Shared, has_failed: &mut bool) {
     // A mistake in this program must not end the only thread that does this.
     let result = catch_unwind(AssertUnwindSafe(|| shared.save_list())).unwrap_or_else(|_| Err(io::Error::other("internal error")));
-    if let Err(error) = result {
-        // Once is enough: closing the program tells it again.
-        if !std::mem::replace(has_failed, true) {
-            shared.lock().notify(format!("The list could not be saved: {error}"));
-            shared.changed();
-        }
-    } else {
-        *has_failed = false;
+    // Once is enough, or it would come back after the player has read it. Closing the program tells it again.
+    if !std::mem::replace(has_failed, result.is_err()) || result.is_ok() {
+        shared.tell_saved(Trouble::ListUnsaved, "list", result);
     }
 }
 
@@ -277,11 +314,19 @@ mod tests {
         for undercut in [8, 9, 9] {
             assert_eq!(tries.recv_timeout(Duration::from_secs(5)), Ok(undercut));
         }
-        let start = Instant::now();
-        while shared.lock().notice.as_ref().is_none_or(|notice| !notice.text.starts_with("The settings could not be saved")) {
-            assert!(start.elapsed() < Duration::from_secs(5));
-            thread::sleep(Duration::from_millis(1));
-        }
+        let wait = |is_told: bool| {
+            let start = Instant::now();
+            let is_there = || shared.lock().troubles.get(&Trouble::SettingsUnsaved).is_some_and(|text| text.contains("permission denied"));
+            while is_there() != is_told {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(true);
+        // It is over when it has worked.
+        shared.lock().settings.undercut = 10;
+        shared.save_settings_later();
+        wait(false);
     }
 
     #[test]
@@ -300,17 +345,48 @@ mod tests {
     }
 
     #[test]
-    fn a_mistake_while_the_list_is_saved_is_told_once_and_the_next_time_it_is_saved() {
+    fn a_mistake_while_the_list_is_saved_is_told_until_it_is_saved() {
         let (shared, tries) = (Shared::default(), AtomicU64::new(0));
-        shared.save_list_with(move |_| if tries.fetch_add(1, SeqCst) < 2 { panic!("on purpose") } else { Ok(()) });
+        shared.save_list_with(move |_| if tries.fetch_add(1, SeqCst) < 3 { panic!("on purpose") } else { Ok(()) });
         let mut has_failed = false;
-        for is_told in [true, false] {
+        for _ in 0..2 {
             keep_list(&shared, &mut has_failed);
-            let notice = shared.lock().notice.take().map(|notice| notice.text);
-            assert_eq!(notice, is_told.then(|| "The list could not be saved: internal error".into()));
+            let told = shared.lock().troubles.get(&Trouble::ListUnsaved).cloned();
+            assert_eq!(told.as_deref(), Some("The list could not be saved: internal error"));
         }
+        shared.lock().troubles.clear();
         keep_list(&shared, &mut has_failed);
-        assert!(!has_failed && shared.lock().notice.is_none());
+        assert!(has_failed && shared.lock().troubles.is_empty(), "it does not come back after the player has read it");
+        shared.lock().troubles.insert(Trouble::ListUnsaved, "not yet".into());
+        let before = shared.revision();
+        keep_list(&shared, &mut has_failed);
+        assert!(!has_failed && shared.lock().troubles.is_empty() && shared.revision() != before);
+        let before = shared.revision();
+        keep_list(&shared, &mut has_failed);
+        assert_eq!(shared.revision(), before, "there is nothing to tell");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_and_told_once() {
+        let damaged = |is_known| Damaged { copy: Some("list.damaged.json".into()), is_known };
+        let told = |saved: &str, damaged: Option<Damaged>| {
+            let shared = Shared::default();
+            shared.restore_list(saved, || damaged.expect("nothing is wrong with this one"));
+            let troubles = std::mem::take(&mut shared.lock().troubles);
+            troubles.into_iter().collect::<Vec<_>>()
+        };
+        let one = r#"{"items": [{"id": 1, "text": "from the next version"}]}"#;
+        let two = r#"{"items": [7], "shop": {"sales": ["today"]}}"#;
+        for (saved, trouble, what) in [
+            ("{\"items\": [", Trouble::ListDamaged, "The list was damaged. It begins anew"),
+            (one, Trouble::ItemsLost, "One saved item could not be read. The others are here"),
+            (two, Trouble::ItemsLost, "2 saved items could not be read. The others are here"),
+        ] {
+            let wanted = (trouble, format!("{what}, and the old file is kept as list.damaged.json"));
+            assert_eq!(told(saved, Some(damaged(false))), [wanted]);
+            assert_eq!(told(saved, Some(damaged(true))), [], "it is the same file as the last time");
+        }
+        assert_eq!(told("{}", None), []);
     }
 
     // An optimised build does not look for these two mistakes.

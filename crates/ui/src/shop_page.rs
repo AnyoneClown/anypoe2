@@ -1,7 +1,7 @@
 //! What the player has for sale, with a word about every price, and what they have sold.
 
 use super::details::Details;
-use super::footer::{one_line, problem, said, Line};
+use super::footer::{one_line, problem, said, trouble, Line};
 use super::list::badge;
 use super::theme::{rarity_color, regular, semibold, theme};
 use super::widgets::{button, elided, icon_button, note, pieces, price, put, segmented, stroke, Icon, Tone, ROUND};
@@ -93,9 +93,9 @@ impl ShopPage {
                 let left = state.shop.wares.iter().filter(|ware| ware.entry.is_queued()).count();
                 // Only what stops the check or the prices matters here.
                 let is_stopped = state.shop.check != Check::Idle || left > 0 && state.is_stuck();
-                let line = said(state).or_else(|| problem(state).filter(|_| is_stopped));
+                let line = said(state).or_else(|| if is_stopped { problem(state) } else { trouble(state) });
                 match (&state.shop.check, line) {
-                    (_, Some(line)) => drop(line.show(ui, state)),
+                    (_, Some(line)) => line.show_with_link(ui, state, actions),
                     (Check::Wanted | Check::Running, _) => drop(note(ui, "Looking at your shop…", t.dim)),
                     (Check::Failed(why), _) => drop(Line::of(format!("The check has failed: {why}"), t.bad).show(ui, state)),
                     (Check::Idle, _) => match state.shop.checked_at {

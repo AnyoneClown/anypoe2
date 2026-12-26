@@ -10,6 +10,9 @@
 //! exceeded then, however long the answers take and in whatever order they come, as long as the
 //! others leave us our reserve. `ratelimit/simulation.rs` plays this through.
 //!
+//! The server does not tell everything: it may complain although all its numbers were kept. How many requests that
+//! were is remembered, and for some hours fewer are sent.
+//!
 //! Time is in seconds from an arbitrary start, so the logic can be tested without waiting.
 
 use std::time::Instant;
@@ -27,6 +30,27 @@ const LONG: f64 = 3600.0;
 /// How long only one request at a time is sent after the server has complained. More than one address in the
 /// settings may lead to the same one, or something here is not as it seems.
 const CAREFUL: f64 = 3600.0;
+
+/// How long a limit the server has not told is kept as it was found out, and how long it takes after that until it is
+/// forgotten little by little.
+const LEARNED: f64 = 2.0 * 3600.0;
+const FORGOTTEN: f64 = 4.0 * 3600.0;
+
+/// A limit the server has not told, found out by its complaint.
+struct Learned {
+    /// The rule it belongs to.
+    period: f64,
+    most: usize,
+    since: f64,
+}
+
+impl Learned {
+    /// How many requests are allowed now where the server tells of `allowed`. This never becomes less by itself.
+    fn allowed(&self, allowed: usize, now: f64) -> usize {
+        let forgotten = ((now - self.since - LEARNED) / FORGOTTEN).clamp(0.0, 1.0);
+        allowed.min(self.most + (allowed.saturating_sub(self.most) as f64 * forgotten) as usize)
+    }
+}
 
 struct Rule {
     max: u32,
@@ -120,6 +144,8 @@ pub struct RateGate {
     heard: f64,
     blocked_until: f64,
     careful_until: f64,
+    /// At most one for every period.
+    learned: Vec<Learned>,
 }
 
 impl RateGate {
@@ -152,12 +178,16 @@ impl RateGate {
     /// * `limits`: e.g. `5:10:60,30:300:1800` (requests : seconds : penalty)
     /// * `states`: e.g. `3:10:0,23:300:0` (used : seconds : penalty left)
     pub fn on_response(&mut self, ticket: Ticket, now: f64, limits: &str, states: &str, retry_after: Option<u32>) {
+        // Those that were sent before a complaint was heard are refused because of the same thing.
+        let is_news = self.own.iter().any(|own| own.ticket == ticket && own.sent >= self.blocked_until);
         if let Some(seconds) = retry_after {
             self.block(now + seconds as f64 + PADDING);
             self.careful_until = self.blocked_until + CAREFUL;
         }
         let (limits, states) = (rows(limits), rows(states));
         let told = !limits.is_empty() && limits.len() == states.len();
+        let is_used_up = told && limits.iter().zip(&states).any(|([max, ..], [used, ..])| used >= max);
+        let punished = states.iter().find(|[.., penalty]| told && *penalty > 0).map(|[_, period, _]| *period as f64);
         for own in self.own.iter_mut().filter(|own| own.ticket == ticket) {
             // It was counted before it was answered, so with the padding this is late enough.
             (own.counted, own.told) = (own.sent.max(now - PADDING), told);
@@ -189,8 +219,38 @@ impl RateGate {
                 self.rules.push(rule);
             }
         }
+        if is_news && !is_used_up && (retry_after.is_some() || punished.is_some()) {
+            self.learn(now, punished);
+        }
         let longest = self.rules.iter().map(Rule::window).fold(3600.0, f64::max);
         self.own.retain(|own| own.counted > now - longest);
+    }
+
+    /// The server complains although nothing it has told is used up, so there is a limit it does not tell. It belongs
+    /// to the period the server complains about, if it says so, and otherwise to the longest one: this comes after
+    /// some minutes and not after a few seconds. But not to one of many hours, or a mistake would last as long.
+    fn learn(&mut self, now: f64, punished: Option<f64>) {
+        let periods = || self.rules.iter().map(|rule| rule.period).filter(|period| *period <= LONG);
+        let period = periods().find(|period| Some(*period) == punished).or(periods().max_by(f64::total_cmp));
+        let Some(rule) = self.rules.iter().find(|rule| Some(rule.period) == period) else { return };
+        // Those that are on their way may not have been counted yet.
+        let own = self.own.iter().map(|own| own.counted).filter(|t| t.is_finite());
+        let count = own.chain(rule.foreign.iter().copied()).filter(|t| *t > now - rule.window()).count();
+        if count < 2 {
+            return; // nobody has sent anything before that, so the complaint is about something older
+        }
+        let (allowed, period) = (self.allowed(rule, now), rule.period);
+        // It may have been another program that nobody knows of, and then the count says little. So one complaint takes
+        // away no more than half, and if that was not enough, the next one takes away more.
+        let most = (count * 3 / 4).min(allowed.saturating_sub(1)).max(allowed / 2).max(1);
+        self.learned.retain(|learned| learned.period != period);
+        self.learned.push(Learned { period, most, since: now });
+    }
+
+    /// How many requests we may send within the period of this rule. It is never more than the server tells.
+    fn allowed(&self, rule: &Rule, now: f64) -> usize {
+        let learned = self.learned.iter().find(|learned| learned.period == rule.period);
+        learned.map_or(rule.allowed(), |learned| learned.allowed(rule.allowed(), now))
     }
 
     pub fn block(&mut self, until: f64) {
@@ -213,7 +273,7 @@ impl RateGate {
         // A foreign request that should be gone by now may have been followed by another one, and only
         // the next number will tell. So until then none of them is gone.
         let foreign = |rule: &Rule| std::iter::repeat_n(f64::INFINITY, rule.foreign.len());
-        let mut at = latest(start, &|rule| rule.free_at(start, rule.allowed(), own().chain(foreign(rule))));
+        let mut at = latest(start, &|rule| rule.free_at(start, self.allowed(rule, now), own().chain(foreign(rule))));
         let fresh_until = if self.rules.is_empty() { 0.0 } else { self.heard + FRESH };
         if at >= fresh_until {
             // The numbers are too old for that. A single request finds out, and the others follow it.
@@ -223,7 +283,7 @@ impl RateGate {
             let start = start.max(fresh_until);
             at = latest(start, &|rule| {
                 let foreign = rule.foreign.iter().copied();
-                let free_at = rule.free_at(start, rule.allowed(), own().chain(foreign));
+                let free_at = rule.free_at(start, self.allowed(rule, now), own().chain(foreign));
                 if rule.period > LONG {
                     return free_at;
                 }
@@ -245,7 +305,7 @@ impl RateGate {
 
     /// How much of the tightest limit is used up, from 0 to 1.
     pub fn load(&self, now: f64) -> f64 {
-        self.rules.iter().map(|rule| self.count(rule, now) as f64 / rule.allowed() as f64).fold(0.0, f64::max)
+        self.rules.iter().map(|rule| self.count(rule, now) as f64 / self.allowed(rule, now) as f64).fold(0.0, f64::max)
     }
 
     /// How many requests the limits have room for. That is not how many may be sent at once: while the
@@ -254,7 +314,7 @@ impl RateGate {
         if self.blocked_until > now {
             return 0;
         }
-        let free = |rule: &Rule| rule.allowed().saturating_sub(self.count(rule, now));
+        let free = |rule: &Rule| self.allowed(rule, now).saturating_sub(self.count(rule, now));
         self.rules.iter().map(free).min().unwrap_or(self.is_quiet() as usize)
     }
 
@@ -267,7 +327,7 @@ impl RateGate {
                 // One that is on its way counts as if it was counted now.
                 let counted = self.own.iter().map(|own| own.counted.min(now)).chain(rule.foreign.iter().copied());
                 // A limit smaller than that never has more room than when nothing of it is used up.
-                rule.free_at(start, rule.allowed().saturating_sub(others).max(1), counted)
+                rule.free_at(start, self.allowed(rule, now).saturating_sub(others).max(1), counted)
             };
             self.rules.iter().filter(|rule| rule.period >= period).map(free_at).fold(start, f64::max)
         })

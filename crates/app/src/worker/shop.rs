@@ -166,6 +166,12 @@ impl ShopCheck {
                 }
                 None => Some(why),
             },
+            // Then nobody knows whether these are gone. They stay as they were, and so does everything that was found.
+            Err(TradeError::Rejected(_)) if steps.asked_for_missing => {
+                let unknown: Vec<String> = steps.left.drain(..steps.left.len().min(PAGE)).collect();
+                steps.missing.retain(|id| !unknown.contains(id));
+                None
+            }
             // Sending it again would only make it worse.
             Err(TradeError::Rejected(why) | TradeError::Refused(why)) => Some(why),
         };
@@ -194,8 +200,8 @@ impl Steps {
         Some(Request::Search { league: self.league.clone(), account: self.account.clone(), kind })
     }
 
-    /// Whether everything is known. When a search has not shown all of the listings, a ware that is missing may be
-    /// one of the others, so trade is asked about it by its id.
+    /// Whether everything is known. A ware that is missing may be one of the listings a search has not shown, and
+    /// sometimes a search shows less than there is without telling. So trade is asked about it by its id.
     fn is_over(&mut self, state: &State) -> bool {
         if !self.left.is_empty() || self.searched < KINDS.len() {
             return false;
@@ -204,9 +210,7 @@ impl Steps {
             self.asked_for_missing = true;
             let is_there = |id: &String| self.offers.iter().any(|offer| offer.id == *id);
             self.missing = state.shop.wares.iter().map(|ware| ware.offer.id.clone()).filter(|id| !is_there(id)).collect();
-            if self.more > 0 {
-                self.left = self.missing.clone();
-            }
+            self.left = self.missing.clone();
         }
         self.left.is_empty()
     }

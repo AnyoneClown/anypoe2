@@ -4,8 +4,8 @@
 /pictures
 settings.json
 settings.json.tmp
-settings.damaged.json
+settings.damaged*.json
 list.json
 list.json.tmp
-list.damaged.json
+list.damaged*.json
 error.log

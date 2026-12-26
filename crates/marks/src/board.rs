@@ -1,6 +1,6 @@
 //! Which item lies in which cell, on every page of the stash and in the inventory.
 
-use super::layout::{Cell, Container, Layout, Tab, Target};
+use super::layout::{Cell, Container, Layout, Spot, Tab, Target};
 use super::Known;
 use app::State;
 
@@ -27,8 +27,7 @@ pub(super) struct Mark {
     pub item: Known,
     /// The entry was removed from the list, but can still be brought back.
     pub removed: bool,
-    /// Where the cursor was.
-    pub point: (i32, i32),
+    pub spot: Spot,
 }
 
 #[derive(Default)]
@@ -123,9 +122,9 @@ impl Board {
     }
 
     /// Takes the newest mark of this item off the shop, or off the stash. Returns whether there was one.
-    pub fn take_back(&mut self, id: u64, point: (i32, i32), in_shop: bool) -> bool {
+    pub fn take_back(&mut self, id: u64, spot: Spot, in_shop: bool) -> bool {
         let is_there = |place| matches!(place, Place::Page(page) if self.tab_of(page).in_shop == in_shop);
-        let mark = self.marks.iter().rposition(|m| (m.item.id, m.point) == (id, point) && is_there(m.place));
+        let mark = self.marks.iter().rposition(|m| (m.item.id, m.spot) == (id, spot) && is_there(m.place));
         mark.map(|i| self.marks.remove(i)).is_some()
     }
 
@@ -150,7 +149,7 @@ impl Board {
             let Place::Page(page) = mark.place else { return true };
             let tab = home(mark, tab_was(page));
             if tab != tab_was(page) {
-                let target = layout(tab).map(|l| l.target(mark.point.0, mark.point.1));
+                let target = layout(tab).map(|l| l.target_of(mark.spot));
                 let Some(Target::Cell(Container::Stash, cell)) = target else { return false };
                 mark.cell = cell;
             }

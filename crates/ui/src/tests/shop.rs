@@ -83,6 +83,12 @@ fn without_an_account_there_is_nothing_to_check() {
     screen.app.settings_tab = 2;
     screen.click("Open the settings");
     assert!(screen.sees("Your account"));
+    // The cursor is in its field, and Enter saves what was written.
+    screen.frame(vec![Event::Text("Me#1".into())]);
+    screen.wait();
+    assert!(screen.sees("Me#1"));
+    screen.key(Key::Escape, Modifiers::NONE);
+    assert!(screen.sees("Your account"), "it only leaves the field");
     screen.click("Cancel");
     assert!(screen.sees("Whose shop is it?"), "it goes back to where it was opened");
 }

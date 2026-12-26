@@ -110,6 +110,62 @@ fn a_message_stays_while_it_is_read() {
 }
 
 #[test]
+fn what_must_not_be_missed_stays_until_it_was_read() {
+    let mut screen = Screen::with_stones(Settings { account: "Me#1".into(), ..Settings::default() });
+    let all = [
+        (Trouble::UpdateFailed, "The update could not be installed. This is still version 1"),
+        (Trouble::ListDamaged, "The list was damaged. It begins anew"),
+        (Trouble::ListUnsaved, "The list could not be saved: the disk is full"),
+    ];
+    screen.state().troubles.extend(all.map(|(trouble, text)| (trouble, text.to_string())));
+    // Neither the next message nor the prices on their way put it away, and it is told on every page.
+    screen.state().notify("Something else");
+    screen.wait();
+    assert!(screen.sees("Something else") && !screen.sees("OK"));
+    screen.state().notice = None;
+    screen.wait();
+    assert!(screen.state().entries.iter().any(|entry| entry.is_queued()));
+    let first = "The list could not be saved";
+    for page in ["Prices", "Shop", "Regex", "Maps", "XP"] {
+        screen.click(page);
+        assert!(screen.sees(first) && screen.sees("OK"), "{page}: {:?}", screen.texts);
+    }
+    screen.open_settings("Panel");
+    assert!(screen.sees(first) && screen.sees("OK"));
+    screen.click("Cancel");
+    screen.click("Prices");
+    // Each of them is put away on its own, the worst one first.
+    screen.hover(screen.find(first));
+    assert!(all.iter().all(|(_, text)| screen.sees(text)), "the hint has all of them: {:?}", screen.texts);
+    screen.click("OK");
+    assert!(!screen.sees(first) && screen.sees("The list was damaged"), "{:?}", screen.texts);
+    screen.click("OK");
+    assert!(screen.sees("The update could not be installed"));
+    screen.click("OK");
+    assert!(screen.state().troubles.is_empty() && !screen.sees("OK"));
+}
+
+#[test]
+fn only_what_can_be_read_and_forgotten_has_a_link_to_put_it_away() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().troubles.insert(Trouble::ListUnsaved, "The list could not be saved because ".repeat(5));
+    screen.state().game_problem = Some("The game runs as administrator. So it accepts no key presses.".into());
+    screen.wait();
+    assert!(screen.sees("The game runs as administrator") && !screen.sees("OK"));
+    screen.state().game_problem = None;
+    screen.wait();
+    let place = |start: &str| screen.texts.iter().find(|(text, _)| text.starts_with(start)).unwrap().1;
+    let (text, link) = (place("The list could not"), place("OK"));
+    assert!(text.right() < link.left() && link.right() < place("≈ ").left() && text.height() < 20.0, "{text} {link}");
+
+    // The next one has its link at the same place, and a double click is not meant for it.
+    screen.state().troubles.extend([Trouble::ListUnsaved, Trouble::ListDamaged].map(|trouble| (trouble, "Something".to_string())));
+    screen.wait();
+    screen.double_click(screen.find("OK"));
+    assert_eq!(screen.state().troubles.keys().copied().collect::<Vec<_>>(), [Trouble::ListDamaged]);
+}
+
+#[test]
 fn only_what_has_failed_is_a_warning() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.click("Note");

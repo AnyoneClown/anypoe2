@@ -8,8 +8,9 @@ use super::updates::Update;
 use super::worker::News;
 use item::{self, Limits};
 use net::Network;
-use settings::Settings;
+use settings::{SavedRegex, Settings};
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::time::Instant;
 use trade::{Offer, Rates};
 
@@ -26,6 +27,19 @@ impl Notice {
     fn new(text: String) -> Option<Self> {
         Some(Self { text, at: Instant::now(), is_warning: false })
     }
+}
+
+/// Something the player must not miss. It stays until it is over or the player has read it, whatever else is said in the
+/// meantime. The first one here is the first one that is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Trouble {
+    SettingsUnsaved,
+    ListUnsaved,
+    SettingsDamaged,
+    ListDamaged,
+    /// Some of the saved items could not be read.
+    ItemsLost,
+    UpdateFailed,
 }
 
 /// What has become of a text copied in the game.
@@ -77,6 +91,7 @@ pub struct State {
     pub notice: Option<Notice>,
     /// The same about what the last Clear or Remove took away. While it is there, that can be undone.
     pub removal: Option<Notice>,
+    pub troubles: BTreeMap<Trouble, String>,
     /// A newer version of the program, and how far it is.
     pub update: Update,
     /// What does not work right now; shown until it is fixed.
@@ -84,7 +99,11 @@ pub struct State {
     pub hotkey_problem: Option<String>,
     pub trade_problem: Option<String>,
     pub game_found: bool,
+    /// How many of the saved items this version could not read.
+    pub lost: usize,
     removed: Vec<Entry>,
+    /// The regex that was deleted last and its place, for as long as that can be undone.
+    removed_regex: Option<(usize, SavedRegex)>,
     next_id: u64,
 }
 
@@ -301,7 +320,7 @@ impl State {
         }
         let entry = self.entries.remove(index);
         self.removal = Notice::new(format!("Removed {}", entry.item.title()));
-        self.removed = vec![entry];
+        (self.removed, self.removed_regex) = (vec![entry], None);
         self.free_places();
     }
 
@@ -309,9 +328,21 @@ impl State {
         if self.entries.is_empty() {
             return;
         }
-        self.removed = std::mem::take(&mut self.entries);
+        (self.removed, self.removed_regex) = (std::mem::take(&mut self.entries), None);
         self.removal = Notice::new(format!("Cleared {}", count(&self.removed)));
         self.free_places();
+    }
+
+    /// This regex was at this place in the settings, and it can come back like everything else that was removed last.
+    pub fn removed_regex(&mut self, at: usize, regex: SavedRegex) {
+        self.forget_removed();
+        self.removal = Notice::new(if regex.name.is_empty() { "Deleted the regex".into() } else { format!("Deleted {}", regex.name) });
+        self.removed_regex = Some((at, regex));
+    }
+
+    /// The same regex, when it is wanted again. Only the panel changes the settings, so `undo` leaves it to it.
+    pub fn take_regex(&mut self) -> Option<(usize, SavedRegex)> {
+        self.removed_regex.take()
     }
 
     /// Brings back what the last `remove` or `clear` took away, everything to its own place.
@@ -336,7 +367,7 @@ impl State {
 
     /// Too late to undo.
     pub fn forget_removed(&mut self) {
-        self.removal = None;
+        (self.removal, self.removed_regex) = (None, None);
         self.removed.clear();
         self.free_places();
     }
@@ -362,7 +393,8 @@ impl State {
         Snapshot::of(self, &self.order)
     }
 
-    /// Brings back what an earlier run of the program has saved. Returns whether it could be read.
+    /// Brings back what an earlier run of the program has saved. Returns whether it could be read; `lost` tells about the
+    /// items that could not.
     pub fn restore(&mut self, saved: &str) -> bool {
         let Some(order) = saved::restore(self, saved) else { return false };
         self.next_id = order.iter().copied().max().unwrap_or(0);

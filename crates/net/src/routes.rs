@@ -125,6 +125,12 @@ impl Routes {
                         }
                     }
                 }
+                // Only this server may be out of order, and the searches go to another one.
+                Err(e) if server == Server::Other => {
+                    self.lock().find(&address).into_iter().for_each(|route| route.cut_off += 1);
+                    problem = Some(offline(&e));
+                    continue;
+                }
                 Err(e) => Err(Failure { error: offline(&e), address: true }),
             };
             if let Some(done) = self.lock().note(&address, None, sent, answer) {
@@ -214,6 +220,7 @@ impl Addresses {
             }
             Err(Failure { error, .. }) => {
                 route.fails(sent, &error);
+                self.keep_looking();
                 None
             }
         }

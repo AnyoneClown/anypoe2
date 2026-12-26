@@ -9,6 +9,8 @@ use trade::{unix_now, Rates};
 
 /// Nobody sees an answer and presses a key sooner than this.
 const REACTION_TIME: Duration = Duration::from_millis(350);
+/// How many seconds the clock may be put back without anybody thinking of it: Windows does it by itself.
+const CLOCK_ERROR: i64 = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -177,8 +179,10 @@ impl Entry {
     }
 
     fn is_old(&self) -> bool {
-        let is_good = self.item.good().is_some();
-        self.priced_at.is_none_or(|at| unix_now() >= if is_good { valid_until(at) } else { at + CACHE_TIME.as_secs() as i64 })
+        let (now, is_good) = (unix_now(), self.item.good().is_some());
+        let until = |at: i64| if is_good { valid_until(at) } else { at + CACHE_TIME.as_secs() as i64 };
+        // A price from the future was found before the clock was put right, and nobody knows how old it is.
+        self.priced_at.is_none_or(|at| now >= until(at) || at > now + CLOCK_ERROR)
     }
 
     /// The price was found with conditions that are no longer set.
@@ -201,4 +205,22 @@ pub fn count<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
 
 pub fn plural(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_price_from_the_future_is_old() {
+        let stack = "Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 1/10\n";
+        for text in [item::testing::text("A"), stack.to_string()] {
+            let mut entry = Entry::new(1, item::parse(&text).unwrap(), &text);
+            entry.status = Status::Done;
+            for (seconds, is_old) in [(-30_000, true), (-300, false), (0, false), (30, false), (90, true), (30_000, true)] {
+                entry.priced_at = Some(unix_now() + seconds);
+                assert_eq!(entry.needs_search(), is_old, "{} priced in {seconds} seconds", entry.item.name);
+            }
+        }
+    }
 }

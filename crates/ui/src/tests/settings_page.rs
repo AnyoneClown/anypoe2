@@ -57,6 +57,36 @@ fn defaults_come_back_except_what_is_personal() {
 }
 
 #[test]
+fn enter_in_a_field_saves_what_was_written() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let write = |screen: &mut Screen, example: &str, text: &str| {
+        screen.click(example);
+        screen.frame(vec![Event::Text(text.into())]);
+        screen.wait();
+        screen.key(Key::Enter, Modifiers::NONE);
+    };
+    screen.open_settings("Search");
+    write(&mut screen, "Name#1234", "Me#1");
+    assert!(!screen.sees("Your account"), "the page is closed, as after Save");
+    assert_eq!(screen.state().settings.account, "Me#1");
+    // Nothing is lost when Escape follows by habit.
+    screen.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(screen.state().settings.account, "Me#1");
+
+    // What cannot be saved yet is not left either.
+    screen.open_settings("Search");
+    screen.click("Detected automatically");
+    screen.click("Private league…");
+    write(&mut screen, "Friends (PL12345)", "Friends");
+    assert!(screen.sees("The name of a private league ends with its number, for example (PL12345)"));
+    screen.frame(vec![Event::Text(" (PL1)".into())]);
+    screen.wait();
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert!(!screen.sees("Your account"));
+    assert_eq!(screen.state().settings.league, "Friends (PL1)");
+}
+
+#[test]
 fn cancel_discards_everything() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.open_settings("Panel");

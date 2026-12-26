@@ -17,17 +17,31 @@ impl Input {
     /// The press of the hotkey is one Ctrl+C, and more of them follow only if it stays down. The answer arrives later
     /// as a change of the clipboard, so the next press does not have to wait for it.
     pub(super) fn copy_item(&mut self) {
-        if !self.copying.is_waiting() && self.sweep.is_none() {
+        let is_first = !self.copying.is_waiting() && self.sweep.is_none();
+        if is_first {
             self.kept.keep(self.window, self.options.restore_clipboard);
+        }
+        let (point, now) = (cursor(), Instant::now());
+        // The game may still take the last item for the one under the cursor, but the player does not point at any.
+        if is_over_panel(point) {
+            if is_first {
+                self.begin_sweep(Sweep::beside(point, now));
+            }
+            if is_first && self.sweep.is_none() {
+                self.kept.forget();
+            }
+            return;
+        }
+        if let Some((point, at)) = self.sweep.as_ref().and_then(Sweep::unanswered) {
+            self.copying.press(point, at); // its answer may come now, and must not be taken for that to this press
         }
         self.tip.hide(); // it was about the previous press
         self.stop_looking();
         self.adds_up = false;
         self.dismissed = false;
         self.was_hidden = self.prices.marks.is_hidden();
-        let (point, now) = (cursor(), Instant::now());
         self.copying.press(point, now);
-        self.begin_sweep(point, now);
+        self.begin_sweep(Sweep::begin(point, now));
         unsafe { press_copy() };
         self.wait_for_answers();
     }
@@ -38,6 +52,9 @@ impl Input {
         let is_pressed = self.copying.is_waiting();
         if !is_pressed && !self.sweep.as_ref().is_some_and(Sweep::is_waiting) || self.kept.is_back() {
             return;
+        }
+        if !is_pressed && self.is_copied_by_hand() {
+            return self.leave_clipboard();
         }
         let item = self.read_item();
         self.kept.lose();
@@ -114,6 +131,9 @@ impl Input {
     pub(super) fn give_back_clipboard(&mut self) {
         // An item that was on the clipboard before is not worth restoring.
         self.kept.give_back(|text| item::parse(text).is_none());
+        if self.sweep.is_none() {
+            self.kept.forget();
+        }
     }
 
     /// Returns whether its price was over it already, and where it is now.
@@ -179,6 +199,11 @@ impl Input {
             self.shared.changed();
         }
     }
+}
+
+/// Nothing that lies under the panel can be pointed at.
+pub(super) fn is_over_panel(point: Point) -> bool {
+    panel::is_visible() && panel::is_at(point)
 }
 
 /// Windows does not say that key presses to such a window are thrown away, so this is checked only

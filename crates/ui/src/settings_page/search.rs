@@ -6,7 +6,8 @@ use crate::theme::{regular, theme};
 use crate::widgets::{choice, link, note, slider};
 use crate::Action;
 use app::State;
-use eframe::egui::{self, vec2, Align2, Sense, Ui};
+use eframe::egui::style::ScrollAnimation;
+use eframe::egui::{self, vec2, Align2, Key, Response, Sense, Ui};
 use item::table;
 use item::{Measure, PROPS};
 use settings::{IGNORE_BELOW, SIMILARITY};
@@ -39,8 +40,9 @@ impl SettingsPage {
                 self.private_league = true;
             }
         });
+        let mut fields = Vec::new();
         if self.private_league {
-            text_field(ui, &mut d.league, "Friends (PL12345)");
+            fields.push(text_field(ui, &mut d.league, "Friends (PL12345)"));
             note(ui, "Exactly as it is written on the trade site", t.faint);
         }
         field(ui, "Listings to compare with", "Offline sellers often ask for prices that are long out of date");
@@ -48,7 +50,12 @@ impl SettingsPage {
         field(ui, "Listed within", "");
         choice(ui, "within", &mut d.listed_within, 260.0);
         field(ui, "Your account", "So that your own listings do not affect the price, and for the check of your shop. May be left empty.");
-        text_field(ui, &mut d.account, "Name#1234");
+        let account = text_field(ui, &mut d.account, "Name#1234");
+        if std::mem::take(&mut self.wants_account) {
+            account.request_focus();
+            account.scroll_to_me_animation(None, ScrollAnimation::none());
+        }
+        fields.push(account);
 
         section(ui, "What counts as similar");
         note(ui, "Yours is compared with items that are not worse in anything that counts.", t.faint);
@@ -116,5 +123,14 @@ impl SettingsPage {
             "Marked there too, although hardly anybody pays for them. Removing one takes effect at once.",
             of_tablets(&state.settings.wanted_mods),
         );
+
+        // Enter saves, as it does in the form of a regex. If that is not possible yet, the player goes on writing.
+        let is_done = |field: &&Response| field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if let Some(field) = fields.iter().find(is_done) {
+            match self.problem() {
+                None => actions.push(Action::CloseSettings { save: true }),
+                Some(_) => field.request_focus(),
+            }
+        }
     }
 }

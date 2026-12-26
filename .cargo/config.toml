@@ -1,0 +1,4 @@
+# The program brings the runtime of Visual C++ with it. Otherwise it needs VCRUNTIME140.dll, which a fresh Windows
+# does not have, and it would not even start there. The gnu toolchain needs nothing of the kind.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

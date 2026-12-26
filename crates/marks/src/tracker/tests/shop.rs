@@ -82,6 +82,22 @@ fn listed_items_get_their_prices_in_the_shop() {
 }
 
 #[test]
+fn an_item_mistaken_for_one_of_the_shop_finds_its_cell_after_the_game_has_moved() {
+    let normal = Tab::new(StashTab::Normal, false);
+    let tabs = Tabs { waystones: normal, tablets: normal, shop: true };
+    for game in [FULL_HD, Area { left: 200, top: 100, width: 1600, height: 900 }] {
+        let mut marks = Marks::default();
+        // It has a price, and the cursor is nearer to the middle of a cell of the shop.
+        let (x, y) = middle(normal, (3, 4));
+        marks.put_at(FULL_HD, &tabs, (x, y - 10), listed(1));
+        assert_eq!(marks.tab(), Tab::SHOP);
+        // Nothing like the next one is in a shop.
+        marks.put_at(game, &tabs, middle_in(game, normal, (7, 2)), Item::Known(waystone(2)));
+        assert_eq!(seen(&marks), (normal, vec![(1, (3, 4)), (2, (7, 2))]), "{game:?}");
+    }
+}
+
+#[test]
 fn prices_in_the_stash_stay_in_its_cells_after_the_shop() {
     let tabs = Tabs::of(&Settings::default());
     let stash = tabs.waystones;

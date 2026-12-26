@@ -1,6 +1,7 @@
 //! Looks for newer versions of the program, and brings one when the player wants it.
 
 use super::Shared;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{sleep, spawn};
@@ -26,14 +27,21 @@ pub enum Update {
 /// Asks a few times a day for as long as the program is open. When it does not work, there is nothing to tell: the
 /// player has not asked for anything.
 pub fn run_updates(shared: Arc<Shared>) {
-    update::clean();
+    let _ = catch_unwind(update::clean);
     sleep(FIRST_AFTER);
     loop {
-        if let Ok(Some(release)) = update::latest() {
-            shared.offer_update(release);
-        }
+        look_for_update(&shared, update::latest);
         sleep(EVERY);
     }
+}
+
+/// A mistake in it is like an answer that does not come: it is tried again the next time.
+fn look_for_update(shared: &Shared, latest: impl Fn() -> Result<Option<Release>, String>) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Ok(Some(release)) = latest() {
+            shared.offer_update(release);
+        }
+    }));
 }
 
 impl Shared {
@@ -58,7 +66,8 @@ impl Shared {
         self.lock().update = Update::Loading(release.clone());
         let shared = self.clone();
         spawn(move || {
-            let loaded = update::download(&setup);
+            // Whatever happens, the player is not told for ever that it is being loaded.
+            let loaded = catch_unwind(|| update::download(&setup)).unwrap_or_else(|_| Err("internal error".into()));
             shared.lock().update = match loaded {
                 Ok(path) => Update::Loaded(release, path),
                 Err(why) => Update::Failed(release, why),
@@ -90,6 +99,15 @@ mod tests {
         shared.lock().update = Update::Loading(release("1.0.1"));
         shared.offer_update(release("1.0.2"));
         assert_eq!(shared.lock().update, Update::Loading(release("1.0.1")));
+    }
+
+    #[test]
+    fn a_mistake_while_looking_does_not_end_it() {
+        let shared = Shared::new(Settings::default());
+        look_for_update(&shared, || panic!("made up"));
+        assert_eq!(shared.lock().update, Update::None);
+        look_for_update(&shared, || Ok(Some(release("1.0.0"))));
+        assert_eq!(shared.lock().update, Update::Ready(release("1.0.0")));
     }
 
     #[test]

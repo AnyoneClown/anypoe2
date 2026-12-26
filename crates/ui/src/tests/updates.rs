@@ -62,6 +62,17 @@ fn a_setup_that_does_not_start_is_offered_again() {
 }
 
 #[test]
+fn an_update_does_not_lose_settings_that_cannot_be_saved() {
+    let mut screen = Screen::new(Settings::default());
+    screen.app.shared.save_with(|_| Err(std::io::ErrorKind::PermissionDenied.into()));
+    screen.state().settings.undercut = 7;
+    screen.state().update = Update::Loaded(release(), "setup.exe".into());
+    screen.wait();
+    assert_eq!(screen.state().update, Update::Failed(release(), "the settings cannot be saved".into()));
+    assert!(!screen.is_closed && !screen.asked().contains(&"start setup.exe".to_string()));
+}
+
+#[test]
 fn an_update_does_not_lose_a_list_that_cannot_be_saved() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.state().update = Update::Loaded(release(), "setup.exe".into());

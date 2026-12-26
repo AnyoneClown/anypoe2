@@ -110,6 +110,72 @@ fn while_nothing_works_nobody_asks_all_the_time() {
     assert!(routes.reserve(Kind::Search).is_err_and(|until| until >= now + SOON));
 }
 
+/// Everything that is due now is checked once. Returns how much that was.
+fn check_once(routes: &Routes, test: fn(&ureq::Agent) -> Result<(), TradeError>) -> usize {
+    let checks = routes.checks(test);
+    let count = checks.len();
+    checks.into_iter().for_each(|check| check());
+    count
+}
+
+fn silent(_: &ureq::Agent) -> Result<(), TradeError> {
+    Err(TradeError::Temporary("no connection".into()))
+}
+
+/// A search that nobody can send, so it is tried from every address.
+fn cut(routes: &Routes) {
+    assert!(search(routes, &|_| Err(Error::HostNotFound)).1.is_err());
+}
+
+#[test]
+fn when_the_connection_is_back_every_address_that_was_silent_is_checked_at_once() {
+    let link = "https://proxies.example.com/list/token";
+    let routes = routes(true, &["10.0.0.1:80", "10.0.0.2:80", "10.0.0.3:80", link]);
+    routes.lock().load_list = |_| Err(TradeError::Temporary("no connection".into()));
+    check(&routes);
+    assert!(search(&routes, &|name| if name == "10.0.0.3:80" { answer(403, &[]) } else { Err(Error::HostNotFound) }).1.is_err());
+    assert_eq!(["10.0.0.1:80", "10.0.0.2:80", "10.0.0.3:80"].map(|name| down(&routes, name).0), [60, 60, 300]);
+    hurry(&routes);
+    assert_eq!(check_once(&routes, |_| Ok(())), 1);
+    // Two proxies and the list, but not the one that was refused.
+    assert_eq!((check_once(&routes, |_| Ok(())), check_once(&routes, |_| Ok(()))), (3, 0));
+    assert_eq!(down(&routes, "10.0.0.3:80").0, 300);
+}
+
+#[test]
+fn a_dead_proxy_is_not_checked_whenever_the_connection_is_back() {
+    let routes = working(true, &["10.0.0.1:80"]);
+    cut(&routes);
+    hurry(&routes);
+    assert_eq!((check_once(&routes, |_| Ok(())), check_once(&routes, silent)), (1, 1));
+    // It was silent when everything else worked, so it keeps its growing pause.
+    assert_eq!((down(&routes, "10.0.0.1:80").0, check_once(&routes, silent)), (300, 0));
+    // Nor does it change that when the connection is gone once more, much later.
+    cut(&routes);
+    routes.lock().routes[0].condition.silent_since = Some(Instant::now() + Duration::from_secs(121));
+    hurry(&routes);
+    assert_eq!((check_once(&routes, |_| Ok(())), check_once(&routes, silent)), (1, 0));
+}
+
+#[test]
+fn without_the_own_connection_one_proxy_after_the_other_finds_out_whether_it_is_back() {
+    let proxies = ["10.0.0.1:80", "10.0.0.2:80", "10.0.0.3:80"];
+    let routes = working(false, &proxies);
+    cut(&routes);
+    let due_soon = || proxies.iter().filter(|name| down(&routes, name).0 <= 60).count();
+    for _ in 0..3 {
+        routes.lock().routes.iter_mut().for_each(|route| route.condition.check_until(Instant::now()));
+        assert_eq!(check_once(&routes, silent), 3);
+        assert_eq!(due_soon(), 1, "one of them every minute, and the others less and less often");
+    }
+    // Those that have never worked are nobody's business.
+    let routes = super::routes(false, &proxies);
+    for expected in [60, 300, 900] {
+        routes.lock().routes.iter_mut().for_each(|route| route.condition.check_until(Instant::now()));
+        assert_eq!((check_once(&routes, silent), proxies.map(|name| down(&routes, name).0)), (3, [expected; 3]));
+    }
+}
+
 #[test]
 fn a_check_ends_even_if_there_is_a_mistake_in_it() {
     let link = "https://proxies.example.com/list/token";

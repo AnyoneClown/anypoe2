@@ -64,6 +64,10 @@ impl Layered {
             unsafe { ShowWindow(self.window, SW_HIDE) };
         }
     }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
 }
 
 unsafe fn create_window(name: &str) -> HWND {

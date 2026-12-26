@@ -62,6 +62,32 @@ fn what_a_search_does_not_show_is_asked_about_by_its_number() {
 }
 
 #[test]
+fn a_search_that_shows_nothing_by_mistake_sells_nothing() {
+    let names: Vec<String> = (0..12).map(|n| format!("Stone {n}")).collect();
+    let mut w = seller(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    check(&mut w);
+    (w.market.hidden, w.market.hides_silently) = (12, true);
+    w.market.wares.remove(11);
+    check(&mut w);
+    let state = w.shared.lock();
+    assert_eq!((&state.shop.check, state.shop.wares.len(), state.shop.more), (&Check::Idle, 11, 0));
+    assert_eq!(state.shop.sales.iter().map(|sale| sale.item.name.as_str()).collect::<Vec<_>>(), ["Stone 11"]);
+}
+
+#[test]
+fn what_trade_does_not_want_to_tell_about_is_not_gone_yet() {
+    let mut w = seller(&["A", "B"]);
+    check(&mut w);
+    w.market.wares.clear();
+    w.market.page_errors = [TradeError::Rejected("trade answered 404".into())].into();
+    for (left, sales) in [(2, 0), (0, 2)] {
+        check(&mut w);
+        let state = w.shared.lock();
+        assert_eq!((&state.shop.check, state.shop.wares.len(), state.shop.sales.len()), (&Check::Idle, left, sales));
+    }
+}
+
+#[test]
 fn the_list_comes_before_the_shop() {
     let mut w = seller(&["A"]);
     w.market.wares[0].text = text("A").replace("15", "11");

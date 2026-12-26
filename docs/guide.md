@@ -20,7 +20,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 
 Take `waystone-pricer-setup.exe` from the [latest release](https://github.com/AnyoneClown/anypoe2/releases/latest) and start it. It installs the program for you only, so Windows does not ask for administrator rights. The setup is not signed, so Windows may say that it does not know it: **More info**, then **Run anyway**.
 
-When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If the update fails, the version you have comes back and says so. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
+When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If the update fails, the version you have comes back and says so until you click **OK**. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
 
 `waystone-pricer.exe` in the release is the program alone: it works from any folder, but does not update itself.
 
@@ -116,7 +116,7 @@ After that the price of the whole stack stays on it, in your inventory and in th
 
 Press the key once more while the price is there to open the details. They tell what you get for the stack in every currency, by how much the others are worse than the **best** one, and how many were exchanged.
 
-These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours.
+These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours. It takes some minutes until an hour that is over appears there. Until then the price comes from the hours before it, and pressing the key again a little later brings the newest one.
 
 ## My shop
 
@@ -137,7 +137,7 @@ Checking takes only the searches that your list does not need: ten items take ab
 
 In the game, press the hotkey on one item of a tab of your shop. Everything else in this tab that is too cheap or too dear gets a frame with its new price too, so you can go through the tab and change them. A frame goes away when you confirm the new price with Enter or take the item out. This works for an hour after a check, because later things may lie somewhere else. If no other frames appear, nothing in the tab needs another price, two of your tabs have the same name, or you have moved the item since the check.
 
-**Sales** collects what was for sale at one check and is gone at the next one. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
+**Sales** collects what was for sale at one check and is gone at the next one. What a search does not show any more is asked about once more before it counts as gone. Trade does not tell whether it was sold or you have taken it off, so remove what you have not sold with the cross. The sum is that of the last 7 days. The more often you check, the more exactly you know when something was sold. Trade shows the 50 dearest waystones and the 50 dearest tablets of an account; what does not fit is counted below the list.
 
 ## Regex for the stash
 
@@ -147,7 +147,7 @@ The page **Regex** keeps the texts you use in the search field of the stash, so 
 
 - Copy a regex, on [poe2.re](https://poe2.re) for example, and press **Paste a regex**, which is called **Paste a new one** later. It is already in the form, so give it a name if you want one, and press Enter or **Save**.
 - A click on a saved one copies it. Then click the search field of the stash in the game and press Ctrl+V.
-- The pencil changes one or deletes it.
+- The pencil changes one or deletes it. **Undo** at the bottom of the panel brings a deleted one back, for some twelve seconds.
 
 The game takes up to 250 characters, and the form counts them. If a quote or a bracket is missing, the form asks you to check them. The program changes nothing in the text, except that several lines become one. Everything is kept in `settings.json`, and **Reset to defaults** leaves it alone.
 
@@ -155,7 +155,7 @@ The game takes up to 250 characters, and the form counts them. If a quote or a b
 
 <img src="maps.png" width="260" alt="The maps of a session with their bosses, how long each of them took, and when the player was in them"> <img src="map.png" width="260" alt="What has happened in one map and when, and how the same map went the other times"> <img src="maps-days.png" width="260" alt="The maps and deaths of the last days, how long those of every area level take, and what was in them">
 
-The page **Maps** has every map you have played. They are counted from `Client.txt`, the log that the game writes itself, so there is nothing to start or to stop, and those you have played before you installed the program are there too. Start the game once, and the program knows where the log is.
+The page **Maps** has every map you have played. They are counted from `Client.txt`, the log that the game writes itself, so there is nothing to start or to stop, and those you have played before you installed the program are there too. Start the game once, and the program knows where the log is. It keeps no copy of the log: if you delete `Client.txt` or make it shorter, the maps, the deaths and the levels that were in it are gone at the next start of the program. Only the experience you have looked at stays.
 
 - **This session** begins with the first map after a break of two hours. At the top is when you were in a map and when you were not, with a red one where you have died, and how long you usually need from one map to the next. Every row tells the boss of the map and what you have met there. The line across its bar is your usual time: half of your maps were quicker, and half were slower.
 - **Click a map** to see what has happened in it and when, and how the same map went the other times. Another click closes it.
@@ -163,19 +163,19 @@ The page **Maps** has every map you have played. They are counted from `Client.t
 
 What was in a map is known from what its characters say, and from the way down into an abyss. A map may have had more than that: an abyss you have not gone into, or a boss you have not met, leaves nothing in the log.
 
-The log does not tell when a map is finished. So the time is that **in the map**: it goes on until you leave, stands still in the hideout and when nobody has touched the keyboard for a quarter of an hour, and continues when you come back to the same map. Towers, the hardest bosses and other special places are in the list, but not in the number of maps and the usual time.
+The log does not tell when a map is finished. So the time is that **in the map**: it goes on until you leave, stands still in the hideout and when nobody has touched the keyboard for a quarter of an hour, and continues when you come back to the same map. The game tells that nobody is there in a sentence, and the program knows only the English one: in another language the time goes on until you leave the map. Towers, the hardest bosses and other special places are in the list, but not in the number of maps and the usual time.
 
 ### The clock
 
-**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you. The line below the time is full when the map has taken as long as usual. Two small bars before the time mean that it stands still: you are outside, or nobody has touched the keyboard for a quarter of an hour. Clicks go through it to the game. The switch at the bottom of the page does the same, and it comes back where it was.
+**Ctrl+Shift+T** puts a small clock over the game, where the cursor is, and takes it away again. It shows the time in the map, which map of the session it is and how long one usually takes you. The line below the time is full when the map has taken as long as usual. Two small bars before the time mean that it stands still: you are outside, or nobody has touched the keyboard for a quarter of an hour, which is known only when the game is in English. Clicks go through it to the game. The switch at the bottom of the page does the same, and it comes back where it was.
 
 ## Experience
 
 <img src="xp.png" width="300" alt="About how many maps are left to the next level, and how many maps every level before it took">
 
-The page **XP** tells about how many maps are left to your next level, and how many maps, how much time and how many deaths every level before it took. One block is one map. The levels come from the log, so those of the last 30 days are there from the start. If you play several characters, it is about the one that has got a level or whose experience was read last.
+The page **XP** tells about how many maps are left to your next level, and how many maps, how much time and how many deaths every level before it took. One block is one map. The time to the next level is **with breaks**, as you have played so far; the time every level took is only that in its maps. The levels come from the log, so those of the last 30 days are there from the start. If you play several characters, it is about the one that has got a level or whose experience was read last. What you have gained is told only between two looks at the same character. The log tells them apart by the levels they have reached, in an English game. Otherwise the program goes by the numbers alone: after a change of the character look at the experience once before you play, and the gain begins there.
 
-How much of the level you have is not in the log: the game tells it only over the experience bar, at the lower edge of the screen. Hold the cursor on the bar until the numbers appear and press **Ctrl+Q**. One look is enough if you have played at least five maps on this level. Look again after a death, because it takes some of the experience.
+How much of the level you have is not in the log: the game tells it only over the experience bar, at the lower edge of the screen. Hold the cursor on the bar until the numbers appear and press **Ctrl+Q**. If the panel is over the numbers, hide it first with **Ctrl+Shift+Q**. One look is enough if you have played at least five maps on this level. Look again after a death, because it takes some of the experience.
 
 <img src="experience.png" width="736" alt="The card with the experience gained since the last look, and the clock with the time in the map">
 
@@ -199,7 +199,7 @@ https://example.com/list.txt
 
 The last one is a link to a list, which is read again at every start. HTTP, HTTPS, SOCKS4 and SOCKS5 proxies are supported, up to 100 at a time.
 
-The tab shows for every address how many searches it has used, whether its limit is reached and when it will be free again. Each search goes to the address that has been used the least, and none of them goes over its own limit. For this, every line needs an IP address of its own: two that lead to the same one do not know of each other. A proxy that does not answer, or that trade does not let in, is left out and checked again later. Your own connection can be switched off.
+The tab shows for every address how many searches it has used, whether its limit is reached and when it will be free again. Each search goes to the address that has been used the least, and none of them goes over its own limit. For this, every line needs an IP address of its own: two that lead to the same one do not know of each other. A proxy that does not answer, or that trade does not let in, is left out and checked again later. If it was your connection that was gone, all of them are checked as soon as it is back. Your own connection can be switched off.
 
 > [!WARNING]
 > With proxies you search more often than the trade site lets one address, so using them is your own risk. Without proxies on the list, nothing of this is used.
@@ -266,7 +266,13 @@ This is what players wanted in December 2026: the prices on trade were compared 
 | Hotkeys | add an item, the total of the inventory, show or hide, the clock of the map, open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
-They are stored in `settings.json` next to the program. If this file or `list.json` is damaged, the program starts without it, says so and keeps it as `settings.damaged.json` or `list.damaged.json`. At the top of every tab are the version of the program and a link to this guide.
+**Save** keeps what you have changed, and so does Enter in a text field. **Cancel** and Escape close the settings without it; in a text field the first Escape only leaves the field.
+
+They are stored in `settings.json` next to the program. If this file or `list.json` is damaged, the program starts without it and keeps it as `settings.damaged.json` or `list.damaged.json`. If only some of the saved items cannot be read, the others are there and the whole file is kept too. A copy from another day is not replaced: the next one is called `list.damaged-2.json`, and there are up to five.
+
+What you must not miss, such as a damaged file, or settings that cannot be saved because the disk is full, stays at the bottom of the panel until it is over or you click **OK**. Point at it to read all of it. If something could not be saved when the program was closed, a small window tells it.
+
+At the top of every tab are the version of the program and a link to this guide.
 
 If there is a mistake in the program itself, `error.log` next to it tells when it was and where in the code, and nothing about you or your items. Please send it when you report the problem.
 
@@ -274,8 +280,8 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 
 - For waystones and tablets these are the prices people **ask**, not the prices they were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
-- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
+- The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. If trade makes it stop for some minutes all the same, it searches less often for a few hours. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.
 - The program does not look into the inventory by itself, so the [total](#the-whole-inventory) counts only the items you have pressed the hotkey on or gone over while you held it.
-- The [maps](#my-maps) and their bosses are known in every language, but deaths, new levels and what was in a map only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
+- The [maps](#my-maps) and their bosses are known in every language, but deaths, new levels, what was in a map and when nobody was at the keyboard only when the game is in English. If the game runs as administrator and this program does not, it may not find the log.
 - Items are recognised in all ten languages of the game client. The trade site searched is always the international one.

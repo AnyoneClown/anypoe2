@@ -5,6 +5,7 @@ use super::Input;
 use crate::experience::is_on_bar;
 use crate::game::{cursor, game_area, game_is_active};
 use crate::{open_url, panel};
+use app::Shared;
 use marks::Tip;
 use settings::hotkey::Hotkey;
 use settings::{Command, Settings};
@@ -15,6 +16,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, Unregister
 /// The hotkey of every command. `None` for one that cannot be used.
 pub(super) fn read_hotkeys(settings: &Settings) -> [Option<Hotkey>; Command::ALL.len()] {
     Command::ALL.map(|command| Hotkey::parse(command.hotkey(settings)).ok())
+}
+
+/// `None`: nothing is wrong as far as is known. It is found out again only when the game is active.
+pub(super) fn tell_hotkey_problem(shared: &Shared, problem: Option<String>) {
+    let is_new = shared.lock().hotkey_problem != problem;
+    if is_new {
+        shared.lock().hotkey_problem = problem;
+        shared.changed();
+    }
 }
 
 impl Input {
@@ -35,11 +45,7 @@ impl Input {
         // A key that another program holds is tried again on every tick.
         let problem = (!taken.is_empty())
             .then(|| format!("Another program is using {}. Close it or choose another hotkey in the settings.", taken.join(" and ")));
-        let is_new = self.shared.lock().hotkey_problem != problem;
-        if is_new {
-            self.shared.lock().hotkey_problem = problem;
-            self.shared.changed();
-        }
+        tell_hotkey_problem(&self.shared, problem);
         // Without this key nothing works, and in the game nothing would tell why.
         let main = Command::Add as usize;
         let is_useless = self.options.hotkeys[main].is_some() && !self.registered[main];
@@ -135,5 +141,22 @@ impl Input {
                 self.prices.marks.set_hidden(false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_warning_about_a_hotkey_goes_away_again() {
+        let shared = Shared::new(Settings::default());
+        let revision = shared.revision();
+        tell_hotkey_problem(&shared, None);
+        assert_eq!(shared.revision(), revision, "nothing is different, so nothing is written");
+        tell_hotkey_problem(&shared, Some("Another program is using Ctrl+Q.".into()));
+        assert!(shared.lock().hotkey_problem.is_some() && shared.revision() != revision);
+        tell_hotkey_problem(&shared, None);
+        assert_eq!(shared.lock().hotkey_problem, None);
     }
 }

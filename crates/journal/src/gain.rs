@@ -1,6 +1,6 @@
 //! What has happened between two looks at the experience.
 
-use super::{Experience, Played};
+use super::{since, Experience, Played};
 
 /// A break between two maps counts as playing until it gets longer than this.
 const SHORT_BREAK: i64 = 5 * 60;
@@ -58,11 +58,22 @@ impl Gain {
         let earlier = played.runs.partition_point(|run| run.ended < moment);
         let quiet = earlier.checked_sub(1).map_or(i64::MIN, |last| played.runs[last].ended);
         let first = before.partition_point(|look| look.at < quiet);
-        let of_then = before[first..].iter().find_map(|from| Self::between(*from, *to, played));
+        // Back from the last one, for as long as every look can be one at the same character as the look after it.
+        let mut own = vec![*to];
+        for look in before[first..].iter().rev().filter(|look| !are_two(look, to, played)) {
+            if !can_be_one(look, &own[own.len() - 1], played) {
+                break;
+            }
+            own.push(*look);
+        }
+        let of_then = own[1..].iter().rev().find_map(|from| Self::between(*from, *to, played));
         of_then.filter(|_| to.at >= moment)
     }
 
     fn between(from: Look, to: Look, played: &Played) -> Option<Self> {
+        if are_two(&from, &to, played) || !can_be_one(&from, &to, played) {
+            return None;
+        }
         let runs = &played.runs;
         let current = played.is_inside.then(|| runs.len().wrapping_sub(1));
         let end = |number: usize| if Some(number) == current { i64::MAX } else { runs[number].ended };
@@ -71,12 +82,6 @@ impl Gain {
         let all: Vec<usize> = (0..runs.len()).filter(is_between).collect();
         let [first, ..] = all[..] else { return None };
         if Some(first) == current && from.at >= runs[first].started && to.at - from.at < AGAIN {
-            return None;
-        }
-        // No death takes a level away, and nobody gets so much in a map: this is another character.
-        let most = if from.experience.level() < 90 { 1.0 } else { 0.25 };
-        let height = to.experience.height() - from.experience.height();
-        if to.experience.level() < from.experience.level() || height > most * all.len() as f64 {
             return None;
         }
         // Every part of the time is over at the latest when the next one begins.
@@ -131,10 +136,45 @@ impl Gain {
     }
 }
 
+/// The log tells that these are looks at two characters of the player. No gain is better than one between them.
+pub(crate) fn are_two(from: &Look, to: &Look, played: &Played) -> bool {
+    let who = |look: &Look| played.reached_by(look).map(|reached| reached.who);
+    match (who(from), who(to)) {
+        (None, None) => false,
+        // The log may tell only about a later level of this one, and then it had the level before that.
+        (None, Some(who)) => {
+            let first = played.levels.iter().find(|reached| reached.who == who);
+            first.is_none_or(|first| first.at <= from.at || first.level != from.experience.level() + 1)
+        }
+        (from, to) => from != to,
+    }
+}
+
+/// Nothing speaks against it that both are looks at the same character. Only an English game tells more than this.
+pub(crate) fn can_be_one(from: &Look, to: &Look, played: &Played) -> bool {
+    // No death takes a level away.
+    if to.experience.level() < from.experience.level() {
+        return false;
+    }
+    let who = played.reached_by(to).map(|reached| reached.who);
+    // The player is still in the last one, so its end is not known yet.
+    let going = played.runs.last().filter(|last| played.is_inside && last.ended <= from.at);
+    let all = since(&played.runs, from.at + 1).iter().chain(going);
+    let mut runs = all.filter(|run| run.started < to.at && run.is_of(who));
+    if to.experience.points() < from.experience.points() {
+        // But nothing else takes experience away, and an English game tells every one.
+        return runs.any(|run| run.deaths > 0 || !played.tells_deaths);
+    }
+    // Nobody gets so much in a map.
+    let most = if from.experience.level() < 90 { 1.0 } else { 0.25 };
+    let height = to.experience.height() - from.experience.height();
+    height <= most * runs.take((height / most) as usize + 1).count() as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Run;
+    use crate::{Reached, Run};
 
     const MINUTE: i64 = 60;
 
@@ -250,6 +290,78 @@ mod tests {
         }
         // The one before it was the same again.
         assert_eq!(of(&[look(0, 95.1), look(6, 30.5), look(12, 95.3)], &runs, false).unwrap().maps, 2);
+    }
+
+    /// These levels were reached in this minute by the character with this number.
+    fn with_levels(runs: &[Run], levels: &[(i64, u32, u32)]) -> Played {
+        let reached = |(minute, level, who): &(i64, u32, u32)| Reached { level: *level, at: minute * MINUTE, who: *who };
+        Played { levels: levels.iter().map(reached).collect(), ..played(runs, false) }
+    }
+
+    /// The first two maps are those of one character, and the others those of another one.
+    fn of_two() -> Vec<Run> {
+        [map(2, 6), map(7, 11), map(15, 19), map(20, 24), map(26, 30)]
+            .into_iter()
+            .zip([0, 0, 1, 1, 1])
+            .map(|(run, who)| Run { who: Some(who), ..run })
+            .collect()
+    }
+
+    #[test]
+    fn a_character_of_nearly_the_same_level_is_not_compared_when_the_log_knows_it() {
+        // The first one is at 92.9, and the other one at 93.4 after two maps, which is not too much for them.
+        let looks = [look(12, 92.9), look(25, 93.4)];
+        assert!(of(&looks, &[map(15, 19), map(20, 24)], false).is_some(), "without the log nothing tells them apart");
+        for levels in [
+            &[(-90, 92, 0), (-50, 93, 1)][..], // both have got their level in the last days
+            &[(-50, 93, 1)],                   // or only the one that is played now
+            &[(-90, 92, 0)],                   // or only the one before it
+            &[(-90, 92, 0), (17, 93, 1)],      // or the other one has just got it
+            &[(28, 94, 1), (-90, 92, 0)],      // or much later
+            &[(-90, 91, 0), (-80, 92, 0), (-50, 93, 1)],
+        ] {
+            assert_eq!(Gain::of(&looks, &with_levels(&of_two(), levels)), None, "{levels:?}");
+        }
+        // One and the same has got a new level in between, and the log may know nothing older.
+        for levels in [&[(17, 93, 1)][..], &[(-90, 92, 1), (17, 93, 1)]] {
+            assert_eq!(Gain::of(&looks, &with_levels(&of_two(), levels)).map(|gain| gain.maps), Some(2), "{levels:?}");
+        }
+        // Then it is compared with itself.
+        let looks = [look(12, 92.9), look(14, 93.4), look(25, 93.5)];
+        let played = with_levels(&of_two(), &[(-90, 92, 0), (-50, 93, 1)]);
+        assert_eq!(Gain::of(&looks, &played).map(|gain| (gain.from.at, gain.maps)), Some((14 * MINUTE, 2)));
+        assert_eq!(Gain::since(&looks, &played, 0).map(|gain| (gain.from.at, gain.maps)), Some((14 * MINUTE, 2)));
+    }
+
+    #[test]
+    fn of_two_characters_with_the_same_level_the_one_that_was_played_is_looked_at() {
+        let played = with_levels(&of_two(), &[(-90, 93, 0), (-50, 93, 1)]);
+        assert_eq!(Gain::of(&[look(12, 93.1), look(25, 93.4)], &played), None);
+        assert_eq!(Gain::of(&[look(5, 93.0), look(12, 93.1)], &played).map(|gain| gain.maps), Some(2));
+    }
+
+    #[test]
+    fn a_session_does_not_begin_with_a_look_at_another_character() {
+        // Nobody has got a level, or the game is not in English. Nothing was played between the second look and the third.
+        let (runs, looks) = (
+            of_two().into_iter().map(|run| Run { who: None, ..run }).collect::<Vec<_>>(),
+            [look(1, 92.8), look(12, 92.9), look(13, 93.4), look(31, 93.5)],
+        );
+        let gain = Gain::since(&looks, &played(&runs, false), 0).unwrap();
+        assert!((gain.from.at, gain.maps) == (13 * MINUTE, 3) && close(gain.levels(), 0.1), "{gain:?}");
+        // It is the same when the other one has more.
+        let looks = [look(1, 93.6), look(12, 93.7), look(13, 93.4), look(31, 93.5)];
+        assert_eq!(Gain::since(&looks, &played(&runs, false), 0).map(|gain| gain.from.at), Some(13 * MINUTE));
+        // One that has nothing to begin with has no gain.
+        assert_eq!(Gain::since(&looks[..3], &played(&runs, false), 0), None);
+    }
+
+    #[test]
+    fn who_has_not_died_has_not_lost_anything() {
+        let (runs, looks) = ([map(2, 6)], [look(0, 93.6), look(7, 93.4)]);
+        assert_eq!(of(&looks, &runs, false), None, "this is another character");
+        let silent = Played { tells_deaths: false, ..played(&runs, false) };
+        assert!(Gain::of(&looks, &silent).unwrap().points() < 0, "nobody knows whether the player has died");
     }
 
     #[test]

@@ -57,6 +57,10 @@ struct Script {
     /// What the player sells, and how many of them no search shows: the last ones.
     wares: Vec<Offer>,
     hidden: usize,
+    /// The searches do not even tell that they have not shown everything.
+    hides_silently: bool,
+    /// What is sent instead of the pages with what the player sells.
+    page_errors: VecDeque<TradeError>,
     /// What was exchanged in the last hours, the newest first, and which of them were asked for.
     goods: Vec<Result<Goods, TradeError>>,
     hours: Vec<i64>,
@@ -86,7 +90,8 @@ impl Market for Script {
             let kind = filters["type_filters"]["filters"]["category"]["option"].as_str();
             let all: Vec<String> = self.wares.iter().filter(|_| kind == Some("map.waystone")).map(|offer| offer.id.clone()).collect();
             let ids = all[..all.len().saturating_sub(self.hidden)].to_vec();
-            return call(Ok(SearchResult { id: "shop".into(), ids, total: all.len() as u64 }));
+            let total = if self.hides_silently { ids.len() } else { all.len() } as u64;
+            return call(Ok(SearchResult { id: "shop".into(), ids, total }));
         }
         let found = self.found.unwrap_or(5);
         call(match self.errors.pop_front() {
@@ -110,6 +115,9 @@ impl Market for Script {
     }
     fn offers(&mut self, _: &str, ids: &[String]) -> Result<Call<Vec<Offer>>, Instant> {
         assert!(ids.len() <= 10);
+        if let Some(error) = self.page_errors.pop_front() {
+            return call(Err(error));
+        }
         call(Ok(self.wares.iter().filter(|offer| ids.contains(&offer.id)).cloned().collect()))
     }
     fn rates(&mut self, _: &str) -> Call<Rates> {

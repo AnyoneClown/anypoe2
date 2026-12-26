@@ -78,11 +78,21 @@ pub(super) struct Condition {
     /// What was sent before this moment tells nothing new: requests that are on their way together fail
     /// together, and that is one failure.
     since: Instant,
+    /// When it has stopped answering, if it has not answered since then. A refusal is an answer.
+    pub(super) silent_since: Option<Instant>,
+    /// It has worked at some time, so it is not simply a dead proxy.
+    pub(super) has_worked: bool,
+}
+
+/// Whether something has begun to fail when the other did, or later: not every address is used all the time.
+pub(super) fn is_together(since: Instant, other: Instant) -> bool {
+    since + Duration::from_secs(120) >= other
 }
 
 impl Condition {
     pub(super) fn new(health: Health) -> Self {
-        Self { health, failures: 0, since: Instant::now() }
+        let has_worked = health == Health::Works;
+        Self { health, failures: 0, since: Instant::now(), silent_since: None, has_worked }
     }
 
     /// Not used before its first check, which is due at once.
@@ -107,6 +117,29 @@ impl Condition {
             self.since = Instant::now();
             self.health = Health::Down { until: self.since + pause(pauses, self.failures), why: why.to_string() };
             self.failures += 1;
+            let is_silent = matches!(error, TradeError::Temporary(_));
+            self.silent_since = is_silent.then_some(self.silent_since.unwrap_or(self.since));
+        }
+    }
+
+    /// Whether it is left alone because it does not answer.
+    pub(super) fn is_silent(&self) -> bool {
+        matches!(self.health, Health::Down { .. }) && self.silent_since.is_some()
+    }
+
+    /// Another address was silent since then, and what was sent from it at the moment `back` was answered. So it was the
+    /// connection of the player, and this address may be all right too. But one that was silent long before that keeps
+    /// its pause, and so does one that was silent even afterwards: some proxies are simply dead.
+    pub(super) fn look_again(&mut self, silent_since: Instant, back: Instant) {
+        if self.since < back && self.silent_since.is_some_and(|since| is_together(since, silent_since)) {
+            self.check_until(Instant::now());
+        }
+    }
+
+    /// If it does not work, it is checked at this moment or sooner.
+    pub(super) fn check_until(&mut self, at: Instant) {
+        if let Health::Down { until, .. } = &mut self.health {
+            *until = (*until).min(at);
         }
     }
 }
@@ -118,7 +151,7 @@ pub(super) struct Route {
     pub(super) source: String,
     pub(super) name: String,
     gates: [RateGate; 2],
-    /// How often it has started to send something and has not finished.
+    /// How often something without a limit could not be read from it, although it may do for a search.
     pub(super) cut_off: usize,
     pub(super) condition: Condition,
 }
@@ -169,13 +202,18 @@ impl Route {
         self.condition.fails(self.address.is_own(), sent, error);
     }
 
-    /// A check has ended, unless there is no need for it any more.
-    pub(super) fn hear_check(&mut self, sent: Instant, answer: Result<(), TradeError>) {
-        if self.condition.health == Health::Checking {
-            self.condition.health = Health::Works;
-            if let Err(error) = answer {
-                self.fails(sent, &error);
-            }
+    /// A check has ended, unless there is no need for it any more. If the address was silent and works again, this
+    /// returns since when it was silent.
+    pub(super) fn hear_check(&mut self, sent: Instant, answer: Result<(), TradeError>) -> Option<Instant> {
+        if self.condition.health != Health::Checking {
+            return None;
         }
+        self.condition.health = Health::Works;
+        if let Err(error) = answer {
+            self.fails(sent, &error);
+            return None;
+        }
+        self.condition.has_worked = true;
+        self.condition.silent_since.take()
     }
 }

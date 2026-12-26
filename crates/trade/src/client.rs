@@ -5,7 +5,7 @@ use super::offers::{parse_offers, Offer};
 use super::{items, parse_listings, unix_now, Call, Goods, Listing, LoadIcons, Market, Rates, SearchResult, TradeError};
 use net::{encode, judge, reason, receive, Check, Connection, Kind, Network, Response, Routes, Server};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const SITE: &str = "https://www.pathofexile.com";
@@ -26,11 +26,21 @@ const PUBLISHED: i64 = 2 * 3600;
 
 /// What was exchanged in a league during the hour that began at this time.
 type Hour = (String, i64, Rates, Arc<Goods>);
+type LoadedHour = Result<(Rates, Arc<Goods>), TradeError>;
+/// Where an hour that is being loaded will be.
+type Place = Arc<Mutex<Option<LoadedHour>>>;
+
+#[derive(Default)]
+struct Hours {
+    known: Vec<Hour>,
+    /// Those that are being loaded now. Whoever loads one holds its lock, and leaves the answer there for the others.
+    loading: Vec<(String, i64, Place)>,
+}
 
 #[derive(Default)]
 pub struct TradeClient {
     routes: Routes,
-    hours: Arc<Mutex<Vec<Hour>>>,
+    hours: Arc<Mutex<Hours>>,
     pictures: Arc<Paths>,
 }
 
@@ -55,12 +65,7 @@ impl Market for TradeClient {
                 let request = address.agent.post(&url).config().timeout_global(Some(LONGEST_ANSWER)).build();
                 request.header("Content-Type", "application/json").header("Accept", "application/json").send(&body)
             })?;
-            let json = parse_json(&answer)?;
-            Ok(SearchResult {
-                id: json["id"].as_str().unwrap_or_default().to_string(),
-                ids: items(&json["result"]).filter_map(|v| v.as_str().map(str::to_string)).collect(),
-                total: json["total"].as_u64().unwrap_or(0),
-            })
+            parse_search(&answer)
         }))
     }
 
@@ -127,24 +132,53 @@ impl TradeClient {
                 let request = address.agent.get(&url).config().timeout_global(Some(LONGEST_ANSWER)).build();
                 request.header("Accept", "application/json").call()
             })?;
-            Ok(read(&parse_json(&answer)?))
+            Ok(read(&parse_page(&answer)?))
         }))
     }
 }
 
-fn load_hour(routes: &Routes, hours: &Mutex<Vec<Hour>>, league: &str, hour: i64) -> Result<(Rates, Arc<Goods>), TradeError> {
-    let hours = || hours.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((.., rates, goods)) = hours().iter().find(|known| (known.0.as_str(), known.1) == (league, hour)) {
-        return Ok((*rates, goods.clone()));
+fn load_hour(routes: &Routes, hours: &Mutex<Hours>, league: &str, hour: i64) -> LoadedHour {
+    load_once(hours, league, hour, &|| {
+        let url = format!("{CURRENCY_EXCHANGE}/{hour}");
+        let body = routes.read(Server::Other, &|address| address.agent.get(&url).call())?;
+        // The others may be all right, so this is not a failure of the connection.
+        let (rates, goods) =
+            Rates::parse(&body, league).map_err(|_| TradeError::Rejected("the exchange has sent an unreadable hour".into()))?;
+        Ok((rates, Arc::new(goods)))
+    })
+}
+
+/// The rates and the goods often need the same hour at the same time. Then one of them loads it, and the other waits.
+fn load_once(hours: &Mutex<Hours>, league: &str, hour: i64, load: &dyn Fn() -> LoadedHour) -> LoadedHour {
+    let answer = {
+        let mut hours = lock(hours);
+        if let Some((.., rates, goods)) = hours.known.iter().find(|known| (known.0.as_str(), known.1) == (league, hour)) {
+            return Ok((*rates, goods.clone()));
+        }
+        let loading = hours.loading.iter().find(|loading| (loading.0.as_str(), loading.1) == (league, hour));
+        loading.map(|loading| loading.2.clone()).unwrap_or_else(|| {
+            let answer = Place::default();
+            hours.loading.push((league.into(), hour, answer.clone()));
+            answer
+        })
+    };
+    let mut place = lock(&answer);
+    // If there is none although somebody has held the lock, a mistake in this program has ended that.
+    if let Some(loaded) = &*place {
+        return loaded.clone();
     }
-    let url = format!("{CURRENCY_EXCHANGE}/{hour}");
-    let body = routes.read(Server::Other, &|address| address.agent.get(&url).call())?;
-    // The others may be all right, so this is not a failure of the connection.
-    let (rates, goods) =
-        Rates::parse(&body, league).map_err(|_| TradeError::Rejected("the exchange has sent an unreadable hour".into()))?;
-    let goods = Arc::new(goods);
-    keep_hour(&mut hours(), (league.into(), hour, rates, goods.clone()), unix_now());
-    Ok((rates, goods))
+    let loaded = load();
+    *place = Some(loaded.clone());
+    let mut hours = lock(hours);
+    hours.loading.retain(|loading| !Arc::ptr_eq(&loading.2, &answer));
+    if let Ok((rates, goods)) = &loaded {
+        keep_hour(&mut hours.known, (league.into(), hour, *rates, goods.clone()), unix_now());
+    }
+    loaded
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn keep_hour(hours: &mut Vec<Hour>, hour: Hour, now: i64) {
@@ -158,7 +192,7 @@ fn keep_hour(hours: &mut Vec<Hour>, hour: Hour, now: i64) {
     hours.push(hour);
 }
 
-fn load_rates(load: &dyn Fn(i64) -> Result<(Rates, Arc<Goods>), TradeError>) -> Result<Rates, TradeError> {
+fn load_rates(load: &dyn Fn(i64) -> LoadedHour) -> Result<Rates, TradeError> {
     let hour = unix_now() / 3600 * 3600;
     let mut found: Option<Rates> = None;
     let mut error = TradeError::Temporary("no currency rates".into());
@@ -206,6 +240,20 @@ fn parse_json(text: &str) -> Result<Value, TradeError> {
     serde_json::from_str(text).map_err(|_| unreadable())
 }
 
+/// An answer without a list tells nothing. That must not look like a search that has found nothing.
+fn parse_page(text: &str) -> Result<Value, TradeError> {
+    parse_json(text).and_then(|json| if json["result"].is_array() { Ok(json) } else { Err(unreadable()) })
+}
+
+fn parse_search(text: &str) -> Result<SearchResult, TradeError> {
+    let json = parse_page(text)?;
+    Ok(SearchResult {
+        id: json["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(unreadable)?.to_string(),
+        ids: items(&json["result"]).filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        total: json["total"].as_u64().unwrap_or(0),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +267,58 @@ mod tests {
         assert_eq!((answer(200, "{}"), answer(503, "Down for maintenance"), answer(429, "")), (Ok(()), Ok(()), Ok(())));
         assert!(matches!(answer(403, "Just a moment..."), Err(TradeError::Refused(_))));
         assert!(matches!(answer(200, "<html>Sign in to the hotel network"), Err(TradeError::Temporary(_))));
+    }
+
+    #[test]
+    fn an_answer_without_a_list_is_not_one_that_has_found_nothing() {
+        let search = |text| parse_search(text).map(|found| (found.id, found.ids, found.total));
+        assert_eq!(search(r#"{"id":"x","complexity":4,"result":[],"total":0}"#), Ok(("x".into(), Vec::new(), 0)));
+        assert_eq!(search(r#"{"id":"x","result":["a","b"],"total":7}"#), Ok(("x".into(), vec!["a".into(), "b".into()], 7)));
+        for text in ["{}", "[]", "null", r#"{"id":"x"}"#, r#"{"id":"x","result":null,"total":0}"#, r#"{"result":[],"total":0}"#] {
+            assert_eq!(search(text), Err(unreadable()), "{text}");
+        }
+        // Trade sends nothing in the place of a listing that does not exist any more.
+        assert!(parse_page(r#"{"result":[null]}"#).is_ok_and(|page| parse_offers(&page).is_empty()));
+        assert_eq!(parse_page(r#"{"error":{"code":1,"message":"Resource not found"}}"#), Err(unreadable()));
+    }
+
+    /// How many hours are being loaded, and how many are kept.
+    fn counts(hours: &Mutex<Hours>) -> (usize, usize) {
+        let hours = lock(hours);
+        (hours.loading.len(), hours.known.len())
+    }
+
+    #[test]
+    fn an_hour_is_not_loaded_twice_at_the_same_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (hours, loads) = (Mutex::<Hours>::default(), AtomicUsize::new(0));
+        // Even one that nobody keeps, or that has failed, is good for whoever has waited for it.
+        for answer in [Ok((Rates::default(), Arc::default())), Err(unreadable())] {
+            loads.store(0, Ordering::Relaxed);
+            let hour = unix_now() / 3600 * 3600 - 3600;
+            let load = || {
+                loads.fetch_add(1, Ordering::Relaxed);
+                // Until the other one waits too, or has not waited at all.
+                while loads.load(Ordering::Relaxed) == 1 && Arc::strong_count(&lock(&hours).loading[0].2) < 3 {
+                    std::thread::yield_now();
+                }
+                answer.clone()
+            };
+            let get = || load_once(&hours, "L", hour, &load).map(|(_, goods)| goods.is_empty());
+            let answers = std::thread::scope(|scope| [(); 2].map(|_| scope.spawn(get)).map(|thread| thread.join().unwrap()));
+            let expected = answer.clone().map(|_| true);
+            assert_eq!((answers, loads.load(Ordering::Relaxed)), ([expected.clone(), expected], 1));
+            assert_eq!(counts(&hours), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_mistake_while_an_hour_is_loaded_does_not_stop_the_next_one() {
+        let hours = Mutex::<Hours>::default();
+        let mistake = || load_once(&hours, "L", 0, &|| panic!("on purpose"));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(mistake)).is_err());
+        assert!(load_once(&hours, "L", 0, &|| Ok(Default::default())).is_ok());
+        assert_eq!(counts(&hours), (0, 1));
     }
 
     /// In a quiet league most hours are empty, and each of them is several megabytes.

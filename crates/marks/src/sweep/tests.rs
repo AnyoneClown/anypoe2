@@ -1,6 +1,8 @@
 //! A made-up game answers here, and a made-up hand moves the cursor over its inventory.
 
 use super::*;
+use crate::answers::Answer;
+use crate::copying::{Copying, Outcome};
 use crate::layout::Container;
 use crate::testing::{of, waystone, FULL_HD};
 use settings::StashTab;
@@ -91,7 +93,7 @@ fn go(game: Game, speed: f32, item_in: impl Fn((i32, i32)) -> Option<Item>) -> (
                 presses.push(ms);
                 (count, busy) = (count + 1, ms + 15);
             }
-            Step::Wait => {}
+            Step::Wait | Step::Listen => {}
             Step::End => return (count, put),
         }
     }
@@ -199,11 +201,89 @@ fn the_last_answer_is_waited_for_after_the_release() {
     assert_eq!(play.answer(230, next, Item::Known(waystone(1))), Some(next));
     assert_eq!(play.step(230, next), Step::End);
 
-    // Nothing lies there, so nobody waits for long.
+    // Nothing lies there, so the player gets the clipboard back soon.
     let mut play = Play::new();
     assert_eq!((play.step(170, next), play.step(200, next)), (Step::Wait, Step::Press));
     play.sweep.release();
-    assert_eq!((play.step(259, next), play.step(260, next)), (Step::Wait, Step::End));
+    assert_eq!((play.step(259, next), play.step(260, next)), (Step::Wait, Step::Listen));
+    assert_eq!((play.step(699, next), play.step(700, next)), (Step::Listen, Step::End));
+}
+
+#[test]
+fn a_busy_game_may_answer_the_last_press_after_the_release() {
+    let next = at(1.2, 0);
+    let released = || {
+        let mut play = Play::new();
+        assert_eq!((play.step(170, next), play.step(200, next)), (Step::Wait, Step::Press));
+        play.sweep.release();
+        assert_eq!(play.step(300, next), Step::Listen);
+        play
+    };
+    let mut play = released();
+    assert!(play.sweep.is_waiting());
+    assert_eq!(play.answer(450, next, Item::Known(waystone(1))), Some(next));
+    assert_eq!(play.step(450, next), Step::End);
+
+    // The cursor has gone on, so nobody knows what this is about.
+    let (mut play, later) = (released(), at(2.5, 0));
+    assert_eq!(play.step(400, later), Step::Listen);
+    assert_eq!(play.answer(450, later, Item::Known(waystone(1))), None);
+    assert_eq!(play.step(450, later), Step::End);
+}
+
+#[test]
+fn the_next_press_does_not_get_the_answer_to_the_last_one() {
+    let (mut play, empty, next) = (Play::new(), at(1.2, 0), at(5.5, 0));
+    assert_eq!((play.step(170, empty), play.step(200, empty)), (Step::Wait, Step::Press));
+    play.sweep.release();
+    assert_eq!(play.step(300, empty), Step::Listen);
+    let time = |ms: u64| play.start + Duration::from_millis(ms);
+    let answer = |number, id, ms| Answer { number, item: Item::Known(waystone(id)), at: time(ms) };
+    // The hotkey is pressed again while the answer to the last press may still come.
+    let pressed = || {
+        let mut copying = Copying::default();
+        let (point, at) = play.sweep.unanswered().unwrap();
+        copying.press(point, at);
+        copying.press(next, time(500));
+        copying
+    };
+    // The game was busy and answers both.
+    let mut copying = pressed();
+    copying.answer(answer(1, 1, 510));
+    assert!(copying.is_waiting());
+    copying.answer(answer(2, 2, 520));
+    assert_eq!(copying.finish().unwrap().last, (next, Outcome::Unclear));
+    // Nothing lay under the last press, so there is only one answer.
+    let mut copying = pressed();
+    copying.answer(answer(1, 2, 515));
+    assert_eq!(copying.patience(), Duration::from_millis(250));
+    let copied = copying.finish().unwrap();
+    assert_eq!((copied.earlier.len(), copied.last), (0, (next, Outcome::Item(Item::Known(waystone(2))))));
+
+    // The first press is not told twice: whoever has made it waits for its answer.
+    let mut sweep = Sweep::begin(empty, play.start);
+    sweep.release();
+    assert_eq!((sweep.is_waiting(), sweep.unanswered()), (true, None));
+    assert_eq!(sweep.step(empty, true, time(60), &play.cells), Step::End);
+}
+
+#[test]
+fn a_hold_that_begins_over_the_panel_goes_on_over_the_items() {
+    let (start, cells) = (Instant::now(), cells());
+    let time = |ms: u64| start + Duration::from_millis(ms);
+    let (panel, first, item) = ((900, 700), at(0.8, 0), Item::Known(waystone(0)));
+    let mut sweep = Sweep::beside(panel, start);
+    assert!(!sweep.is_waiting(), "nothing was pressed, so what comes to the clipboard is none of our business");
+    assert_eq!((sweep.step(panel, false, time(170), &cells), sweep.step(first, true, time(200), &cells)), (Step::Wait, Step::Wait));
+    // The game has not told anything yet, so the first item is asked twice to be sure.
+    assert_eq!(sweep.step(first, true, time(216), &cells), Step::Press);
+    assert_eq!(sweep.answer(item, first, time(230), &cells), None);
+    assert_eq!(sweep.step(first, true, time(230), &cells), Step::Press);
+    assert_eq!(sweep.answer(item, first, time(245), &cells), Some(first));
+
+    let mut sweep = Sweep::beside(panel, start);
+    sweep.release();
+    assert_eq!(sweep.step(panel, false, time(16), &cells), Step::End);
 }
 
 #[test]

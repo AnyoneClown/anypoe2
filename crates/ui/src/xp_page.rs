@@ -21,11 +21,11 @@ pub(super) struct XpPage;
 
 impl XpPage {
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, _: &mut [Action]) -> Rect {
+    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
         let bottom = egui::TopBottomPanel::bottom("xp").frame(chrome).show_separator_line(false);
-        let line = bottom.show(context, |ui| footer(ui, state)).inner;
+        let line = bottom.show(context, |ui| footer(ui, state, actions)).inner;
         let (maps, now) = (&state.maps, state.maps.now());
         egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
             ScrollArea::vertical().id_salt("xp").auto_shrink([false; 2]).show(ui, |ui| {
@@ -44,7 +44,7 @@ impl XpPage {
 }
 
 /// What this session has brought, unless there is something to say.
-fn footer(ui: &mut Ui, state: &State) -> Rect {
+fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
     let t = theme();
     let gained = |maps: &Maps| {
         let from = maps.session().iter().map(|run| run.started).min()?;
@@ -55,7 +55,7 @@ fn footer(ui: &mut Ui, state: &State) -> Rect {
     };
     one_line(ui, Layout::left_to_right(Align::Center), |ui| {
         if let Some(line) = said(state).or_else(|| problem(state)) {
-            line.show(ui, state);
+            line.show_with_link(ui, state, actions);
         } else {
             note(ui, gained(&state.maps).unwrap_or_else(|| "The levels come from the log of the game".into()), t.dim);
         }
@@ -124,9 +124,12 @@ fn hero(ui: &mut Ui, road: Option<&Road>, hotkey: &str, now: i64) {
     let played = plural(road.maps, "map");
     if let Some(ahead) = &road.ahead {
         headline(&format!("≈ {}", plural(ahead.maps as usize, "map")), &format!("to level {}", road.level + 1));
-        // There is no room for all of it beside the deaths.
-        let per_hour = if road.deaths_since > 0 { String::new() } else { format!(", {} an hour", percent(ahead.per_hour)) };
-        left(first, &format!("{}, {} a map{per_hour}", span(ahead.seconds), percent(ahead.per_map)), t.dim);
+        let words = format!("{} with breaks, {} a map", span(ahead.seconds), percent(ahead.per_map));
+        let all = format!("{words}, {} an hour", percent(ahead.per_hour));
+        // There is no room for all of it beside the deaths, nor sometimes beside the longest time since the look.
+        let width = |text: &str| p.layout_no_wrap(text.into(), regular(13.0), t.dim).size().x;
+        let fits = road.deaths_since == 0 && width(&all) + 14.0 + width("seen 59 min ago") <= inside.width();
+        left(first, if fits { &all } else { &words }, t.dim);
         row_of_blocks(ui, blocks, road.maps, ahead.maps as usize, t.accent);
     } else {
         let beside = if is_last { "on the last level" } else { &format!("on level {} so far", road.level) };
@@ -141,7 +144,7 @@ fn hero(ui: &mut Ui, road: Option<&Road>, hotkey: &str, now: i64) {
     let on = if road.is_whole { "on" } else { "seen on" };
     let words = match (road.look, road.ahead) {
         _ if is_last => String::new(),
-        (_, Some(_)) => format!("{played} {on} level {}, {}", road.level, span(road.seconds)),
+        (_, Some(_)) => format!("{played} {on} level {}, {} in maps", road.level, span(road.seconds)),
         (None, _) => format!("One look tells how many are left to level {}", road.level + 1),
         _ => "After a few more maps another look tells how many are left".into(),
     };
@@ -203,7 +206,7 @@ fn before(ui: &mut Ui, levels: &[Took]) {
     let p = ui.painter();
     let y = rect.top() + 10.0;
     p.text(pos2(rect.left() + INSIDE, y), Align2::LEFT_CENTER, "What every level took", semibold(14.5), t.text);
-    p.text(pos2(rect.right() - INSIDE, y), Align2::RIGHT_CENTER, "one block is one map", regular(12.5), t.faint);
+    p.text(pos2(rect.right() - INSIDE, y), Align2::RIGHT_CENTER, "time in maps, one block is one map", regular(12.5), t.faint);
     for took in levels {
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
         if !ui.is_rect_visible(rect) {

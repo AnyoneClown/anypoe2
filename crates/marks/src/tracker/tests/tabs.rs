@@ -1,6 +1,7 @@
 //! Waystones and tablets in different tabs, and where the prices go when the settings are corrected.
 
 use super::*;
+use crate::layout::Spot;
 use crate::testing::layout;
 use crate::Tabs;
 use settings::Settings;
@@ -16,6 +17,7 @@ fn prices_move_when_the_kind_of_the_tab_is_corrected() {
     // They were put with the wrong setting. The last place has no cell in it at all.
     let wrong = layout(FULL_HD, StashTab::Waystones, false).0;
     let mut marks = Marks::default();
+    marks.follow_game(FULL_HD);
     for (id, cell) in [(1, (2, 6)), (2, (7, 9))] {
         let (x, y) = point(cell);
         let Target::Cell(container, cell) = wrong.target(x, y) else { panic!("{cell:?}") };
@@ -33,10 +35,34 @@ fn prices_move_when_the_kind_of_the_tab_is_corrected() {
 }
 
 #[test]
+fn prices_find_their_cells_after_the_game_has_moved_too() {
+    let tabs = |kind| Tabs { waystones: Tab::new(kind, false), tablets: Tab::new(kind, false), shop: false };
+    let (wrong, right) = (tabs(StashTab::Waystones), tabs(StashTab::Normal));
+    let cells = [(2, 6), (5, 7), (9, 8)];
+    for (left, top, width, height) in
+        [(0, 0, 1920, 1080), (-1920, 40, 1920, 1080), (200, 100, 1600, 900), (0, 0, 3440, 1440), (0, 0, 5120, 1440)]
+    {
+        let game = Area { left, top, width, height };
+        let mut marks = Marks::default();
+        for (id, cell) in (1..).zip(cells) {
+            let point = middle(right.waystones, cell);
+            assert_eq!(marks.put_at(FULL_HD, &wrong, point, Item::Known(waystone(id))), Placed::Over);
+        }
+        marks.follow_game(game);
+        marks.change_tabs(wrong, right, |tab| Some(Layout::of(game, tab)));
+        for (id, cell) in (1..).zip(cells) {
+            assert!(marks.shows(game, middle_in(game, right.waystones, cell), id), "{cell:?} {game:?}");
+        }
+        assert_eq!(seen(&marks).1, (1..).zip(cells).collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn the_last_of_two_prices_stays_when_their_cells_become_one() {
     let tabs = |kind| Tabs { waystones: Tab::new(kind, false), tablets: Tab::new(StashTab::Off, false), shop: false };
     let quad = layout(FULL_HD, StashTab::Quad, false).0;
     let mut marks = Marks::default();
+    marks.follow_game(FULL_HD);
     // The second waystone has replaced the first one, but the cursor was over another part of it.
     for (id, (x, y)) in [(1, (25, 140)), (2, (60, 140)), (3, (90, 140))] {
         let Target::Cell(container, cell) = quad.target(x, y) else { panic!("{id}") };
@@ -81,7 +107,7 @@ fn waystones_and_tablets_may_lie_in_different_tabs() {
     // Both kinds are found to lie in one tab, and then again in two.
     let one = Tabs { tablets: tabs.waystones, ..tabs };
     let find = |tab| Some(Layout::of(FULL_HD, tab));
-    marks.board.marks.iter_mut().for_each(|m| m.point = (100, 400));
+    marks.board.marks.iter_mut().for_each(|m| m.spot = Spot { point: (100, 400), game: FULL_HD });
     marks.change_tabs(tabs, one, find);
     assert_eq!((marks.board.marks.len(), marks.board.pages.clone()), (2, vec![tabs.waystones; 2]));
     marks.change_tabs(one, tabs, find);
@@ -132,6 +158,7 @@ fn every_price_follows_the_tab_of_its_own_kind() {
     let find = |tab| Some(layout(tab));
     let priced = |items: &[(Known, Cell)]| {
         let mut marks = Marks::default();
+        marks.follow_game(FULL_HD);
         marks.open_tab(normal);
         for (item, cell) in items {
             let layout = layout(normal);

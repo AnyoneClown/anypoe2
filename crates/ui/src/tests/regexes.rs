@@ -143,6 +143,40 @@ fn a_regex_is_changed_and_deleted_in_its_form() {
 }
 
 #[test]
+fn a_deleted_regex_comes_back_to_its_place() {
+    let mut screen = screen_with(&[("Safe", SAFE), ("", HIGH), ("Third", "tier 16")]);
+    let all = saved(&screen);
+    for (title, said) in [("Safe", "Deleted Safe"), ("with tier 1[56]", "Deleted the regex")] {
+        edit(&mut screen, title);
+        screen.click("Delete");
+        assert!(saved(&screen).len() == 2 && screen.sees(said) && !screen.sees(title));
+        screen.click("Undo");
+        assert!(!screen.sees("Undo") && !screen.sees(said));
+        assert_eq!(saved(&screen), all);
+    }
+    // It has been pasted again in the meantime, and nobody needs it twice.
+    edit(&mut screen, "Safe");
+    screen.click("Delete");
+    screen.on_the_clipboard(SAFE);
+    screen.click("Paste a new one");
+    screen.click("Save");
+    screen.click("Undo");
+    assert_eq!(saved(&screen).iter().filter(|(_, text)| text == SAFE).count(), 1);
+    // Another page tells it too, and there is enough time for a second thought, but not for ever.
+    edit(&mut screen, "Third");
+    screen.click("Delete");
+    screen.click("Prices");
+    screen.click("Undo");
+    screen.click("Regex");
+    assert!(screen.sees("Third"));
+    edit(&mut screen, "Third");
+    screen.click("Delete");
+    screen.state().removal.as_mut().unwrap().at = Instant::now().checked_sub(UNDO_TIME).unwrap();
+    screen.wait();
+    assert!(!screen.sees("Undo") && screen.state().take_regex().is_none());
+}
+
+#[test]
 fn a_form_that_is_left_changes_nothing() {
     let mut screen = screen_with(&[("Safe", SAFE)]);
     for leave in ["Cancel", "Escape"] {

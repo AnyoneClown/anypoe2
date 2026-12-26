@@ -24,7 +24,7 @@ mod window;
 mod xp;
 
 use super::*;
-use app::Status;
+use app::{Status, Trouble};
 use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
 use item::Measure;
 use pricing::testing::{found, priced};

@@ -76,11 +76,51 @@ fn a_failure_to_write_is_told_without_another_change() {
         let _ = told.send(());
     });
     screen.app.change_settings(|s| s.undercut = 7);
-    while !screen.sees("The settings could not be saved: permission denied") {
+    while !screen.sees("The settings could not be saved") {
         heard.recv_timeout(Duration::from_secs(5)).expect("the panel is not drawn again");
         screen.frame(Vec::new());
     }
     assert_eq!(screen.state().settings.undercut, 7);
+    screen.hover(screen.find("The settings could not be saved"));
+    assert!(screen.sees("The settings could not be saved: permission denied"), "why it is so stands in the hint");
+}
+
+#[test]
+fn what_is_lost_at_the_end_is_told_unless_the_player_knows_it() {
+    let unsaved = |screen: &mut Screen| {
+        close(screen);
+        screen.app.shared.unsaved.get().cloned()
+    };
+    let refuse = |_: &str| Err(std::io::ErrorKind::PermissionDenied.into());
+    // Windows closes the panel, and nobody has asked anything.
+    let mut screen = Screen::with_stones(Settings::default());
+    let _file = disk(&screen, Duration::ZERO, usize::MAX);
+    screen.app.shared.save_list_with(refuse);
+    screen.state().settings.undercut = 7;
+    let wanted = "The last settings could not be saved: permission denied\n\nThe list could not be saved: permission denied";
+    assert_eq!(unsaved(&mut screen).as_deref(), Some(wanted));
+    // An empty list is no loss, and settings that have not changed are none either.
+    let mut screen = Screen::new(Settings::default());
+    let _file = disk(&screen, Duration::ZERO, usize::MAX);
+    screen.app.shared.save_list_with(refuse);
+    assert_eq!(unsaved(&mut screen), None);
+
+    let cross = egui::pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
+    for (has_items, question) in [
+        (false, "The settings cannot be saved. Click again to lose the changes"),
+        (true, "Nothing can be saved. Click again to lose 3 waystones"),
+    ] {
+        let mut screen = if has_items { Screen::with_stones(Settings::default()) } else { Screen::new(Settings::default()) };
+        let _file = disk(&screen, Duration::ZERO, usize::MAX);
+        screen.app.shared.save_list_with(refuse);
+        screen.state().settings.undercut = 7;
+        screen.click_at(cross);
+        assert!(!screen.is_closed && screen.sees(question), "{:?}", screen.texts);
+        screen.wait();
+        screen.click_at(cross);
+        assert!(screen.is_closed);
+        assert_eq!(unsaved(&mut screen), None, "the player has clicked again");
+    }
 }
 
 /// The settings are open when the program is closed: what is on that page and not saved is not wanted.

@@ -2,9 +2,14 @@
 
 #![windows_subsystem = "windows"]
 
+// Flags from elsewhere, such as RUSTFLAGS, replace those of .cargo/config.toml, and nobody who has Visual C++ would notice.
+#[cfg(all(target_env = "msvc", not(target_feature = "crt-static"), not(debug_assertions)))]
+compile_error!("This program would need VCRUNTIME140.dll, which a fresh Windows does not have: add -C target-feature=+crt-static");
+
 mod crash;
 mod icon;
 
+use app::Trouble;
 use eframe::egui;
 use icon::icon;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -43,11 +48,22 @@ fn run() -> ExitCode {
     thread::spawn(item::table::preload);
     let saved_pictures = thread::spawn(pictures::read_saved);
     let saved = Settings::load().and_then(|settings| Ok((settings, file::read(&file::beside_program(LIST)?)?)));
-    let ((settings, is_damaged), list) = match saved {
+    let ((settings, damaged), list) = match saved {
         Ok(saved) => saved,
         // Without them the program would begin with nothing, and soon write that over what is there.
         Err(error) => return fail(&format!("{error}\n\nClose the program that uses this file, and start again.")),
     };
+    let shared = app::Shared::new(settings.clone());
+    shared.save_with(Settings::save);
+    if let Some(damaged) = damaged {
+        shared.tell_damaged(Trouble::SettingsDamaged, "The settings were damaged. All of them are back to the defaults", &damaged);
+    }
+    keep_list(&shared, list);
+    if std::env::args().any(|word| word == UPDATE_FAILED) {
+        let text = concat!("The update could not be installed. This is still version ", env!("CARGO_PKG_VERSION"));
+        shared.lock().troubles.insert(Trouble::UpdateFailed, text.into());
+    }
+    let closed = shared.clone();
     let scale = settings.scale as f32 / 100.0;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -67,16 +83,6 @@ fn run() -> ExitCode {
             if let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) {
                 win::attach_panel(handle.hwnd.get(), &settings);
             }
-            let shared = app::Shared::new(settings);
-            shared.save_with(Settings::save);
-            let damaged = [is_damaged.then_some("settings.json"), keep_list(&shared, list).then_some(LIST)];
-            let damaged: Vec<&str> = damaged.into_iter().flatten().collect();
-            if std::env::args().any(|word| word == UPDATE_FAILED) {
-                shared.lock().notify("The update could not be installed");
-            }
-            if !damaged.is_empty() {
-                shared.lock().notify(format!("Damaged and kept as .damaged.json: {}", damaged.join(" and ")));
-            }
             let app = App::new(shared.clone(), &cc.egui_ctx, win::Windows);
             let _ = saved_pictures.join(); // the first frame is drawn with them
             let input = shared.clone();
@@ -91,6 +97,10 @@ fn run() -> ExitCode {
             Ok(Box::new(app))
         }),
     );
+    // The panel is gone, and this is the last chance to tell it.
+    if let Some(why) = closed.unsaved.get() {
+        win::error_box(why);
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&format!("{error}\n\nUpdating the graphics driver usually helps.")),
@@ -107,13 +117,11 @@ fn start(name: &str, part: impl FnOnce() + Send + 'static) {
     thread::Builder::new().name(name.into()).spawn(part).expect("Windows gives no more threads");
 }
 
-/// Brings back the list of the last time, and writes down this one from now on. Returns whether that one was damaged.
-fn keep_list(shared: &app::Shared, list: Option<String>) -> bool {
-    let Ok(path) = file::beside_program(LIST) else { return false };
-    let is_damaged = list.is_some_and(|text| !shared.lock().restore(&text));
-    if is_damaged {
-        file::keep_damaged(&path);
+/// Brings back the list of the last time, and writes down this one from now on.
+fn keep_list(shared: &app::Shared, list: Option<String>) {
+    let Ok(path) = file::beside_program(LIST) else { return };
+    if let Some(text) = list {
+        shared.restore_list(&text, || file::keep_damaged(&path));
     }
     shared.save_list_with(move |text| file::write(&path, text));
-    is_damaged
 }

@@ -158,6 +158,90 @@ fn after_a_complaint_requests_are_sent_one_at_a_time() {
     assert_eq!(gate.next_allowed(3701.0), Next::Now);
 }
 
+/// So many requests, and the last one is refused for ten minutes. Returns the moment when this is over.
+fn refused_after(gate: &mut RateGate, start: f64, count: usize, limits: &str, states: impl Fn(usize) -> String) -> f64 {
+    for n in 1..count {
+        ask(gate, start + n as f64, limits, &states(n));
+    }
+    let now = start + count as f64;
+    let ticket = gate.on_sent(now);
+    gate.on_response(ticket, now, limits, &states(count), Some(600));
+    now + 601.0
+}
+
+const THIRTY: &str = "30:300:1800";
+
+#[test]
+fn a_limit_that_the_server_does_not_tell_is_learned_and_slowly_forgotten() {
+    let mut gate = RateGate::default();
+    // It says that 30 are fine, and refuses the 21st.
+    let end = refused_after(&mut gate, 0.0, 21, THIRTY, |n| format!("{n}:300:0"));
+    assert_eq!(gate.next_allowed(30.0), Next::At(end));
+    let free = |gate: &RateGate, hours: f64| gate.free(end + hours * 3600.0);
+    assert_eq!([0.0, 1.0, 1.9, 4.0, 6.0, 50.0].map(|hours| free(&gate, hours)), [15, 15, 15, 19, 24, 24]);
+    // Four hours later it is too much once more.
+    let later = refused_after(&mut gate, 4.5 * 3600.0, 19, THIRTY, |n| format!("{n}:300:0"));
+    assert_eq!(gate.free(later), 14);
+    // The one for six hours stays as it is told.
+    let mut gate = RateGate::default();
+    let end = refused_after(&mut gate, 0.0, 21, "30:300:1800,600:21600:3600", |n| format!("{n}:300:0,{n}:21600:0"));
+    assert_eq!((gate.free(end), gate.room(end, 21600.0, 580 - 21).last()), (15, Some(end)));
+}
+
+#[test]
+fn a_complaint_about_a_limit_that_is_told_teaches_nothing() {
+    for states in ["30:300:600", "31:300:600"] {
+        let mut gate = RateGate::default();
+        let end = refused_after(&mut gate, 0.0, 5, THIRTY, |n| if n < 5 { format!("{n}:300:0") } else { states.into() });
+        assert_eq!(gate.free(end), 24, "others have used it up");
+    }
+}
+
+/// The program may be started again while the address is still blocked. If the server tells how much was used by then,
+/// that is worth knowing.
+#[test]
+fn the_first_request_of_all_is_not_to_blame() {
+    for (used, left) in [(1, 24), (22, 16)] {
+        let mut gate = RateGate::default();
+        let end = refused_after(&mut gate, 0.0, 1, THIRTY, |_| format!("{used}:300:600"));
+        assert_eq!(gate.free(end), left);
+    }
+}
+
+#[test]
+fn the_server_may_say_which_limit_it_complains_about() {
+    let mut gate = RateGate::default();
+    let states = |n| format!("{n}:60:{},{n}:300:0", if n < 13 { 0 } else { 600 });
+    let end = refused_after(&mut gate, 0.0, 13, "15:60:300,30:300:1800", states);
+    assert_eq!(gate.free(end), 9);
+    assert_eq!(gate.room(end, 300.0, 24).last(), Some(end), "the longer one is not to blame");
+}
+
+/// It may come because of a browser. And however little is left, whoever waits for a few searches at once gets them.
+#[test]
+fn a_complaint_takes_away_no_more_than_half_and_never_everything() {
+    let (mut gate, mut start) = (RateGate::default(), 0.0);
+    ask(&mut gate, start, THIRTY, "1:300:0");
+    for left in [12, 6, 3, 1, 1] {
+        start = refused_after(&mut gate, start + 1.0, 1, "", |_| String::new());
+        assert_eq!((gate.free(start), gate.next_allowed(start)), (left, Next::Now));
+        ask(&mut gate, start, THIRTY, "1:300:0");
+        assert!(gate.room(start, 300.0, 4).last().is_some_and(|at| at <= start + 301.0));
+    }
+    assert_eq!(gate.next_allowed(start + 1.0), Next::At(start + 301.0));
+}
+
+#[test]
+fn requests_that_are_refused_together_are_one_complaint() {
+    let mut gate = RateGate::default();
+    (1..21).for_each(|n| ask(&mut gate, n as f64, THIRTY, &format!("{n}:300:0")));
+    let together = [(); 3].map(|_| gate.on_sent(21.0));
+    for (n, ticket) in together.into_iter().enumerate() {
+        gate.on_response(ticket, 22.0, THIRTY, &format!("{}:300:0", 21 + n), Some(600));
+    }
+    assert_eq!(gate.free(700.0), 15);
+}
+
 #[test]
 fn undelivered_requests_do_not_count() {
     let mut gate = RateGate::default();

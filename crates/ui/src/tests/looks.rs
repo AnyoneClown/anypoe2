@@ -67,6 +67,40 @@ fn every_page_fits_in_every_look() {
     }
 }
 
+/// On the first start this is all there is to tell what to do.
+#[test]
+fn the_empty_page_has_room_for_everything() {
+    for compact in [false, true] {
+        for height in [540.0, 820.0, 1400.0] {
+            let mut screen = Screen::new(Settings { compact, ..Settings::default() });
+            screen.size.y = height;
+            screen.wait();
+            let place = |text: &str| screen.texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text:?} at {height}")).1;
+            let lines = [
+                "Pack Size",
+                "Nothing to price yet",
+                "One press adds one waystone, tablet or stack of currency.",
+                "Hold the hotkey and move over the items to price all of them.",
+                "price the item under the cursor",
+                "add up the prices in the inventory",
+                "show or hide this panel",
+                "Waiting for Path of Exile 2",
+                "The game has to be in Windowed Fullscreen.",
+            ];
+            let places = lines.map(place);
+            assert!(places.windows(2).all(|two| two[0].bottom() <= two[1].top()), "{height}: {places:?}");
+            // The line with the messages is above the buttons.
+            assert!(places[8].bottom() + 4.0 < place("Sort").top() - 26.0, "{height}: {places:?} {}", place("Sort"));
+            assert!(places.iter().all(|place| place.left() >= 0.0 && place.right() <= SIZE.x), "{places:?}");
+            assert!(places.iter().all(|place| place.height() > 11.0 && place.height() < 32.0), "nothing is cut or has two lines");
+        }
+    }
+    for hotkey_add in ["", "Ctrl+Shift+W", "Alt+W"] {
+        let screen = Screen::new(Settings { hotkey_add: hotkey_add.into(), ..Settings::default() });
+        assert!(!screen.texts.iter().any(|(text, _)| text.starts_with("Hold the hotkey")), "{hotkey_add:?} cannot be held");
+    }
+}
+
 /// New fonts are there only from the next pass on, so the first picture with such a name needs two of them.
 #[test]
 fn a_name_in_an_asian_language_is_readable_at_once() {

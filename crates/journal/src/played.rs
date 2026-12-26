@@ -153,12 +153,20 @@ impl Played {
         let mut known = Vec::new();
         let earlier = self.levels.iter().rev().filter(|reached| reached.at <= look.at);
         // Every character has the level it has got last.
-        let mut last = earlier.filter(|reached| {
+        let last = earlier.filter(|reached| {
             let is_last = !known.contains(&reached.who);
             known.push(reached.who);
             is_last
         });
-        last.find(|reached| reached.level == look.experience.level()).copied()
+        let same: Vec<&Reached> = last.filter(|reached| reached.level == look.experience.level()).collect();
+        if let [_, _, ..] = same[..] {
+            // More than one of them has this level, and the one that was played last is the one that is looked at.
+            let run = self.runs.iter().filter(|run| run.started <= look.at).max_by_key(|run| run.started);
+            if let Some(playing) = same.iter().find(|reached| run.is_some_and(|run| run.who == Some(reached.who))) {
+                return Some(**playing);
+            }
+        }
+        same.first().map(|reached| **reached)
     }
 
     /// Those of the last time.
@@ -283,8 +291,9 @@ pub(crate) struct Reader {
     is_near: bool,
     /// Others who were seen. Their names are never told to anybody.
     others: HashSet<String>,
-    /// Those whose deaths the last run counts. The one who was there first is seen only when they leave.
-    fallen: Vec<String>,
+    /// Who has died in which run, which is known by the moment it was entered. The one who was there first is seen only when
+    /// they leave, or even later in another map. There are no more of them than deaths in the runs.
+    fallen: Vec<(i64, String)>,
     grown: Vec<Grown>,
     /// How many times the player has logged in. In between it is always the same character.
     login: u32,
@@ -349,7 +358,7 @@ impl Reader {
                 if self.stay.counts && !self.others.contains(name) {
                     if let Some(run) = self.played.runs.last_mut() {
                         run.deaths += 1;
-                        self.fallen.push(name.into());
+                        self.fallen.push((run.started, name.into()));
                         self.note(at, Happened::Death);
                     }
                 }
@@ -427,18 +436,19 @@ impl Reader {
         self.changed = true;
     }
 
-    /// The deaths of this one were not those of the player.
+    /// The deaths of this one were not those of the player, in whichever run they were.
     fn take_back(&mut self, name: &str) {
-        let Some(run) = self.played.runs.last_mut() else { return };
-        while let Some(number) = self.fallen.iter().rposition(|fallen| fallen == name) {
-            // They are the last ones of this run, in the same order.
-            let later = self.fallen.len() - 1 - number;
+        while let Some(number) = self.fallen.iter().rposition(|(_, fallen)| fallen == name) {
+            let (started, _) = self.fallen[number];
+            // The run has the deaths in the same order, and those before this one are not needed to find it.
+            let later = self.fallen[number + 1..].iter().filter(|(run, _)| *run == started).count();
+            self.fallen.remove(number);
+            let Some(run) = self.played.runs.iter_mut().rev().find(|run| run.started == started) else { continue };
             let mut deaths = (0..run.moments.len()).rev().filter(|i| run.moments[*i].what == Happened::Death);
             if let Some(moment) = deaths.nth(later) {
                 run.moments.remove(moment);
             }
-            run.deaths -= 1;
-            self.fallen.remove(number);
+            run.deaths = run.deaths.saturating_sub(1);
             self.changed = true;
         }
     }
@@ -510,7 +520,6 @@ impl Reader {
                 self.areas[run..].rotate_left(1);
                 self.played.runs[run..].rotate_left(1);
                 self.played.runs[count - 1].ended = at;
-                self.fallen.clear();
                 self.changed = true;
             }
             None => {
@@ -519,7 +528,6 @@ impl Reader {
                 let is_map = place == Place::Map(true);
                 self.played.runs.push(Run { level, started: at, ended: at, is_map, bosses: bosses::of(id), ..Run::default() });
                 self.tell_levels();
-                self.fallen.clear();
                 self.changed = true;
             }
         }
@@ -699,6 +707,35 @@ mod tests {
         ];
         assert_eq!(short(&read(&lines[..4]))[0].2, 2);
         assert_eq!(short(&read(&lines))[0].2, 1);
+    }
+
+    #[test]
+    fn the_deaths_of_a_friend_are_taken_back_from_the_maps_before_too() {
+        let friend = ": Friend has been slain.";
+        let lines = [
+            ("00:00", AUGURY),
+            ("00:00", LOADED),
+            ("01:00", friend),
+            ("02:00", DEATH),
+            ("03:00", LEAVING), // the friend stays there
+            ("04:00", BLUFF),
+            ("04:00", LOADED),
+            ("05:00", friend),
+            ("06:00", LEAVING),
+            ("07:00", AUGURY),
+            ("07:00", LOADED),
+            ("08:00", friend),
+            ("09:00", ": Friend has joined the area."),
+            ("10:00", friend),
+        ];
+        let deaths = |lines: &[(&str, &str)]| {
+            let played = read(lines);
+            let moments = |run: &Run| run.moments.iter().map(|moment| moment.at).collect::<Vec<_>>();
+            played.runs.iter().map(|run| (run.level, run.deaths, moments(run))).collect::<Vec<_>>()
+        };
+        assert_eq!(deaths(&lines[..12]), [(79, 1, vec![60]), (80, 3, vec![60, 120, 240])], "nobody has seen the friend yet");
+        assert_eq!(deaths(&lines), [(79, 0, vec![]), (80, 1, vec![120])]);
+        assert_eq!(deaths(&lines[..5]), [(80, 2, vec![60, 120])]);
     }
 
     #[test]

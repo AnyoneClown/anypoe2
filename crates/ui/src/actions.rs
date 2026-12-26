@@ -2,7 +2,7 @@
 
 use super::title_bar::Page;
 use super::{tabs, App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
-use app::{count, State, Update};
+use app::{count, State, Trouble, Update};
 use eframe::egui;
 use item::{Limits, Measure};
 use settings::{SavedRegex, Settings};
@@ -61,6 +61,8 @@ pub(super) enum Action {
     KeepRegex(Option<usize>, SavedRegex),
     ForgetRegex(usize),
     CloseRegexForm,
+    /// The player has read this.
+    Dismiss(Trouble),
     /// This listing, gone at this check, was not sold.
     ForgetSale(String, i64),
     /// Where they were left.
@@ -80,7 +82,7 @@ pub(super) enum Action {
 }
 
 /// What is lost when the list cannot be saved, if there is anything.
-fn at_stake(state: &State) -> Option<String> {
+pub(super) fn at_stake(state: &State) -> Option<String> {
     if !state.entries.is_empty() {
         return Some(count(&state.entries));
     }
@@ -108,6 +110,7 @@ impl App {
             | Action::ForgetRegex(_)
             | Action::CloseRegexForm
             | Action::ForgetSale(..)
+            | Action::Dismiss(_)
             | Action::CloseProgram => self.guard_second_click(context, SAME_PLACE),
             // The panel may get another size and place, and with them another point of it under the mouse.
             Action::CloseSettings { save: true } => self.guard_second_click(context, f32::INFINITY),
@@ -119,23 +122,32 @@ impl App {
             Action::Minimize => return self.desktop().minimize(),
             Action::CloseProgram => {
                 // Usually nothing gets lost, so there is nothing to ask.
-                let is_saved = self.shared.save_list().is_ok();
+                let (has_settings, has_list) = (self.shared.save_settings().is_ok(), self.shared.save_list().is_ok());
                 let now = context.input(|i| i.time);
                 let mut state = self.shared.lock();
                 let asked = self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64());
-                let what = at_stake(&state).filter(|_| !is_saved && asked.is_none_or(|time| time < HASTY));
-                let Some(what) = what else { return context.send_viewport_cmd(egui::ViewportCommand::Close) };
-                if asked.is_some() {
-                    return; // a double click is not an answer to what has only just been written
+                let question = match at_stake(&state).filter(|_| !has_list) {
+                    Some(what) if has_settings => format!("The list cannot be saved. Click again to lose {what}"),
+                    Some(what) => format!("Nothing can be saved. Click again to lose {what}"),
+                    None if has_settings => return context.send_viewport_cmd(egui::ViewportCommand::Close),
+                    None => "The settings cannot be saved. Click again to lose the changes".into(),
+                };
+                match asked {
+                    Some(time) if time < HASTY => return, // a double click is not an answer to what has only just been written
+                    Some(_) => {
+                        self.knows_loss = true;
+                        return context.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    None => self.close_asked = Some(now),
                 }
-                self.close_asked = Some(now);
-                state.notify(format!("The list cannot be saved. Click again to lose {what}"));
+                state.notify(question);
             }
             Action::Update => self.shared.load_update(),
             Action::Install(release, setup) => {
                 self.shared.lock().update = Update::None; // once is enough
-                let _ = self.shared.save_settings();
-                let why = if self.shared.save_list().is_err() && at_stake(&self.shared.lock()).is_some() {
+                let why = if self.shared.save_settings().is_err() {
+                    "the settings cannot be saved"
+                } else if self.shared.save_list().is_err() && at_stake(&self.shared.lock()).is_some() {
                     "the list cannot be saved"
                 } else if self.desktop().start_setup(&setup) {
                     return context.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -194,7 +206,11 @@ impl App {
             }
             Action::EnterAccount => {
                 self.settings_tab = 0;
-                return self.apply(context, Action::OpenSettings);
+                self.apply(context, Action::OpenSettings);
+                if let Some(page) = &mut self.settings {
+                    page.wants_account = true;
+                }
+                return;
             }
             Action::Preview(settings) => self.desktop().apply_settings(&settings),
             Action::CloseSettings { save } => {
@@ -253,11 +269,11 @@ impl App {
                 self.close_regex_form();
             }
             Action::ForgetRegex(at) => {
-                self.change_settings(|s| {
-                    if at < s.regexes.len() {
-                        s.regexes.remove(at);
-                    }
-                });
+                let mut gone = None;
+                self.change_settings(|s| gone = (at < s.regexes.len()).then(|| s.regexes.remove(at)));
+                if let Some(regex) = gone {
+                    self.shared.lock().removed_regex(at, regex);
+                }
                 self.close_regex_form();
             }
             Action::CloseRegexForm => self.close_regex_form(),
@@ -302,7 +318,22 @@ impl App {
             Action::Search(id, custom) => self.shared.lock().search_again(id, custom),
             Action::Reprice => self.shared.lock().reprice(),
             Action::Clear => self.shared.lock().clear(),
-            Action::Undo => self.shared.lock().undo(),
+            Action::Dismiss(trouble) => drop(self.shared.lock().troubles.remove(&trouble)),
+            Action::Undo => {
+                let regex = {
+                    let mut state = self.shared.lock();
+                    state.undo();
+                    state.take_regex()
+                };
+                if let Some((at, regex)) = regex {
+                    self.change_settings(|s| {
+                        // It may have been pasted again in the meantime.
+                        if s.regexes.iter().all(|old| old.text != regex.text) {
+                            s.regexes.insert(at.min(s.regexes.len()), regex);
+                        }
+                    });
+                }
+            }
         }
         self.shared.changed();
     }

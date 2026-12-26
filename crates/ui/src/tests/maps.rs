@@ -46,6 +46,22 @@ fn the_maps_of_this_session_are_counted() {
 }
 
 #[test]
+fn a_game_that_is_not_english_does_not_tell_when_nobody_is_there() {
+    let mut screen = page(three(), false);
+    for (is_english, hint) in [
+        (true, "Without the hideout, and without the time away from the keyboard"),
+        (false, "Without the hideout. The time away from the keyboard is left out only when the game is in English"),
+    ] {
+        let known = Played { tells_deaths: is_english, ..(*screen.state().maps.played).clone() };
+        screen.state().maps.played = known.into();
+        screen.wait();
+        screen.hover(screen.find("in maps"));
+        assert!(screen.sees(hint), "{:?}", screen.texts);
+        screen.frame(vec![Event::PointerMoved(egui::pos2(200.0, 860.0))]);
+    }
+}
+
+#[test]
 fn the_map_the_player_is_in_is_not_counted_yet() {
     let mut runs = three();
     runs[1].deaths = 1;

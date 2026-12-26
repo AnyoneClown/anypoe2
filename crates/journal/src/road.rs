@@ -3,6 +3,7 @@
 //! The log tells when a level was reached, and at that moment the experience is known to the last digit. So one look at the
 //! experience later on is enough to tell what a map brings.
 
+use super::gain::{are_two, can_be_one};
 use super::{Experience, Gain, Look, Played};
 
 /// Fewer maps tell nothing about the next ones.
@@ -51,8 +52,15 @@ impl Road {
         let start = match (reached, last) {
             (Some(reached), _) => Look { at: reached.at, experience: Experience::at(reached.level)? },
             (None, Some(last)) => {
-                let level = last.experience.level();
-                *looks.iter().rev().take_while(|look| look.experience.level() == level).last()?
+                // The first look at this level, unless another character was looked at in between.
+                let mut start = *last;
+                for look in looks.iter().rev().skip(1).take_while(|look| look.experience.level() == last.experience.level()) {
+                    if are_two(look, last, played) || !can_be_one(look, &start, played) {
+                        break;
+                    }
+                    start = *look;
+                }
+                start
             }
             (None, None) => return None,
         };
@@ -197,6 +205,9 @@ mod tests {
         let road = Road::of(&looks, &played).unwrap();
         assert_eq!((road.level, road.since, road.is_whole, road.maps), (95, 1239, false, 19));
         assert_eq!(road.ahead.unwrap().maps, 35 - 9);
+        // One with the same level was looked at before, and nothing was played until the look at this one.
+        let road = Road::of(&[look(1239, 95, 0.1), look(2145, 95, 0.15), look(2150, 95, 0.2), looks[3]], &played).unwrap();
+        assert_eq!((road.since, road.is_whole), (2150, false));
         // Another character is played now.
         let road = Road::of(&[looks[3], look(9000, 60, 0.5)], &played).unwrap();
         assert_eq!((road.level, road.maps, road.ahead), (60, 0, None));

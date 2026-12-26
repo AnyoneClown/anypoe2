@@ -45,6 +45,12 @@ fn summary(ui: &mut Ui, maps: &Maps, runs: &[Run], now: i64) -> Option<i64> {
     let count = finished.iter().filter(|run| run.is_map).count();
     let seconds: u32 = finished.iter().map(|run| run.seconds).sum::<u32>() + if is_inside { maps.played.seconds(now) } else { 0 };
     let short = |seconds: u32| if seconds < 60 { format!("{seconds} s") } else { clock(seconds) };
+    // The log tells it in a sentence, and only the English one is known.
+    let without = if maps.played.tells_deaths {
+        "Without the hideout, and without the time away from the keyboard"
+    } else {
+        "Without the hideout. The time away from the keyboard is left out only when the game is in English"
+    };
     let all = [
         (count.to_string(), if count == 1 { "map" } else { "maps" }, "Without the one you are in", t.text),
         (usual(finished).map_or("–".into(), clock), "usual map", "Half of the maps were quicker, and half were slower", t.text),
@@ -54,7 +60,7 @@ fn summary(ui: &mut Ui, maps: &Maps, runs: &[Run], now: i64) -> Option<i64> {
             "As long as you usually need from one map to the next",
             t.text,
         ),
-        (span(seconds), "in maps", "Without the hideout, and without the time away from the keyboard", t.text),
+        (span(seconds), "in maps", without, t.text),
     ];
     let inside = card(ui, 149.0);
     stats(ui, inside, inside.top() + 9.0, all);

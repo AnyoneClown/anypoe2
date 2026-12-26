@@ -60,15 +60,39 @@ fn words_area(game: Area, (x, _): Point) -> Area {
     Area { left, top: game.top + game.height - height, width: right - left, height }
 }
 
-/// How bright the place of the words is, and how high the game is.
-pub(super) struct Picture(Gray, usize);
+/// How bright the place of the words is.
+pub(super) struct Picture {
+    gray: Gray,
+    game_height: usize,
+    /// The panel hides a part of this place, and maybe some of the words.
+    pub is_covered: bool,
+}
 
-/// Takes the picture.
-pub(super) fn look(game: Area, cursor: Point) -> Option<Picture> {
+/// Takes the picture. What the panel says is no part of it: there may be numbers of the experience too.
+pub(super) fn look(game: Area, cursor: Point, panel: Option<Area>) -> Option<Picture> {
     let area = words_area(game, cursor);
     let (width, height) = (usize::try_from(area.width).ok()?, usize::try_from(area.height).ok()?);
     let pixels = copy_screen(area)?.into_iter().map(brightness).collect();
-    Some(Picture(Gray { width, height, pixels }, game.height as usize))
+    let mut gray = Gray { width, height, pixels };
+    let hidden = panel.map(|panel| Area { left: panel.left - area.left, top: panel.top - area.top, ..panel });
+    let is_covered = hidden.is_some_and(|hidden| blacken(&mut gray, hidden));
+    Some(Picture { gray, game_height: game.height as usize, is_covered })
+}
+
+/// Takes this part out of the picture. Tells whether there is such a part.
+fn blacken(picture: &mut Gray, part: Area) -> bool {
+    let within = |from: i32, length: i32, size: usize| {
+        let at = |value: i32| value.clamp(0, size as i32) as usize;
+        at(from)..at(from + length)
+    };
+    let (columns, rows) = (within(part.left, part.width, picture.width), within(part.top, part.height, picture.height));
+    if columns.is_empty() || rows.is_empty() {
+        return false;
+    }
+    for row in rows {
+        picture.pixels[row * picture.width..][columns.clone()].fill(0);
+    }
+    true
 }
 
 /// That of the brightest of the three colours.
@@ -119,7 +143,7 @@ pub(super) enum Reading {
 
 /// Reads the picture in several ways, until they agree: a mistake is hardly the same twice. It takes a while, so it needs a
 /// thread of its own.
-pub(super) fn read(Picture(picture, game_height): &Picture) -> Reading {
+pub(super) fn read(Picture { gray: picture, game_height, is_covered }: &Picture) -> Reading {
     let Some(largest) = largest_side() else { return Reading::Impossible };
     let until = Instant::now() + PATIENCE;
     let letter = (*game_height as f32 * LETTER).max(1.0);
@@ -131,12 +155,18 @@ pub(super) fn read(Picture(picture, game_height): &Picture) -> Reading {
                 ready = set_again(&ready, (letter * times as f32) as usize, separators);
             }
             votes.extend(recognize(&ready, until).and_then(|words| experience::read(&words)));
-            if let Some(experience) = elected(&votes, false) {
+            if let Some(experience) = elected(&votes, false).filter(|best| is_whole(&votes, *best, *is_covered)) {
                 return Reading::Done(experience);
             }
         }
     }
-    elected(&votes, true).map_or(Reading::Unclear, Reading::Done)
+    elected(&votes, true).filter(|best| is_whole(&votes, *best, *is_covered)).map_or(Reading::Unclear, Reading::Done)
+}
+
+/// Beside the panel there may be only a piece of the words. When the number after this one was read too, nothing of it is
+/// missing.
+fn is_whole(votes: &[Vote], experience: Experience, is_covered: bool) -> bool {
+    !is_covered || votes.iter().any(|vote| vote.experience == experience && vote.is_sure)
 }
 
 /// How many times larger the picture is made. Never twice the same, or a mistake would confirm itself.
@@ -215,6 +245,23 @@ mod tests {
     }
 
     #[test]
+    fn what_the_panel_says_is_not_read() {
+        let left = |part: Area| {
+            let mut picture = Gray { width: 5, height: 3, pixels: vec![9; 15] };
+            let is_covered = blacken(&mut picture, part);
+            (is_covered, picture.pixels.chunks(5).map(|row| row.iter().filter(|pixel| **pixel == 9).count()).collect::<Vec<_>>())
+        };
+        // It reaches from far above down to the lower edge, and hides two columns.
+        assert_eq!(left(Area { left: 2, top: -900, width: 2, height: 903 }), (true, vec![3, 3, 3]));
+        assert_eq!(left(Area { left: -4, top: 1, width: 5, height: 1 }), (true, vec![5, 4, 5]));
+        assert_eq!(left(Area { left: -10, top: -10, width: 90, height: 90 }), (true, vec![0, 0, 0]));
+        // Beside this place, on each side and above it.
+        for (left_edge, top) in [(-3, 0), (5, 0), (0, -3)] {
+            assert_eq!(left(Area { left: left_edge, top, width: 3, height: 3 }), (false, vec![5, 5, 5]));
+        }
+    }
+
+    #[test]
     fn only_the_letters_are_left() {
         // What shines through, the edge of a letter, a word and a number.
         let pixels = [0x3c4532, 0x8c8264, 0xc8bb91, 0xd2d2d2].map(brightness).to_vec();
@@ -244,6 +291,14 @@ mod tests {
         let mixed = [vote(790, true), vote(700, false), vote(700, true)];
         assert_eq!((elected(&mixed, false), elected(&mixed, true)), (None, Some(700)));
         assert_eq!(elected(&[vote(790, true), vote(700, true)], true), None);
+    }
+
+    #[test]
+    fn beside_the_panel_the_number_after_it_has_to_be_read_too() {
+        let vote = |points, is_sure| Vote { experience: Experience::new(points).unwrap(), is_sure };
+        let (votes, read) = ([vote(700, false), vote(700, false), vote(790, true)], Experience::new(700).unwrap());
+        assert_eq!((is_whole(&votes, read, false), is_whole(&votes, read, true)), (true, false));
+        assert!(is_whole(&[vote(700, false), vote(700, true)], read, true));
     }
 
     /// The words of the game over some noise, as large as they are in a game of this height. They are drawn four times as
@@ -283,8 +338,32 @@ mod tests {
             DeleteObject(font);
             DeleteObject(bitmap);
             DeleteDC(dc);
-            Picture(Gray { width, height, pixels }, game_height)
+            Picture { gray: Gray { width, height, pixels }, game_height, is_covered: false }
         }
+    }
+
+    /// `cargo test -p win -- --ignored --nocapture drawn_words`
+    #[test]
+    #[ignore = "needs the text recognition of Windows"]
+    fn drawn_words_beside_the_panel_are_read_and_a_piece_of_them_is_not() {
+        let lines =
+            ["Level 95 (35%)", "Current Exp: 2,958,905,417 / Next Level: 3,111,280,300", "Exp Per Hour: 73,120,400"].map(String::from);
+        let (width, height) = (1440 * 21 / 20, 1440 * 65 / 1000);
+        // The words begin at two fifths of the picture and take about a fifth of it.
+        let read_beside = |left: usize| {
+            let mut picture = drawn(&lines, "Palatino Linotype", 1440);
+            let panel = Area { left: left as i32, top: -1000, width: 552, height: 1000 + height };
+            picture.is_covered = blacken(&mut picture.gray, panel);
+            let found = match read(&picture) {
+                Reading::Done(experience) => Some(experience.points()),
+                _ => None,
+            };
+            println!("the panel from {left} to {} of {width}: {found:?}", left + 552);
+            found
+        };
+        let all: Vec<_> = (0..width).step_by(48).map(read_beside).collect();
+        assert!(all.iter().flatten().all(|points| *points == 2_958_905_417), "{all:?}");
+        assert!(all[0].is_some() && all.last().unwrap().is_some() && all.contains(&None), "{all:?}");
     }
 
     /// `cargo test -p win -- --ignored --nocapture drawn_words`

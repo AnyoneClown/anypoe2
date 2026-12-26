@@ -6,7 +6,7 @@ mod one;
 mod session;
 
 use super::details::Details;
-use super::footer::{one_line, said, Line};
+use super::footer::{one_line, said, trouble, Line};
 use super::theme::{regular, semibold, theme};
 use super::widgets::{note, segmented, stroke, toggle, ROUND};
 use super::{Action, SIDE};
@@ -133,7 +133,7 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
                     key => Line::of(format!("or press {key} where you want it"), t.faint),
                 };
                 line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
-                    said(state).or_else(failed).unwrap_or_else(usual).show(ui, state);
+                    said(state).or_else(|| trouble(state)).or_else(failed).unwrap_or_else(usual).show_with_link(ui, state, actions);
                 });
             });
         });

@@ -5,8 +5,9 @@
 pub(super) mod drag;
 mod place;
 
-use super::game::{client_rect, find_game, game_is_active};
+use super::game::{area, client_rect, find_game, game_is_active};
 use drag::dragging;
+use marks::Area;
 use place::{dpi_at, panel_width, wanted, Place};
 use settings::Settings;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
@@ -173,6 +174,11 @@ pub(super) fn is_at((x, y): (i32, i32)) -> bool {
     (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y)
 }
 
+/// The part of the screen that is behind the panel.
+pub(super) fn covered() -> Option<Area> {
+    is_visible().then(|| area(&window_rect()))
+}
+
 /// Shows the panel in its place without taking the focus from the game.
 pub(super) fn show() {
     let hwnd = panel();
@@ -249,17 +255,46 @@ pub(super) fn update_z_order() {
         }
         let first = is_topmost(hwnd);
         if first || BEHIND.load(SeqCst) == front as isize {
-            // Placed after a topmost window, the panel would stay topmost itself.
-            let after = if is_topmost(front) { HWND_NOTOPMOST } else { front };
-            SetWindowPos(hwnd, after, 0, 0, 0, 0, IN_PLACE);
+            // After Win+D the game is not there either, and then the panel does not stay alone.
+            let is_beside_game = is_desktop(front) && find_game().is_some_and(|game| IsIconic(game) == 0);
+            SetWindowPos(hwnd, place_after(front, is_topmost(front), is_beside_game), 0, 0, 0, 0, IN_PLACE);
             BEHIND.store(if first { front as isize } else { 0 }, SeqCst);
         }
     }
 }
 
+/// After which window the panel comes when it has to be behind this one. Placed after a topmost one, it would stay topmost
+/// itself. And the desktop, which gets active with a click beside all windows, is below everything, the game too.
+fn place_after(front: HWND, is_topmost: bool, is_desktop: bool) -> HWND {
+    if is_topmost || is_desktop {
+        HWND_NOTOPMOST
+    } else {
+        front
+    }
+}
+
+fn is_desktop(window: HWND) -> bool {
+    let mut name = [0; 16];
+    let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+    window == unsafe { GetShellWindow() } || is_desktop_class(&String::from_utf16_lossy(&name[..length.max(0) as usize]))
+}
+
+/// The icons of the desktop may lie in a window of their own.
+fn is_desktop_class(name: &str) -> bool {
+    ["Progman", "WorkerW"].contains(&name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_is_behind_the_active_program_but_not_behind_the_desktop() {
+        let front = 7 as HWND;
+        assert_eq!(place_after(front, false, false), front);
+        assert_eq!([(true, false), (false, true), (true, true)].map(|(a, b)| place_after(front, a, b)), [HWND_NOTOPMOST; 3]);
+        assert_eq!(["Progman", "WorkerW", "POEWindowClass", "CabinetWClass", ""].map(is_desktop_class), [true, true, false, false, false]);
+    }
 
     #[test]
     fn clicks_take_the_focus_only_while_editing() {

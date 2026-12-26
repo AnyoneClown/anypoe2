@@ -105,6 +105,26 @@ fn removed_stones_can_be_brought_back() {
     assert_eq!(s.selected, Some(6));
 }
 
+#[test]
+fn only_what_was_removed_last_can_be_brought_back() {
+    let mut s = State::default();
+    s.add(&text("A"));
+    let regex = SavedRegex::new("Safe", "tier 16").unwrap();
+    s.clear();
+    s.removed_regex(3, regex.clone());
+    assert_eq!(s.removal.as_ref().unwrap().text, "Deleted Safe");
+    s.undo();
+    assert_eq!((s.take_regex(), s.take_regex(), s.entries.len()), (Some((3, regex.clone())), None, 0));
+    s.add(&text("B"));
+    s.removed_regex(0, regex.clone());
+    s.remove(2);
+    s.undo();
+    assert_eq!((s.take_regex(), rows(&s)), (None, vec!["B"]));
+    s.removed_regex(0, regex);
+    s.forget_removed();
+    assert_eq!((s.take_regex(), s.removal.is_none()), (None, true));
+}
+
 /// The last searches are for what the player has just copied or picked out.
 #[test]
 fn what_is_only_priced_again_can_wait() {

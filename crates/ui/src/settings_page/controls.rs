@@ -2,7 +2,7 @@
 
 use crate::theme::{semibold, theme};
 use crate::widgets::{note, stroke, toggle};
-use eframe::egui::{self, vec2, Align, Layout, Margin, RichText, Sense, Ui};
+use eframe::egui::{self, vec2, Align, Layout, Margin, Response, RichText, Sense, Ui};
 
 pub(crate) fn section(ui: &mut Ui, title: &str) {
     let t = theme();
@@ -45,13 +45,13 @@ pub(crate) fn switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
     });
 }
 
-pub(super) fn text_field(ui: &mut Ui, text: &mut String, example: &str) {
+pub(super) fn text_field(ui: &mut Ui, text: &mut String, example: &str) -> Response {
     ui.add(
         egui::TextEdit::singleline(text)
             .desired_width(244.0)
             .hint_text(RichText::new(example).color(theme().faint.gamma_multiply(0.7)))
             .margin(Margin::symmetric(8, 6)),
-    );
+    )
 }
 
 pub(super) fn percent(value: i32) -> String {

@@ -224,7 +224,7 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
     let t = theme();
     let line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
         if let Some(line) = said(state).or_else(|| problem(state)) {
-            line.show(ui, state);
+            line.show_with_link(ui, state, actions);
         } else if !state.settings.regexes.is_empty() {
             note(ui, "Click one to copy it", t.dim);
         }

@@ -60,15 +60,47 @@ fn one_look_tells_how_many_maps_are_left() {
     let before = screen.texts.clone();
     screen.state().maps.look(unix_now(), share(0.4));
     screen.wait();
-    for text in
-        ["≈ 15 maps", "to level 96", "40.0%", "1 h 15 min, 4.0% a map, 48.0% an hour", "seen just now", "10 maps on level 95, 30 min"]
-    {
+    // The time that is left has the breaks in it, and the other ones have not.
+    for text in [
+        "≈ 15 maps",
+        "to level 96",
+        "40.0%",
+        "1 h 15 min with breaks, 4.0% a map, 48.0% an hour",
+        "seen just now",
+        "10 maps on level 95, 30 min in maps",
+        "time in maps, one block is one map",
+    ] {
         assert!(screen.sees(text), "{text:?} is missing: {:?}", screen.texts);
     }
     let moved: Vec<_> = screen.moved(&before);
     assert!(moved.is_empty(), "{moved:?}");
     screen.click("Prices");
     assert!(screen.sees("≈ 15 maps"), "the tab tells it on every page");
+}
+
+#[test]
+fn the_longest_words_about_the_next_level_have_their_place() {
+    // Up to two hours between the maps, which have brought hardly anything or nearly all of the level.
+    for (pause, gained) in [(7000, 0.0999), (7000, 0.5), (3300, 0.888), (7000, 0.888)] {
+        let mut screen = page();
+        let mut state = screen.state();
+        let mut played = (*state.maps.played).clone();
+        let count = played.runs.len() as i64;
+        for (run, i) in played.runs.iter_mut().zip(0..) {
+            let started = run.started - (count - i) * pause;
+            (run.started, run.ended, run.stays) = (started, started + 180, vec![(started, started + 180)]);
+        }
+        played.levels[1].at = played.runs[20].started - 1;
+        played.levels[0].at = played.runs[0].started - 1;
+        state.maps.look(unix_now() - 59 * 60, share(gained));
+        state.maps.played = played.into();
+        drop(state);
+        screen.wait();
+        let place =
+            |part: &str| screen.texts.iter().find(|(text, _)| text.contains(part)).unwrap_or_else(|| panic!("{part}: {:?}", screen.texts));
+        let (words, seen) = (place(" with breaks, "), place("seen 59 min ago"));
+        assert!(words.1.right() + 10.0 < seen.1.left() && words.0.contains(" an hour"), "{words:?} {seen:?}");
+    }
 }
 
 #[test]

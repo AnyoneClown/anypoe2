@@ -1,6 +1,7 @@
 //! `settings.json` next to the program.
 
 use super::*;
+use crate::file::Damaged;
 use crate::hotkey::{key_code, Hotkey};
 use net::Source;
 use serde_json::{Map, Value};
@@ -10,19 +11,17 @@ const FILE: &str = "settings.json";
 
 impl Settings {
     /// A missing file is not an error: the defaults are used. A damaged one is kept as
-    /// `settings.damaged.json`, because the next save would overwrite it. The `bool` tells whether it was damaged.
-    pub fn load() -> std::io::Result<(Self, bool)> {
+    /// `settings.damaged.json`, because the next save would overwrite it. Then it is told what has become of it.
+    pub fn load() -> std::io::Result<(Self, Option<Damaged>)> {
         Self::load_from(&file::beside_program(FILE)?)
     }
 
-    fn load_from(path: &Path) -> std::io::Result<(Self, bool)> {
-        let Some(text) = file::read(path)? else { return Ok((Self::default(), false)) };
-        let settings = Self::from_json(&text);
-        let is_damaged = settings.is_none();
-        if is_damaged {
-            file::keep_damaged(path);
+    fn load_from(path: &Path) -> std::io::Result<(Self, Option<Damaged>)> {
+        let Some(text) = file::read(path)? else { return Ok((Self::default(), None)) };
+        match Self::from_json(&text) {
+            Some(settings) => Ok((settings, None)),
+            None => Ok((Self::default(), Some(file::keep_damaged(path)))),
         }
-        Ok((settings.unwrap_or_default(), is_damaged))
     }
 
     /// One unknown or mistyped value does not reset the rest.
@@ -213,12 +212,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("waystone-settings-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("settings.json");
-        assert_eq!(Settings::load_from(&path).unwrap(), (Settings::default(), false));
+        assert_eq!(Settings::load_from(&path).unwrap(), (Settings::default(), None));
         let settings = Settings { undercut: 7, ..Default::default() };
         settings.save_to(&path).unwrap();
-        assert_eq!(Settings::load_from(&path).unwrap(), (settings, false));
+        assert_eq!(Settings::load_from(&path).unwrap(), (settings, None));
         fs::write(&path, "{\"undercut\": 7,").unwrap();
-        assert_eq!(Settings::load_from(&path).unwrap(), (Settings::default(), true), "the player has to be told");
+        let (read, damaged) = Settings::load_from(&path).unwrap();
+        assert_eq!(read, Settings::default());
+        assert_eq!(damaged.expect("the player has to be told").words(), "and the old file is kept as settings.damaged.json");
         assert_eq!(fs::read_to_string(folder.join("settings.damaged.json")).unwrap(), "{\"undercut\": 7,");
         fs::remove_dir_all(folder).unwrap();
     }

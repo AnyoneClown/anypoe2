@@ -42,16 +42,21 @@ fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let mut tables = Tables { all: Vec::new(), by_name: HashMap::new(), by_id: HashMap::new() };
+        let mut shared = Vec::new();
         for line in TABLE.lines().filter(|line| !line.starts_with('#')) {
             let mut fields = line.split('\t');
             let (Some(trade), Some(ids)) = (fields.next(), fields.next()) else { continue };
             let (place, names) = (tables.all.len(), fields.collect::<Vec<_>>());
             tables.by_id.extend(ids.split(' ').map(|id| (id, place)));
             for name in &names {
-                tables.by_name.entry(name).or_insert(place);
+                if tables.by_name.insert(name, place).is_some_and(|other| other != place) {
+                    shared.push(*name);
+                }
             }
             tables.all.push(Exchanged { trade, name: names.first().copied().unwrap_or(trade) });
         }
+        // In Korean two runes have the same name. No price is better than that of the other one.
+        tables.by_name.retain(|name, _| !shared.contains(name));
         tables
     })
 }
@@ -146,6 +151,8 @@ mod tests {
             let text = format!("Item Class: {class}\nRarity: Currency\n{name}\n--------\nStack Size: 1/10\n");
             assert_eq!(good(&text).1.what().trade, trade);
         }
+        // Nobody can tell which of two things with one name it is.
+        assert_eq!(parse("Rarity: Currency\n분해의 수호하는 룬\n--------\nStack Size: 1/10\n"), None);
         // It has a name of this kind, but nobody can exchange it.
         assert_eq!(parse("Item Class: Stackable Currency\nRarity: Currency\nSomething New\n--------\nStack Size: 1/10\n"), None);
     }

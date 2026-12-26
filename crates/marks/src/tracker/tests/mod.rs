@@ -81,7 +81,11 @@ fn entries(marks: &Marks) -> Vec<(i32, u64)> {
 
 /// The middle of a cell in this tab.
 fn middle(tab: Tab, cell: Cell) -> (i32, i32) {
-    let layout = Layout::of(FULL_HD, tab);
+    middle_in(FULL_HD, tab, cell)
+}
+
+fn middle_in(game: Area, tab: Tab, cell: Cell) -> (i32, i32) {
+    let layout = Layout::of(game, tab);
     let grid = layout.grid(Container::Stash).unwrap();
     let (whole, place) = (grid.whole(), grid.place(cell));
     (whole.left + place.left + place.width / 2, whole.top + place.top + place.height / 2)

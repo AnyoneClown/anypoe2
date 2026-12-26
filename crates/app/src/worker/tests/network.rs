@@ -87,6 +87,49 @@ fn saved_league_is_used_while_the_list_does_not_load() {
     assert!(w.shared.lock().trade_problem.is_none());
 }
 
+/// A worker without a league, whose list has just failed like that. Returns it with the moment when it tries again.
+fn without_a_league(error: TradeError) -> (Worker<Script>, Instant) {
+    let mut w = worker(vec![], &[]);
+    w.shared.lock().settings.league.clear();
+    w.leagues.at = Some(Instant::now());
+    w.market.leagues = [Err(error)].into();
+    let until = w.drain().unwrap();
+    (w, until)
+}
+
+fn seconds(until: Option<Instant>) -> u64 {
+    (until.unwrap() - Instant::now()).as_secs() + 1
+}
+
+#[test]
+fn whoever_adds_an_item_does_not_wait_long_for_the_first_list_of_leagues() {
+    let (mut w, until) = without_a_league(TradeError::Temporary("no connection".into()));
+    assert_eq!(seconds(Some(until)), LEAGUE_PAUSES[0]);
+    // Every item makes one more try sooner, and after that the pauses go on growing.
+    for (item, pause) in [("A", LEAGUE_PAUSES[1]), ("B", LEAGUE_PAUSES[2])] {
+        assert!(w.shared.lock().add(&text(item)));
+        assert_eq!(seconds(w.drain()), LEAGUE_PAUSE.as_secs());
+        w.leagues_failed.as_mut().unwrap().0 -= LEAGUE_PAUSE;
+        assert_eq!(seconds(w.drain()), pause);
+    }
+    w.market.leagues.clear();
+    assert!(w.shared.lock().add(&text("C")));
+    w.leagues_failed.as_mut().unwrap().0 -= LEAGUE_PAUSE;
+    w.drain();
+    assert_eq!(w.statuses(), vec![Status::Done; 3]);
+}
+
+#[test]
+fn an_item_does_not_shorten_the_pause_after_a_refusal() {
+    let (mut w, until) = without_a_league(TradeError::Refused("trade answered 403".into()));
+    assert!(w.shared.lock().add(&text("A")));
+    assert_eq!((w.drain(), seconds(Some(until))), (Some(until), LEAGUE_PAUSES[3]));
+    let limited = Instant::now() + Duration::from_secs(70);
+    let (mut w, until) = without_a_league(TradeError::Limited(limited));
+    assert!(w.shared.lock().add(&text("A")));
+    assert_eq!((w.drain(), until), (Some(limited), limited));
+}
+
 #[test]
 fn nothing_is_searched_for_until_the_leagues_are_known() {
     let mut w = worker(vec![], &["A"]);

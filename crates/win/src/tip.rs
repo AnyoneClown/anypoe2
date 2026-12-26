@@ -34,6 +34,10 @@ impl TipWindow {
         self.window.hide();
     }
 
+    pub fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
+
     /// Draws the answer as it is now. The game must be the active window. `is_marked` tells whether the price of an item
     /// is over it now. Returns `false` when there is nothing to show any more.
     pub fn update(&mut self, shared: &Shared, is_marked: impl Fn((i32, i32), u64) -> bool) -> bool {

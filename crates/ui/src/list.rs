@@ -13,6 +13,7 @@ use eframe::egui::{
 };
 use item::{table, Item, Kind, Measure, PROPS};
 use pricing::Confidence;
+use settings::hotkey::{Hotkey, ALT, SHIFT};
 use settings::Settings;
 use trade::currency_names;
 
@@ -66,11 +67,14 @@ pub fn property_filter(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Actio
 pub fn empty(ui: &mut Ui, state: &State) {
     let t = theme();
     let height = ui.available_height();
+    // On a low panel the words need the place of everything else.
+    let is_low = height < 420.0;
+    let (picture, gap) = if is_low { (56.0, 8.0) } else { (100.0, 18.0) };
     ui.vertical_centered(|ui| {
-        ui.add_space((height * 0.5 - 170.0).max(12.0));
-        let (rect, _) = ui.allocate_exact_size(vec2(420.0_f32.min(ui.available_width()), 100.0), Sense::hover());
+        ui.add_space((height * 0.5 - 188.0).max(gap - 6.0));
+        let (rect, _) = ui.allocate_exact_size(vec2(420.0_f32.min(ui.available_width()), picture), Sense::hover());
         let p = ui.painter();
-        for (r, alpha) in [(54.0, 0.05), (42.0, 0.07)] {
+        for (r, alpha) in [(54.0, 0.05), (42.0, 0.07)].into_iter().filter(|_| !is_low) {
             p.circle_filled(rect.center(), r, t.accent.gamma_multiply(alpha));
         }
         logo(p, rect.center(), 34.0);
@@ -85,8 +89,12 @@ pub fn empty(ui: &mut Ui, state: &State) {
         ui.label(RichText::new("Nothing to price yet").font(semibold(20.0)).color(t.text));
         ui.add_space(2.0);
         note(ui, "One press adds one waystone, tablet or stack of currency.", t.dim);
-        ui.add_space(18.0);
         let s = &state.settings;
+        // One with Shift or Alt adds a single item for every press.
+        if Hotkey::parse(&s.hotkey_add).is_ok_and(|hotkey| hotkey.modifiers & (SHIFT | ALT) == 0) {
+            note(ui, "Hold the hotkey and move over the items to price all of them.", t.dim);
+        }
+        ui.add_space(gap);
         let keys = [
             (&s.hotkey_add, "price the item under the cursor"),
             (&s.hotkey_total, "add up the prices in the inventory"),
@@ -104,13 +112,15 @@ pub fn empty(ui: &mut Ui, state: &State) {
                 ui.label(RichText::new(what).size(13.5).color(t.dim));
             });
         }
-        ui.add_space(20.0);
+        ui.add_space(gap);
         let (color, text) =
             if state.game_found { (t.good, "Path of Exile 2 is running") } else { (t.faint, "Waiting for Path of Exile 2") };
         let galley = ui.painter().layout_no_wrap(text.into(), regular(12.5), t.dim);
         let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(16.0, 4.0), Sense::hover());
         ui.painter().circle_filled(rect.left_center() + vec2(4.0, 0.0), 3.5, color);
         put(ui.painter(), rect.right_center(), Align2::RIGHT_CENTER, galley);
+        // The prices and this panel would be behind the game otherwise.
+        note(ui, "The game has to be in Windowed Fullscreen.", t.faint);
     });
 }
 

@@ -141,17 +141,42 @@ impl KeptText {
         sequence() == self.own_change
     }
 
+    /// The text stays known until [`Self::forget`], because a late answer of the game may take its place once more.
     pub fn give_back(&mut self, is_worth_it: impl FnOnce(&str) -> bool) {
-        let Some(text) = self.text.take().filter(|text| self.is_lost && is_worth_it(text)) else { return };
-        if write(&text) {
+        let Some(text) = self.missing(is_worth_it) else { return };
+        if write(text) {
             self.own_change = sequence();
         }
+        self.is_lost = false; // if the clipboard is busy now, another try would only hold up the hotkeys
+    }
+
+    fn missing(&self, is_worth_it: impl FnOnce(&str) -> bool) -> Option<&str> {
+        self.text.as_deref().filter(|text| self.is_lost && is_worth_it(text))
+    }
+
+    pub fn forget(&mut self) {
+        self.text = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_is_missing_after_every_item() {
+        let mut kept = KeptText { text: Some("a text".into()), ..KeptText::default() };
+        assert_eq!(kept.missing(|_| true), None, "it is still there");
+        for _ in 0..2 {
+            kept.lose();
+            assert_eq!((kept.missing(|_| true), kept.missing(|_| false)), (Some("a text"), None));
+            kept.is_lost = false; // it was given back
+            assert_eq!(kept.missing(|_| true), None);
+        }
+        kept.lose();
+        kept.forget();
+        assert_eq!(kept.missing(|_| true), None);
+    }
 
     /// It empties the clipboard: `cargo test -p win -- --ignored stored`.
     #[test]

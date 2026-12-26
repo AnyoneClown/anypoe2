@@ -1,9 +1,9 @@
 //! Going over the items with the hotkey held. When the next one is copied is decided by `Sweep` of `marks`.
 
+use super::copy::is_over_panel;
 use super::keys::press_copy;
 use super::{Input, SWEEP_MS, TIMER_SWEEP};
 use crate::game::{cursor, game_is_active};
-use crate::panel;
 use crate::prices::is_held;
 use marks::{Item, Outcome, Placed, Point, Step, Sweep, Tip};
 use settings::hotkey::{Hotkey, ALT, CTRL, SHIFT};
@@ -14,11 +14,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 impl Input {
     /// The hotkey has been pressed on an item. The others follow if it stays down.
-    pub(super) fn begin_sweep(&mut self, point: Point, now: Instant) {
+    pub(super) fn begin_sweep(&mut self, sweep: Sweep) {
         // Shift and Alt are released before anything is copied, and without them the key itself would reach the game
         // for as long as it is held.
         if self.main_hotkey().is_some_and(|hotkey| hotkey.modifiers & (SHIFT | ALT) == 0) {
-            self.sweep = Some(Sweep::begin(point, now));
+            self.sweep = Some(sweep);
             unsafe { SetTimer(self.window, TIMER_SWEEP, SWEEP_MS, None) };
         }
     }
@@ -31,9 +31,14 @@ impl Input {
         if !is_down {
             sweep.release();
         }
-        let may_press = cells.may_hold(cursor) && !(panel::is_visible() && panel::is_at(cursor));
-        match sweep.step(cursor, may_press, Instant::now(), &cells) {
+        let may_press = cells.may_hold(cursor) && !is_over_panel(cursor);
+        let step = sweep.step(cursor, may_press, Instant::now(), &cells);
+        if self.is_copied_by_hand() {
+            return self.leave_clipboard();
+        }
+        match step {
             Step::Wait => {}
+            Step::Listen => self.give_back_clipboard(),
             Step::Press => {
                 self.leave_first_press();
                 self.follow_prices(); // a click made until now still counts
@@ -50,6 +55,17 @@ impl Input {
         if self.sweep.take().is_some() && !self.copying.is_waiting() {
             self.give_back_clipboard();
         }
+    }
+
+    /// After the release the player may press Ctrl+C in the game. What comes then is no answer to the last press.
+    pub(super) fn is_copied_by_hand(&self) -> bool {
+        self.sweep.as_ref().is_some_and(Sweep::is_released) && is_held(VK_CONTROL) && is_held(b'C' as u16)
+    }
+
+    /// What is on the clipboard, or is about to be, belongs to the player.
+    pub(super) fn leave_clipboard(&mut self) {
+        self.kept.forget();
+        self.end_sweep();
     }
 
     /// The cursor has gone on, so nobody wants to be told any more that nothing lay under the first press.

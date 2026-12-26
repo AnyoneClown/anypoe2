@@ -3,7 +3,7 @@
 use super::theme::{semibold, theme};
 use super::widgets::{button, icon, link, note, Icon, Tone};
 use super::{format, proxies, Action, SIDE};
-use app::{count, State, Update};
+use app::{count, State, Trouble, Update};
 use eframe::egui::{vec2, Align, Color32, Label, Layout, Rect, Response, RichText, Sense, Ui};
 use net::Health;
 use std::time::Instant;
@@ -31,31 +31,19 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
             ui.label(RichText::new(format!("≈ {}", format::value(total, state.rates.as_ref()))).font(semibold(14.0)).color(t.accent));
             note(ui, format!("{priced} priced"), t.dim);
         }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.scope(|ui| {
-                // Room for the link after a long text.
-                let link = if state.removal.is_some() {
-                    45.0
-                } else if news.is_some() {
-                    80.0
-                } else {
-                    0.0
-                };
-                ui.set_max_width(ui.available_width() - link);
-                match &news {
-                    Some((text, ..)) => drop(Line::of(text.clone(), t.text).show(ui, state)),
-                    None => drop(status(state, queued).show(ui, state)),
-                }
-            });
-            if let Some((_, Some((word, hint, action)))) = news {
-                if link(ui, word).on_hover_text(hint).clicked() {
-                    actions.push(action);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| match news {
+            Some((text, offer)) => {
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width() - 80.0); // room for the link after a long text
+                    Line::of(text, t.text).show(ui, state);
+                });
+                if let Some((word, hint, action)) = offer {
+                    if link(ui, word).on_hover_text(hint).clicked() {
+                        actions.push(action);
+                    }
                 }
             }
-            // Something else may have been said since then, so the hint tells what the link is about.
-            if state.removal.as_ref().is_some_and(|removal| link(ui, "Undo").on_hover_text(&removal.text).clicked()) {
-                actions.push(Action::Undo);
-            }
+            None => status(state, queued).show_with_link(ui, state, actions),
         });
     });
     ui.add_space(3.0);
@@ -134,12 +122,31 @@ pub struct Line {
     is_problem: bool,
     /// The limits of trade have to do with it.
     with_limits: bool,
+    /// It stays until the player says that they have read it.
+    trouble: Option<Trouble>,
 }
 
 impl Line {
     /// Only this text. If it is cut, all of it is in the hint.
     pub fn of(text: String, color: Color32) -> Self {
-        Self { more: vec![text.clone()], text, color, is_problem: false, with_limits: false }
+        Self { more: vec![text.clone()], text, color, is_problem: false, with_limits: false, trouble: None }
+    }
+
+    /// The same with what the player can do about it at the end: take back what was removed, or put away what they have read.
+    pub fn show_with_link(&self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+        ui.scope(|ui| {
+            // Room for the link after a long text.
+            let link = if state.removal.is_some() || self.trouble.is_some() { 45.0 } else { 0.0 };
+            ui.set_max_width(ui.available_width() - link);
+            self.show(ui, state);
+        });
+        if let Some(trouble) = self.trouble.filter(|_| link(ui, "OK").on_hover_text("Puts this message away").clicked()) {
+            actions.push(Action::Dismiss(trouble));
+        }
+        // Something else may have been said since then, so the hint tells what the link is about.
+        if state.removal.as_ref().is_some_and(|removal| link(ui, "Undo").on_hover_text(&removal.text).clicked()) {
+            actions.push(Action::Undo);
+        }
     }
 
     pub fn show(&self, ui: &mut Ui, state: &State) -> Response {
@@ -174,19 +181,27 @@ pub fn said(state: &State) -> Option<Line> {
 pub fn problem(state: &State) -> Option<Line> {
     let connection = [state.network.problem(), state.trade_problem.as_deref()];
     let with_limits = connection.iter().any(Option::is_some);
-    let all = [state.game_problem.as_deref()].into_iter().chain(connection).chain([state.hotkey_problem.as_deref()]);
+    let troubles = state.troubles.values().map(|text| Some(text.as_str()));
+    let all = [state.game_problem.as_deref()].into_iter().chain(troubles).chain(connection).chain([state.hotkey_problem.as_deref()]);
     let more: Vec<String> = all.flatten().map(format::capitalized).collect();
-    Some(Line { text: brief(more.first()?).into(), color: theme().warn, more, is_problem: true, with_limits })
+    let trouble = state.troubles.keys().next().copied().filter(|_| state.game_problem.is_none());
+    Some(Line { text: brief(more.first()?).into(), color: theme().warn, more, is_problem: true, with_limits, trouble })
+}
+
+/// The same for a page that has something else to say as long as nothing of the player is in danger.
+pub fn trouble(state: &State) -> Option<Line> {
+    problem(state).filter(|line| line.trouble.is_some())
 }
 
 fn status(state: &State, queued: usize) -> Line {
-    let plain = |text: String| Line { text, color: theme().dim, more: Vec::new(), is_problem: false, with_limits: true };
+    let plain = |text: String| Line { more: Vec::new(), with_limits: true, ..Line::of(text, theme().dim) };
     if let Some(said) = said(state) {
         return said;
     }
     match problem(state) {
-        // Without the keys there is nothing to price, and everything else can wait until there is.
-        Some(problem) if queued == 0 || state.game_problem.is_some() => problem,
+        // Without the keys there is nothing to price, and everything else can wait until there is. The prices come without
+        // anybody looking, but a list that cannot be saved is lost.
+        Some(problem) if queued == 0 || state.game_problem.is_some() || problem.trouble.is_some() => problem,
         // This is why the prices do not come.
         Some(problem) if state.is_stuck() => Line { text: format!("{}, {}", problem.text, next_step(state)), ..problem },
         _ if queued > 0 => match waiting(state) {

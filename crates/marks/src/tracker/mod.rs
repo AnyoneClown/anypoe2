@@ -80,7 +80,7 @@ pub struct Marks {
     board: Board,
     /// The prices in the tab of the currency.
     loose: Vec<Loose>,
-    /// Where the game was when they were copied.
+    /// Where the game was at the last look, and when they were copied.
     game: Area,
     /// The last clicked cell of the inventory. Its item has probably left it.
     taken: Option<(Cell, Instant)>,

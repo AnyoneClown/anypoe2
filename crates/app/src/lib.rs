@@ -22,7 +22,7 @@ pub use leagues::is_private_league;
 pub use maps::{run_maps, Log, Maps};
 pub use shared::{run_keeper, LockedState, Shared};
 pub use shop::{Check, Sale, Shop, Verdict, Ware};
-pub use state::{Added, Before, Notice, State};
+pub use state::{Added, Before, Notice, State, Trouble};
 pub use updates::{run_updates, Update};
 pub use watched::{must_be_unlocked, Watched};
 pub use worker::run_worker;

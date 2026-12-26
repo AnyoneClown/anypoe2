@@ -32,6 +32,14 @@ impl Area {
 /// Column and row.
 pub type Cell = (i32, i32);
 
+/// Where the cursor was, and where the game was then. Once the game has moved or has got another size, the same place in it
+/// is at another point of the screen, see [`Layout::target_of`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Spot {
+    pub point: (i32, i32),
+    pub game: Area,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
     /// The inventory of the character.
@@ -251,6 +259,18 @@ impl Layout {
             Some(names) if y < names => Target::Tabs,
             _ => Target::Nothing,
         }
+    }
+
+    /// What is at this place of the stash, wherever the game was when the cursor pointed at it.
+    pub(super) fn target_of(&self, spot: Spot) -> Target {
+        let (x, y) = spot.point;
+        if spot.game == self.game {
+            return self.target(x, y);
+        }
+        // The stash keeps to the left edge and grows with the height.
+        let was = Self::of(spot.game, Tab::GOODS);
+        let now = |value: i32, from: f32, to: f32| (to + (value as f32 + 0.5 - from) / was.unit * self.unit).floor() as i32;
+        self.target(now(x, was.left, self.left), now(y, was.top, self.top))
     }
 
     /// Where a tab of the stash shows what is in it, and how many pixels a unit has.

@@ -16,7 +16,7 @@ use super::prices::{mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
 use super::{panel, wide};
 use app::{Added, Shared};
-use hotkeys::read_hotkeys;
+use hotkeys::{read_hotkeys, tell_hotkey_problem};
 use maps::Looking;
 use marks::{Copying, Point, Sweep, Tabs, Tip};
 use settings::hotkey::{key_code, Hotkey};
@@ -217,11 +217,15 @@ impl Input {
         let state = self.shared.lock();
         let s = &state.settings;
         let options = Options { hotkeys: read_hotkeys(s), restore_clipboard: s.restore_clipboard, price_marks: s.price_marks };
-        self.warned_about_hotkey &= options.hotkeys == self.options.hotkeys;
+        let has_new_hotkeys = options.hotkeys != self.options.hotkeys;
+        self.warned_about_hotkey &= !has_new_hotkeys;
         self.options = options;
         let inventory_key = key_code(&s.inventory_key).unwrap_or(b'I' as u32);
         let tabs = Tabs::of(s);
         drop(state);
+        if has_new_hotkeys {
+            tell_hotkey_problem(&self.shared, None); // it was about the old ones
+        }
         self.prices.set_options(inventory_key, tabs);
         self.warned_about_tab = false;
         if !self.options.price_marks {
@@ -254,6 +258,7 @@ impl Input {
         let game = find_game();
         let found = game.is_some();
         if !found {
+            tell_hotkey_problem(&self.shared, None);
             self.prices.marks.clear();
         } else if let Some(game) = game.and_then(client_rect).filter(|_| active) {
             panel::stand(&game);

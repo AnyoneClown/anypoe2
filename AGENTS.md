@@ -57,6 +57,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | the regexes the player keeps for the search field of the stash | `settings/src/regex.rs`; their page and its form: `ui/src/regex_page.rs` |
 | looking for a newer version, and bringing it | `update/src/`, `app/src/updates.rs`; the setup: `tools/setup.iss`; the release: `.github/workflows/release.yml` |
 | the list, the footer, the title | `ui/src/list.rs`, `footer.rs`, `title_bar.rs` |
+| what the player must not miss, such as a list that cannot be saved | `Trouble` in `app/src/state.rs`; who tells it: `app/src/shared.rs`; how it is shown: `ui/src/footer.rs` |
 | the details of the selected item | `ui/src/details/` |
 | a page of the settings | its file in `ui/src/settings_page/`, or `ui/src/proxies.rs` |
 | a new setting | `settings/src/lib.rs`, its range in `storage.rs`, and its place on a page of the settings |

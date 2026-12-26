@@ -53,6 +53,55 @@ fn what_is_exchanged_seldom_is_looked_for_in_older_hours() {
     assert_eq!((prices(&w)[0], w.statuses()[0].clone(), w.market.hours.len()), (None, Status::Done, 12));
 }
 
+/// So many minutes after a full hour somebody needs the price of an Omen of Chance. Returns which hours are asked
+/// for, how many hours ago each of them ended, and until when the exchange was looked at then.
+fn ask(w: &mut Worker<Script>, start: Instant, minute: i64, newest: Result<Goods, TradeError>) -> (Vec<i64>, i64) {
+    let (now, time) = (start + Duration::from_secs(minute as u64 * 60), 1000 * HOUR + minute * 60);
+    let shared = w.shared.clone();
+    let mut state = shared.lock();
+    state.entries[0].set_status(Status::Pending);
+    let mut asked = Vec::new();
+    while let Some(hour) = w.goods.next(&mut state, now, time) {
+        asked.push(999 - hour / HOUR);
+        let answer = if asked.last() == Some(&0) { newest.clone() } else { super::goods::hour(&[(CHANCE, 10.0, 500.0)]) };
+        w.goods.hear(&mut state, hour, answer, now, time);
+    }
+    assert_eq!(state.entries[0].status, Status::Done);
+    (asked, state.entries[0].priced_at.unwrap() - 1000 * HOUR)
+}
+
+#[test]
+fn an_hour_that_is_not_written_down_yet_is_asked_for_again() {
+    let start = Instant::now();
+    for missing in [Ok(Goods::default()), Err(TradeError::Rejected("trade answered 404".into()))] {
+        let mut w = worker(vec![], &[]);
+        assert!(w.shared.lock().add(&stack("Omen of Chance", 1)));
+        // The price comes from the hour before, and is as old as that.
+        assert_eq!(ask(&mut w, start, 1, missing.clone()), (vec![0, 1], -HOUR));
+        assert_eq!(ask(&mut w, start, 3, missing.clone()), (vec![], -HOUR), "not all the time");
+        assert_eq!(ask(&mut w, start, 7, hour(&[(CHANCE, 10.0, 600.0)])), (vec![0], 0));
+        assert_eq!(prices(&w), [Some(60.0)]);
+        assert_eq!(ask(&mut w, start, 59, missing), (vec![], 0));
+    }
+}
+
+#[test]
+fn an_hour_that_stays_empty_is_believed_in_the_end() {
+    let (mut w, start) = (worker(vec![], &[]), Instant::now());
+    assert!(w.shared.lock().add(&stack("Omen of Chance", 1)));
+    let nothing = || Ok(Goods::default());
+    let mut asked = 0;
+    for minute in 1..60 {
+        let (hours, until) = ask(&mut w, start, minute, nothing());
+        asked += hours.contains(&0) as usize;
+        assert_eq!(until, if minute < 21 { -HOUR } else { 0 }, "minute {minute}");
+    }
+    assert_eq!(asked, 5);
+    // Nobody asks for it as long as nobody needs it.
+    let state = w.shared.clone();
+    assert_eq!(w.goods.next(&mut state.lock(), start + Duration::from_secs(600), 1000 * HOUR + 600), None);
+}
+
 #[test]
 fn stacks_and_waystones_do_not_wait_for_each_other() {
     let mut w = worker(vec![], &["A"]);

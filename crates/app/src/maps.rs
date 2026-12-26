@@ -6,6 +6,7 @@
 use super::Shared;
 use journal::{usual, Experience, Follower, Gain, Look, Played, Run};
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -13,6 +14,8 @@ use std::time::Duration;
 use trade::unix_now;
 
 const EVERY: Duration = Duration::from_secs(1);
+/// After one mistake after another the log is read anew no more often than this.
+const SELDOM: Duration = Duration::from_secs(300);
 /// What is older is of no use any more: another league, another character.
 const DAYS: i64 = 30 * 86_400;
 /// A few weeks of looking after every map or two.
@@ -99,11 +102,42 @@ impl Maps {
 /// Follows the log for as long as the program is open. `find` tells where the log of the running game is, and `ahead` how far
 /// the clock on the wall is ahead of that of the world.
 pub fn run_maps(shared: Arc<Shared>, find: impl Fn() -> Option<PathBuf>, ahead: impl Fn() -> i64) {
-    let mut follower = None;
+    let (mut follower, mut pause) = (None, EVERY);
     loop {
-        follow(&shared, &mut follower, find(), ahead());
-        sleep(EVERY);
+        pause = follow_or_begin_anew(&shared, &mut follower, &find, &ahead, pause);
+        sleep(pause);
     }
+}
+
+/// Goes on even if there is a mistake in it. Returns the pause after it, which was so long the last time: what has gone wrong
+/// may go wrong every time, and reading the whole log again takes a while.
+fn follow_or_begin_anew(
+    shared: &Shared,
+    follower: &mut Option<Follower>,
+    find: impl Fn() -> Option<PathBuf>,
+    ahead: impl Fn() -> i64,
+    pause: Duration,
+) -> Duration {
+    if catch_unwind(AssertUnwindSafe(|| follow(shared, follower, find(), ahead()))).is_ok() {
+        return EVERY;
+    }
+    // Nobody knows what is still right. So the log is read from the start again, and until then no clock goes on.
+    *follower = None;
+    let log = Log::Failed("there is a mistake in this program, see error.log".into());
+    let is_known = {
+        let maps = &shared.lock().maps;
+        maps.log == log && !maps.is_inside() && !maps.is_running()
+    };
+    if !is_known {
+        {
+            let maps = &mut shared.lock().maps;
+            let played = Arc::make_mut(&mut maps.played);
+            (played.is_inside, played.inside_since) = (false, None);
+            maps.log = log;
+        }
+        shared.show();
+    }
+    (pause * 2).min(SELDOM)
 }
 
 fn follow(shared: &Shared, follower: &mut Option<Follower>, found: Option<PathBuf>, ahead: i64) {
@@ -195,6 +229,42 @@ mod tests {
         let maps = &shared.lock().maps;
         assert_eq!((maps.is_inside(), maps.played.runs[0].seconds, &maps.path), (false, 180, &Some(path)));
         assert_eq!(maps.played.away_since, Some(maps.played.runs[0].ended));
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_mistake_stops_the_clock_and_the_log_is_read_anew() {
+        let folder = std::env::temp_dir().join(format!("waystone-maps-mistake-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Client.txt");
+        fs::write(&path, LINES).unwrap();
+        let (shared, mut follower) = (Shared::default(), None);
+        let mut step = |is_wrong: bool, pause: Duration| {
+            let find = || if is_wrong { panic!("made up") } else { Some(path.clone()) };
+            follow_or_begin_anew(&shared, &mut follower, find, || 0, pause)
+        };
+        assert_eq!(step(false, EVERY), EVERY);
+        let played = shared.lock().maps.played.clone();
+        assert!(shared.lock().maps.is_running());
+
+        let mut pause = step(true, EVERY);
+        {
+            let maps = &shared.lock().maps;
+            assert!(!maps.is_running() && !maps.is_inside() && matches!(maps.log, Log::Failed(_)));
+            assert_eq!(maps.played.runs, played.runs, "the maps are still there");
+        }
+        // It happens again and again.
+        let revision = shared.revision();
+        for _ in 0..9 {
+            let longer = step(true, pause);
+            assert!(longer > pause || longer == SELDOM);
+            pause = longer;
+        }
+        assert_eq!((pause, shared.revision()), (SELDOM, revision));
+
+        assert_eq!(step(false, pause), EVERY);
+        let maps = &shared.lock().maps;
+        assert_eq!((&maps.log, &maps.played), (&Log::Read, &played));
         let _ = fs::remove_dir_all(folder);
     }
 

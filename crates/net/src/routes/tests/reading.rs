@@ -49,7 +49,22 @@ fn the_own_connection_alone_tells_why_and_searches_go_on() {
 #[test]
 fn without_a_working_address_there_is_a_moment_to_try_again() {
     let routes = working(false, &["10.0.0.1:80"]);
-    let result = read(&routes, Server::Other, &|_| Err(Error::ConnectionFailed));
+    let result = read(&routes, Server::Trade, &|_| Err(Error::ConnectionFailed));
     assert_eq!(result, (vec!["10.0.0.1:80".into()], Err(TradeError::Limited(routes.next_check().unwrap()))));
     assert!(routes.any_agent().is_none());
+    // Neither can anything else be read then.
+    let result = read(&routes, Server::Other, &|_| answer(200, &[]));
+    assert_eq!(result, (Vec::new(), Err(TradeError::Limited(routes.next_check().unwrap()))));
+}
+
+#[test]
+fn another_server_that_is_out_of_order_does_not_stop_the_searches() {
+    let routes = working(true, &["10.0.0.1:80", "10.0.0.2:80", "10.0.0.3:80"]);
+    for _ in 0..2 {
+        let (tried, result) = read(&routes, Server::Other, &|_| Err(Error::HostNotFound));
+        assert_eq!((tried.len(), &tried[0][..]), (3, OWN_NAME));
+        assert!(matches!(result, Err(TradeError::Temporary(_))));
+    }
+    assert!(routes.network().routes.iter().all(|r| r.health == Health::Works));
+    assert!(search(&routes, &|_| answer(200, &[])).1.is_ok());
 }

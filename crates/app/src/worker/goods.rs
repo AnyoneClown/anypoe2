@@ -19,6 +19,11 @@ const MOST_HOURS: u32 = 12;
 const PAUSES: [u64; 3] = [5, 30, 120];
 /// Whoever still waits after so many failures in a row is told why.
 const MOST_FAILURES: usize = 3;
+/// For so many seconds after an hour is over, nothing in it may only mean that it is not written down yet. Later it
+/// means that nothing was exchanged.
+const WRITTEN_AFTER: i64 = 1200;
+/// How long to leave such an hour alone.
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub(super) struct KnownGoods {
@@ -32,6 +37,8 @@ pub(super) struct KnownGoods {
     asked: Option<i64>,
     failures: usize,
     pub(super) retry_at: Option<Instant>,
+    /// The newest hour was probably not written down yet. From then on whoever needs a price asks for it again.
+    again_at: Option<Instant>,
 }
 
 fn is_waiting(entry: &&Entry) -> bool {
@@ -46,7 +53,8 @@ impl KnownGoods {
             return None;
         }
         let newest = time / HOUR * HOUR - HOUR; // the last one that is over
-        if (self.league.as_str(), self.newest) != (state.settings.league.as_str(), newest) && self.asked.is_none() {
+        let is_known = (self.league.as_str(), self.newest) == (state.settings.league.as_str(), newest);
+        if self.asked.is_none() && (!is_known || self.again_at.is_some_and(|at| at <= now)) {
             *self = Self { league: state.settings.league.clone(), newest, ..Self::default() };
         }
         if self.asked.is_some() || self.retry_at.is_some_and(|at| at > now) {
@@ -68,22 +76,28 @@ impl KnownGoods {
             return;
         }
         let (settings, rates) = (&state.settings, state.rates.unwrap_or_default());
+        let found_at = if self.again_at.is_some() { self.newest } else { self.newest + HOUR };
         for entry in state.entries.iter_mut().filter(|entry| is_waiting(&&**entry)) {
             let Some(good) = entry.item.good() else { continue };
             let traded = self.goods.get(good.place).copied().unwrap_or_default();
             let stack = Stack { count: good.count, traded, hours: self.hours };
             if stack.is_settled() || self.hours >= MOST_HOURS {
-                let result = PriceResult::exchanged(&entry.item, stack, &rates, settings, self.newest + HOUR);
+                let result = PriceResult::exchanged(&entry.item, stack, &rates, settings, found_at);
                 entry.finish(result, settings);
             }
         }
     }
 
-    pub(super) fn hear(&mut self, state: &mut State, hour: i64, answer: Result<Goods, TradeError>, now: Instant) {
+    /// `now` and `time` are the same moment.
+    pub(super) fn hear(&mut self, state: &mut State, hour: i64, answer: Result<Goods, TradeError>, now: Instant, time: i64) {
         if self.asked != Some(hour) {
             return;
         }
         self.asked = None;
+        let is_empty = answer.as_ref().map_or_else(|e| matches!(e, TradeError::Rejected(_)), Goods::is_empty);
+        if is_empty && hour == self.newest && time < hour + HOUR + WRITTEN_AFTER {
+            self.again_at = Some(now + LOOK_AGAIN);
+        }
         match answer {
             Ok(goods) => self.goods.merge(&goods),
             // There is something wrong with this hour, but the others may be there.

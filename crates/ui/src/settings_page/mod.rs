@@ -54,6 +54,8 @@ pub(super) struct SettingsPage {
     /// Whether a field had the focus in the previous frame: egui takes it away on Escape before the
     /// page is drawn.
     had_focus: bool,
+    /// The page was opened to write the account, so its field gets the cursor.
+    pub(super) wants_account: bool,
     /// Where the panel was when everything was reset, and whether the clock of the map was over the game and where. They go
     /// back to their usual places, unless they have been moved since then.
     reset_from: Option<(Place, (bool, Place))>,
@@ -71,6 +73,7 @@ impl SettingsPage {
             capture: None,
             refused: None,
             had_focus: false,
+            wants_account: false,
             reset_from: None,
         }
     }
@@ -105,7 +108,7 @@ impl SettingsPage {
                 if let Some(problem) = problem.filter(|_| state.notice.is_none()) {
                     note(ui, problem, t.bad);
                 } else if let Some(line) = said(state).or_else(|| footer::problem(state)) {
-                    line.show(ui, state);
+                    line.show_with_link(ui, state, actions);
                 }
             });
             ui.horizontal(|ui| {

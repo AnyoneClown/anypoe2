@@ -41,6 +41,9 @@ pub enum Step {
     Wait,
     /// Copy what is under the cursor.
     Press,
+    /// The hotkey has been released, and probably nothing lay under the last press. So the player gets the clipboard back
+    /// at once, but if the game was only busy, its answer still counts.
+    Listen,
     /// The hotkey has been released, and nothing is on its way any more.
     End,
 }
@@ -99,6 +102,11 @@ impl Sweep {
         }
     }
 
+    /// The same where nothing can be copied, such as over the panel. So nothing has been pressed yet.
+    pub fn beside(point: Point, now: Instant) -> Self {
+        Self { asked: None, ..Self::begin(point, now) }
+    }
+
     /// The first press has got this answer.
     pub fn skip(&mut self, item: Item) {
         (self.last, self.is_first) = (Some(item), true);
@@ -107,6 +115,16 @@ impl Sweep {
 
     pub fn release(&mut self) {
         self.is_released = true;
+    }
+
+    pub fn is_released(&self) -> bool {
+        self.is_released
+    }
+
+    /// The last press, if its answer may still come. That is not one to whatever is pressed after it. The first press does
+    /// not count, because it is answered elsewhere.
+    pub fn unanswered(&self) -> Option<(Point, Instant)> {
+        self.asked.filter(|asked| asked.at > self.begun).map(|asked| (asked.point, asked.at))
     }
 
     /// Changes of the clipboard are of interest only while this is so.
@@ -149,7 +167,8 @@ impl Sweep {
             return Step::Wait;
         }
         if self.is_released {
-            return Step::End;
+            let may_come = self.unanswered().is_some_and(|(_, at)| now.duration_since(at) < LATE);
+            return if may_come { Step::Listen } else { Step::End };
         }
         // An item that has not answered is asked again when the cursor comes back: the game may have missed the key.
         let in_vain = self.asked.filter(|asked| asked.at >= self.since).map(|asked| asked.point);

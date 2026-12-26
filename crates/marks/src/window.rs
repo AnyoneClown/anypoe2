@@ -7,6 +7,7 @@
 //! is than the stash, so what several items tell is simply added up. The numbers were chosen by
 //! trying them on random items and an imprecise aim.
 
+use super::layout::Spot;
 use super::Known;
 
 /// Items with a price are likelier to be in the shop. But where there is one in the stash, there are
@@ -25,24 +26,24 @@ const UNNOTICED: f32 = 4.0;
 /// Something that was copied in the stash or in the shop.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Copied {
-    pub point: (i32, i32),
+    pub spot: Spot,
     pub item: Known,
     /// What the place of the cursor tells.
     aim: f32,
 }
 
 impl Copied {
-    /// `shop` and `stash` tell how far the point is from the middle of a cell there, see
+    /// `shop` and `stash` tell how far the spot is from the middle of a cell there, see
     /// [`Grid::miss`](super::Grid); `None` when there is no cell. Somebody who goes over the items with the hotkey
     /// held points at the middle of none, so that distance tells nothing unless the item `is_aimed` at.
-    pub fn new(point: (i32, i32), item: Known, shop: Option<f32>, stash: Option<f32>, is_aimed: bool) -> Self {
+    pub fn new(spot: Spot, item: Known, shop: Option<f32>, stash: Option<f32>, is_aimed: bool) -> Self {
         let aim = match (shop, stash) {
             (Some(_), Some(_)) if !is_aimed => 0.0,
             (Some(shop), Some(stash)) => (stash - shop) * AIM,
             (Some(_), None) => CERTAIN,
             _ => -CERTAIN,
         };
-        Self { point, item, aim }
+        Self { spot, item, aim }
     }
 
     pub fn is_for_shop(&self) -> bool {
@@ -86,7 +87,7 @@ impl Trail {
 
     /// The same item under the same cursor tells nothing new.
     pub fn push(&mut self, copied: Copied) {
-        self.0.retain(|c| (c.item.id, c.point) != (copied.item.id, copied.point));
+        self.0.retain(|c| (c.item.id, c.spot) != (copied.item.id, copied.spot));
         self.0.push(copied);
     }
 
@@ -111,12 +112,14 @@ impl Trail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::FULL_HD;
     use item::Class;
 
     /// Items with these prices and aims.
     fn trail(items: &[(bool, f32)]) -> Trail {
         let item = |is_listed| Known { id: 0, class: Class::Waystone, is_distinct: true, is_listed };
-        Trail(items.iter().map(|(is_listed, aim)| Copied { point: (0, 0), item: item(*is_listed), aim: *aim }).collect())
+        let spot = Spot { point: (0, 0), game: FULL_HD };
+        Trail(items.iter().map(|(is_listed, aim)| Copied { spot, item: item(*is_listed), aim: *aim }).collect())
     }
 
     #[test]

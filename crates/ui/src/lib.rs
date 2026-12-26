@@ -73,6 +73,8 @@ pub struct App {
     /// Closing the program loses the list, so it takes a second click soon after the first. The time
     /// here and below is that of the interface, in seconds.
     close_asked: Option<f64>,
+    /// The player has clicked for the second time, so they know what gets lost.
+    knows_loss: bool,
     /// Nothing brings the proxies back either.
     removal_asked: Option<f64>,
     /// The last click whose double click would do something else.
@@ -115,6 +117,7 @@ impl App {
             asked: 0,
             has_system_fonts: false,
             close_asked: None,
+            knows_loss: false,
             removal_asked: None,
             guarded: None,
             waiting: Vec::new(),
@@ -217,8 +220,14 @@ impl eframe::App for App {
 
     /// The last change may still be on its way to the file.
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        let _ = self.shared.save_settings();
-        let _ = self.shared.save_list();
+        let settings = self.shared.save_settings().err().map(|error| format!("The last settings could not be saved: {error}"));
+        let list = self.shared.save_list().err().map(|error| format!("The list could not be saved: {error}"));
+        let list = list.filter(|_| actions::at_stake(&self.shared.lock()).is_some());
+        // Windows can close the program without the question about it.
+        if !self.knows_loss && (settings.is_some() || list.is_some()) {
+            let all: Vec<String> = settings.into_iter().chain(list).collect();
+            let _ = self.shared.unsaved.set(all.join("\n\n"));
+        }
     }
 
     /// The colour of whatever is not painted, for example for a moment while the panel is resized.
