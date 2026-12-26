@@ -75,7 +75,8 @@ pub fn currency_tab() {
     for (i, name) in (0..).zip(["Chaos Orb", "Divine Orb", "Exalted Orb", "Regal Orb", "Vaal Orb", "Orb of Chance"]) {
         assert!(state.add(&format!("Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 7/20\n")));
         let point = (250 + i * 170, 400 + i * 7 % 5 * 230);
-        marks.answer_at(game, &Tabs::default(), point, Item::Known(Known::of(&state.entries[0])));
+        // A price hangs only where the cell is not known.
+        marks.answer_at(game, &Tabs::default(), point, Item::Known(Known { good: None, ..Known::of(&state.entries[0]) }));
         if i == 0 || i == 5 {
             let (area, mut stamps) = marks.loose_stamps(&state, game);
             for (stamp, amount) in stamps.iter_mut().zip(12..) {

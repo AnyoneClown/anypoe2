@@ -26,8 +26,10 @@ pub(super) struct Prices {
     shown: Option<Shown>,
     inventory: Sheet,
     stash: Sheet,
-    /// Those in the tab of the currency.
+    /// Those of currency in the stash that hang where it was copied.
     loose: Sheet,
+    /// Those of the stacks whose cells are known.
+    stacks: Sheet,
     keys: Keys,
     tabs: Tabs,
     /// Windows reports the mouse wheel to this program, and the clicks too.
@@ -99,6 +101,7 @@ impl Prices {
             inventory: Sheet::new("Waystone Pricer prices", false),
             stash: Sheet::new("Waystone Pricer stash prices", false),
             loose: Sheet::new("Waystone Pricer currency prices", true),
+            stacks: Sheet::new("Waystone Pricer stack prices", false),
             keys: Keys::default(),
             tabs: Tabs::default(),
             hears_wheel: false,
@@ -245,16 +248,17 @@ impl Prices {
             return;
         }
         let layout = Layout::of(game, self.marks.tab());
-        let (inventory, stash, loose, theme) = {
+        let (inventory, stash, loose, stacks, theme) = {
             let state = shared.lock();
             self.marks.follow_game(game);
             self.marks.tidy(&state, Instant::now());
             self.shown = Some((game, state.revision(), self.marks.revision(), pictures_version()));
             let stamps = |container| layout.grid(container).map(|grid| (grid.whole(), self.marks.stamps(&state, container, grid)));
-            (stamps(Container::Inventory), stamps(Container::Stash), self.marks.loose_stamps(&state, game), state.settings.theme)
+            let (loose, stacks) = (self.marks.loose_stamps(&state, game), self.marks.stack_stamps(&state));
+            (stamps(Container::Inventory), stamps(Container::Stash), Some(loose), Some(stacks), state.settings.theme)
         };
-        let done = [self.inventory.show(inventory, theme), self.stash.show(stash, theme), self.loose.show(Some(loose), theme)];
-        if done != [true; 3] {
+        let sheets = [(&mut self.inventory, inventory), (&mut self.stash, stash), (&mut self.loose, loose), (&mut self.stacks, stacks)];
+        if sheets.map(|(sheet, content)| sheet.show(content, theme)) != [true; 4] {
             self.shown = None; // the next time it may work
         }
     }
@@ -264,6 +268,7 @@ impl Prices {
         self.inventory.window.hide();
         self.stash.window.hide();
         self.loose.window.hide();
+        self.stacks.window.hide();
     }
 }
 

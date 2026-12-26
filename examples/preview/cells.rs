@@ -274,62 +274,63 @@ pub(super) fn columns(output: &str, height: i32, columns: &[Vec<Picture>]) {
 }
 
 /// Prices on the stacks in the tab of the currency, and the card of the one under the cursor. The tab in the game belongs
-/// to Grinding Gear Games, so this one is made up: only the sizes are right.
+/// to Grinding Gear Games, so this one is plain: only the cells are where they are there.
 pub(super) fn goods_tab(output: &str, height: i32, state: &State) {
     let game = Area { left: 0, top: 0, width: height * 16 / 9, height };
     let unit = height as f32 / 1600.0;
+    // The left and the upper edge of what is shown.
+    let (left, top) = ((10.0 * unit) as i32, (186.7 * unit).round() as i32);
+    let (width, shown) = ((960.0 * unit).round() as i32, (930.0 * unit) as i32);
+    let table = include_str!("../../crates/marks/src/slots.txt").lines().filter_map(|line| {
+        let fields: Vec<&str> = line.strip_prefix("Currency\t")?.split('\t').collect();
+        let [x, y, width, ..] = [0, 1, 2].map(|i| fields[i].parse::<f32>().unwrap());
+        let at = |from: f32, value: f32| ((from + value) * unit).round() as i32;
+        Some((Area { left: at(25.0, x), top: at(186.7, y), width: at(0.0, width), height: at(0.0, width) }, fields[4]))
+    });
+    let mut places: Vec<(Area, &str)> = table.collect();
     let mut marks = Marks::default();
-    // The middles of the cells, in units of the layout; not all of them are priced.
-    let places: Vec<(i32, i32)> = (0..3)
-        .flat_map(|row| (0..7).map(move |column| (95.0 + column as f32 * 112.0 + (row % 2) as f32 * 30.0, 260.0 + row as f32 * 118.0)))
-        .map(|(x, y)| ((x * unit) as i32, (y * unit) as i32))
-        .collect();
-    let at = |i: usize| places[[1, 8, 3, 5, 11, 16][i % 6]];
-    for (i, entry) in state.entries.iter().enumerate() {
-        marks.answer_at(game, &Tabs::default(), at(i), Item::Known(Known::of(entry)));
+    let middle = |area: &Area| (area.left + area.width / 2, area.top + area.height / 2);
+    let mut priced = Vec::new();
+    for entry in &state.entries {
+        let Some(trade) = entry.item.good().map(|good| good.what().trade) else { continue };
+        // What has no cell of its own in this tab lies in one of those for anything.
+        let own = places.iter().position(|(_, what)| *what == trade);
+        let Some(place) = own.or_else(|| places.iter().position(|(_, what)| *what == "*")) else { continue };
+        places[place].1 = trade;
+        marks.answer_at(game, &Tabs::default(), middle(&places[place].0), Item::Known(Known::of(entry)));
+        priced.push((middle(&places[place].0), entry.id));
     }
-    let (area, stamps) = marks.loose_stamps(state, game);
-    let mut prices = Picture { width: area.width, height: area.height, margin: 0, pixels: vec![0; (area.width * area.height) as usize] };
-    draw_loose(&mut prices.pixels, area.width, &stamps, state.settings.theme);
 
-    // Where the content of the tab begins, and how wide it is.
-    let (start, width) = ((186.7 * unit).round() as i32, (985.0 * unit).round() as i32);
-    let shown = (470.0 * unit) as i32;
     let mut colors = vec![[0x17u8, 0x13, 0x11]; (width * shown) as usize];
-    let side = (78.0 * unit) as i32;
-    for (x, y) in &places {
-        for (dx, dy) in (0..side).flat_map(|dy| (0..side).map(move |dx| (dx, dy))) {
-            let is_edge = dx == 0 || dy == 0 || dx == side - 1 || dy == side - 1;
-            let at = (y - start - side / 2 + dy) * width + x - side / 2 + dx;
-            colors[at as usize] = if is_edge { [0x3a, 0x30, 0x27] } else { [0x0c, 0x0a, 0x09] };
-        }
-    }
-    let mut put = |picture: &Picture, left: i32, top: i32| {
+    let mut put = |picture: &Picture, x: i32, y: i32| {
         for (i, pixel) in (0..).zip(&picture.pixels) {
-            let (x, y) = (left + i % picture.width, top + i / picture.width);
+            let (x, y) = (x - left + i % picture.width, y - top + i / picture.width);
             if (0..width).contains(&x) && (0..shown).contains(&y) {
                 let below = &mut colors[(y * width + x) as usize];
                 *below = over(below, *pixel);
             }
         }
     };
-    // The others only fill the tab.
-    let priced = state.entries.iter().enumerate().filter_map(|(i, entry)| Some((at(i), entry.item.good()?.what().trade)));
-    let others = ["transmute", "aug", "regal", "annul", "vaal", "chance", "gcp", "etcher", "scrap", "whetstone", "wisdom", "mirror"];
-    let priced: Vec<_> = priced.collect();
-    let free: Vec<_> = places.iter().filter(|place| !priced.iter().any(|(at, _)| at == *place)).collect();
-    let others = free.into_iter().copied().zip(others);
-    for ((x, y), name) in priced.iter().copied().chain(others) {
-        let Some(image) = pictures::picture(name) else { continue };
-        let item = Picture { width: side, height: side, margin: 0, pixels: resized(&image, side, side) };
-        put(&item, x - side / 2, y - side / 2 - start);
+    for (area, what) in &places {
+        let inside = |i: i32| (1..area.width - 1).contains(&(i % area.width)) && (1..area.height - 1).contains(&(i / area.width));
+        let cell = (0..area.width * area.height).map(|i| if inside(i) { 0xff0c_0a09 } else { 0xff3a_3027 }).collect();
+        put(&Picture { width: area.width, height: area.height, margin: 0, pixels: cell }, area.left, area.top);
+        if let Some(image) = pictures::picture(what) {
+            let pixels = resized(&image, area.width, area.height);
+            put(&Picture { width: area.width, height: area.height, margin: 0, pixels }, area.left, area.top);
+        }
     }
-    put(&prices, area.left, area.top - start);
-    let mut tip = Tip::price(at(1), state.entries[1].id, true, Instant::now());
+    let (area, stamps) = marks.stack_stamps(state);
+    put(&draw_stamps(area.width, area.height, &stamps, state.settings.theme), area.left, area.top);
+    let (area, stamps) = marks.loose_stamps(state, game);
+    let mut hanging = Picture { width: area.width, height: area.height, margin: 0, pixels: vec![0; (area.width * area.height) as usize] };
+    draw_loose(&mut hanging.pixels, area.width, &stamps, state.settings.theme);
+    put(&hanging, area.left, area.top);
+    let mut tip = Tip::price(priced[0].0, priced[0].1, true, Instant::now());
     if let Some(Hint::Card(card)) = tip.hint(state, Instant::now()) {
         let picture = draw_card(&card, height, state.settings.theme);
         let gap = height / 45 - picture.margin;
-        put(&picture, tip.point.0 + gap, tip.point.1 + gap - start);
+        put(&picture, tip.point.0 + gap, tip.point.1 + gap);
     }
     let bytes: Vec<u8> = colors.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect();
     save(output, width as u32, shown as u32, &bytes);

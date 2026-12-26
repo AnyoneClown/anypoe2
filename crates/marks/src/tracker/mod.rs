@@ -1,9 +1,9 @@
 //! Concludes from keys and clicks what is open, and so where the prices have to be shown.
 //!
 //! What is known, and what can be seen because of it, is here. Three things change it, and each has a
-//! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`). The tab of the
-//! currency has no cells that are known, so it is in a file of its own (`loose`), and so is what trade tells about
-//! the cells of the shop (`shop`).
+//! file: keys and clicks (`keys`), copied items (`copied`), and corrected settings (`tabs`). Nobody
+//! knows in which tab currency lies, so it is in a file of its own (`loose`), and so is what trade tells about the cells
+//! of the shop (`shop`).
 
 mod copied;
 mod keys;
@@ -61,7 +61,7 @@ enum Stash {
     Closed,
     /// It is open, but shows a tab that has not been recognised yet.
     Unknown,
-    /// It shows the currency, whose cells are not known.
+    /// It shows currency. Which tab this is can only be guessed.
     Goods,
     Page(u32),
 }
@@ -78,7 +78,7 @@ impl Stash {
 #[derive(Default)]
 pub struct Marks {
     board: Board,
-    /// The prices in the tab of the currency.
+    /// The prices of the currency in the stash.
     loose: Vec<Loose>,
     /// Where the game was at the last look, and when they were copied.
     game: Area,

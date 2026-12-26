@@ -3,7 +3,7 @@
 
 use super::keys::press_copy;
 use super::{Input, TIMER_COPY};
-use crate::game::{cursor, find_game, game_is_active};
+use crate::game::{cursor, find_game, game_area, game_is_active};
 use crate::{clipboard, panel};
 use app::Before;
 use item::Class;
@@ -169,7 +169,10 @@ impl Input {
         // Over a stack there is room only for the price of all of it, and the card tells what one is worth.
         let is_marked = placed == Placed::Over;
         if !is_marked || known.class == Class::Good {
-            self.show_tip(Tip::price(point, known.id, is_marked, Instant::now()));
+            // In the stash it is the same card that comes when the cursor rests on the stack.
+            let stack = game_area().and_then(|game| self.prices.marks.stack_at(game, point));
+            let at = stack.map_or(point, |(middle, _)| middle);
+            self.show_tip(Tip::price(at, known.id, is_marked, Instant::now()));
         }
         let before = self.added.filter(|added| added.id == known.id).map_or(Before::New, |added| added.before);
         let is_stuck = self.shared.lock().is_stuck();

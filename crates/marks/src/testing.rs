@@ -17,5 +17,5 @@ pub(super) fn layout(game: Area, kind: StashTab, in_folder: bool) -> (Layout, Gr
 }
 
 pub(super) fn waystone(id: u64) -> Known {
-    Known { id, class: Class::Waystone, is_distinct: true, is_listed: false }
+    Known { id, class: Class::Waystone, is_distinct: true, is_listed: false, good: None }
 }

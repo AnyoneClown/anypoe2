@@ -18,13 +18,16 @@ pub struct Known {
     pub is_distinct: bool,
     /// It has a price already, so it is for sale.
     pub is_listed: bool,
+    /// What it is, if it is exchanged: the place in the table of all that.
+    pub good: Option<usize>,
 }
 
 impl Known {
     pub fn of(entry: &Entry) -> Self {
         let item = &entry.item;
         let is_distinct = matches!(item.rarity, Rarity::Magic | Rarity::Rare) && !item.unidentified;
-        Self { id: entry.id, class: item.class(), is_distinct, is_listed: item.note.is_some() }
+        let good = item.good().map(|good| good.place);
+        Self { id: entry.id, class: item.class(), is_distinct, is_listed: item.note.is_some(), good }
     }
 }
 

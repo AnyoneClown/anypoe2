@@ -117,7 +117,7 @@ mod tests {
 
     /// Items with these prices and aims.
     fn trail(items: &[(bool, f32)]) -> Trail {
-        let item = |is_listed| Known { id: 0, class: Class::Waystone, is_distinct: true, is_listed };
+        let item = |is_listed| Known { id: 0, class: Class::Waystone, is_distinct: true, is_listed, good: None };
         let spot = Spot { point: (0, 0), game: FULL_HD };
         Trail(items.iter().map(|(is_listed, aim)| Copied { spot, item: item(*is_listed), aim: *aim }).collect())
     }

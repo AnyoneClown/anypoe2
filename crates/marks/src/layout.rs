@@ -18,6 +18,20 @@ impl Area {
         (self.width as f32 - self.height as f32 * 2.4).max(0.0) / 2.0
     }
 
+    pub(super) fn has(&self, (x, y): (i32, i32)) -> bool {
+        (self.left..self.left + self.width).contains(&x) && (self.top..self.top + self.height).contains(&y)
+    }
+
+    pub(super) fn middle(&self) -> (i32, i32) {
+        (self.left + self.width / 2, self.top + self.height / 2)
+    }
+
+    /// How far a point in it is from its middle, squared; its sides are 1.
+    pub(super) fn miss(&self, (x, y): (i32, i32)) -> f32 {
+        let from_middle = |value: i32, from: i32, size: i32| (value as f32 + 0.5 - from as f32) / size.max(1) as f32 - 0.5;
+        from_middle(x, self.left, self.width).powi(2) + from_middle(y, self.top, self.height).powi(2)
+    }
+
     /// The smallest one that holds all of these.
     pub fn around(areas: impl Iterator<Item = Self>) -> Self {
         let join = |a: Self, b: Self| {
@@ -89,6 +103,11 @@ impl Grid {
     pub fn place(&self, (column, row): Cell) -> Area {
         let (whole, cell) = (self.whole(), self.area(column, row, 1, 1));
         Area { left: cell.left - whole.left, top: cell.top - whole.top, ..cell }
+    }
+
+    /// The cell at this point of the screen, and not relative to anything.
+    pub(super) fn cell_around(&self, (x, y): (i32, i32)) -> Option<Area> {
+        self.cell_at(x, y).map(|(column, row)| self.area(column, row, 1, 1))
     }
 
     fn area(&self, column: i32, row: i32, columns: i32, rows: i32) -> Area {
@@ -178,6 +197,8 @@ const UNITS: f32 = 1600.0;
 const PANEL: f32 = 985.0;
 /// where the content of a tab begins, below the names of the tabs,
 const CONTENT: f32 = 186.7;
+/// and how far from the left edge the cells of a normal tab begin,
+const CELLS: f32 = 25.0;
 /// the right edge of the list of tabs next to the stash,
 const TAB_LIST: f32 = 1200.0;
 /// the search field: left, top, right and bottom,
@@ -218,8 +239,8 @@ impl Layout {
         let stash = match tab.kind {
             StashTab::Off => None,
             StashTab::Waystones => Some(grid(left + 62.7 * unit, 507.6 + folder, 72.0, 12, 8)),
-            StashTab::Normal => Some(grid(left + 25.0 * unit, CONTENT + folder, 700.0 / 9.0, 12, 12)),
-            StashTab::Quad => Some(grid(left + 25.0 * unit, CONTENT + folder, 350.0 / 9.0, 24, 24)),
+            StashTab::Normal => Some(grid(left + CELLS * unit, CONTENT + folder, 700.0 / 9.0, 12, 12)),
+            StashTab::Quad => Some(grid(left + CELLS * unit, CONTENT + folder, 350.0 / 9.0, 24, 24)),
         };
         // Nobody knows whether the tab of the currency is in a folder, which has one more row of names.
         let names = if tab.is_loose { Some(top + (CONTENT + FOLDER) * unit) } else { stash.map(|stash| stash.top) };
@@ -278,6 +299,15 @@ impl Layout {
         let at = |value: f32| (value * self.unit).round() as i32;
         let (left, top) = (self.left.round() as i32, self.top.round() as i32 + at(CONTENT));
         (Area { left, top, width: at(PANEL), height: at(SEARCH[1] - CONTENT) }, self.unit)
+    }
+
+    /// A cell of a special tab on the screen. Its left edge, upper edge, width and height are in units, and are counted from
+    /// where the cells of a normal tab begin.
+    pub(super) fn in_tab(&self, [left, top, width, height]: [f32; 4], in_folder: bool) -> Area {
+        let from = self.top + (CONTENT + if in_folder { FOLDER } else { 0.0 }) * self.unit;
+        let x = |value: f32| (self.left + (CELLS + value) * self.unit).round() as i32;
+        let y = |value: f32| (from + value * self.unit).round() as i32;
+        Area { left: x(left), top: y(top), width: x(left + width) - x(left), height: y(top + height) - y(top) }
     }
 
     pub(super) fn is_in_tab(&self, x: i32, y: i32) -> bool {

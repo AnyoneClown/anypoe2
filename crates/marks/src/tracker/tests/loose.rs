@@ -4,7 +4,7 @@ use super::*;
 use crate::Tabs;
 
 fn omen(id: u64) -> Item {
-    Item::Known(Known { id, class: Class::Good, is_distinct: false, is_listed: false })
+    Item::Known(Known { id, class: Class::Good, is_distinct: false, is_listed: false, good: None })
 }
 
 /// The settings of a player whose waystones lie in such a tab.
@@ -44,7 +44,7 @@ fn going_over_a_stack_leaves_one_price_in_the_middle() {
     sweep(100, 1);
     sweep(142, 1);
     sweep(170, 2);
-    let hanging: Vec<_> = marks.loose.iter().map(|loose| (loose.id, loose.point)).collect();
+    let hanging: Vec<_> = marks.loose.iter().map(|loose| (loose.id, loose.stack.point)).collect();
     assert_eq!(hanging, [(1, (121, 300)), (2, (170, 300))]);
 }
 
@@ -95,6 +95,74 @@ fn the_stack_under_the_cursor_is_the_nearest_one() {
     marks.set_hidden(false);
     marks.on_keys(ESCAPE);
     assert_eq!(at(&marks, 120, 300), None, "the stash is closed");
+}
+
+/// The state with these stacks, and each of them as it is copied.
+fn stacks(names: &[&str]) -> (State, Vec<Item>) {
+    let mut state = State::default();
+    let add = |name: &&str| {
+        assert!(state.add(&format!("Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 2/20\n")));
+        Item::Known(Known::of(&state.entries[0]))
+    };
+    let items = names.iter().map(add).collect();
+    (state, items)
+}
+
+#[test]
+fn a_stack_in_a_known_cell_has_a_frame_like_in_the_inventory() {
+    let (state, items) = stacks(&["Omen of Chance", "Divine Orb", "Omen of Gambling"]);
+    let mut marks = Marks::default();
+    let grid = |tab| *Layout::of(FULL_HD, tab).grid(Container::Stash).unwrap();
+    let normal = Tab::new(StashTab::Normal, false);
+    let cells = [(1, 1), (2, 1), (1, 2)];
+    for (cell, item) in cells.into_iter().zip(&items) {
+        assert_eq!(copy(&mut marks, middle(normal, cell), *item), (false, Placed::Over));
+    }
+    let (area, stamps) = marks.stack_stamps(&state);
+    let (whole, grid) = (grid(normal).whole(), grid(normal));
+    for (cell, stamp) in cells.into_iter().zip(&stamps) {
+        let wanted = grid.place(cell);
+        assert_eq!((area.left + stamp.area.left, area.top + stamp.area.top), (whole.left + wanted.left, whole.top + wanted.top));
+        assert_eq!((stamp.area.width, stamp.area.height), (wanted.width, wanted.height));
+    }
+    assert_eq!((stamps.len(), marks.loose_stamps(&state, FULL_HD).1.len()), (3, 0), "none of them hangs");
+    // The card comes anywhere in the cell, and not beside it.
+    let (x, y) = middle(normal, (1, 1));
+    let corner = |away: i32| marks.stack_at(FULL_HD, (x + away, y + away)).map(|(_, id)| id);
+    let Item::Known(first) = items[0] else { panic!() };
+    assert_eq!((corner(-24), corner(24), corner(-32)), (Some(first.id), Some(first.id), None));
+    marks.set_hidden(true);
+    assert!(marks.stack_stamps(&state).1.is_empty());
+}
+
+#[test]
+fn equal_stacks_side_by_side_keep_a_price_each() {
+    let (state, items) = stacks(&["Omen of Chance"]);
+    let mut marks = Marks::default();
+    let normal = Tab::new(StashTab::Normal, false);
+    // The cursor leaves one at its right edge and comes into the other at its left one.
+    let ((left, y), (right, _)) = (middle(normal, (4, 4)), middle(normal, (5, 4)));
+    for x in [left - 20, left + 20, right - 20, right + 20] {
+        assert_eq!(marks.sweep_at(FULL_HD, &tabs(StashTab::Waystones), (x, y), items[0]), Placed::Over);
+    }
+    assert_eq!(marks.stack_stamps(&state).1.len(), 2);
+    // Taking one of them leaves the other.
+    marks.on_loose_click(FULL_HD, (left + 24, y), false);
+    assert_eq!(marks.stack_stamps(&state).1.len(), 1);
+}
+
+#[test]
+fn currency_beside_waystones_lies_in_the_cells_of_their_tab() {
+    let (state, items) = stacks(&["Divine Orb"]);
+    for kind in [StashTab::Normal, StashTab::Quad] {
+        let tabs = tabs(kind);
+        let mut marks = Marks::default();
+        marks.answer_at(FULL_HD, &tabs, middle(tabs.waystones, (1, 4)), Item::Known(waystone(9)));
+        marks.answer_at(FULL_HD, &tabs, middle(tabs.waystones, (7, 4)), items[0]);
+        let (_, stamps) = marks.stack_stamps(&state);
+        let side = Layout::of(FULL_HD, tabs.waystones).grid(Container::Stash).unwrap().place((7, 4)).width;
+        assert_eq!(stamps.iter().map(|stamp| stamp.area.width).collect::<Vec<_>>(), [side], "{kind:?}");
+    }
 }
 
 #[test]

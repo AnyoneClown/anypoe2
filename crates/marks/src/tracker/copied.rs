@@ -53,7 +53,7 @@ impl Marks {
             return Placed::Over;
         }
         if known.class == Class::Good {
-            return self.put_loose(game, point, known, is_aimed);
+            return self.put_loose(game, tabs, point, known, is_aimed);
         }
         let miss = |tab| Layout::of(game, tab).grid(Container::Stash).and_then(|grid| grid.miss(point.0, point.1));
         let (shop, stash) = (if tabs.shop { miss(Tab::SHOP) } else { None }, miss(own));

@@ -315,8 +315,8 @@ fn copy(canvas: &mut [u32], width: i32, area: Area, cell: &Picture) {
     rows(canvas, width, area).zip(lines).for_each(|(row, line)| row.copy_from_slice(line));
 }
 
-/// Draws the prices of the tab of the currency. There the cells are not known, so a price hangs on a small plate in
-/// the middle of its place. There are few of them, so none is kept.
+/// Draws the prices of the currency whose cells in the stash are not known, so a price hangs on a small plate in the
+/// middle of its place. There are few of them, so none is kept.
 pub fn draw_loose(canvas: &mut [u32], width: i32, stamps: &[Stamp], theme: ThemeName) {
     let (t, mut orbs) = (named(theme), HashMap::new());
     canvas.fill(0);

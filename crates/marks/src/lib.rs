@@ -14,6 +14,7 @@ mod label;
 mod layout;
 mod progress;
 mod reply;
+mod slots;
 mod sweep;
 #[cfg(test)]
 mod testing;
