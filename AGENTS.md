@@ -66,6 +66,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | how that looks | `paint/src/stamps.rs` |
 | the history of the prices of what is exchanged | which hours are kept: `trade/src/history.rs`; when they are read: `app/src/worker/past.rs`; how the price of one thing has changed: `pricing/src/past.rs` |
 | the card of a stack beside the cursor | what it says: `marks/src/card.rs`; how it looks: `paint/src/card.rs` |
+| when that card comes without a press, over a stack in the stash | `marks/src/hover.rs`; which stack is under the cursor: `marks/src/tracker/loose.rs` |
 | the card with the total of the inventory | what it says: `marks/src/total.rs`; how it looks: `paint/src/card.rs` |
 | what counts as a map, as its time and as a death | `journal/src/line.rs`, `follow.rs`, `played.rs`; the thread that follows the log: `app/src/maps.rs` |
 | the bosses of the maps, and who tells what was in one | `journal/src/bosses.txt`, `bosses.rs` |

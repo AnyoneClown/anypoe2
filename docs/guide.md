@@ -75,7 +75,7 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 
 Hold **Ctrl+Q** and move the cursor over the items in your inventory or in a tab of the stash: each of them is copied and gets its price, as if you had pressed the key on it. About eight cells in a second are not too fast, so a row of the inventory takes a second and a half. If you were quicker and an item was left out, move over it again. Those that have been copied already are left alone until you release the key.
 
-While you go over the items, no details open and stacks of currency get no card, so that nothing is in the way. A hotkey with Shift or Alt cannot be held like this: it prices one item for each press.
+While you go over the items, no details open and stacks of currency get no card, so that nothing is in the way. Only when you stop on a stack in the stash does its card come. A hotkey with Shift or Alt cannot be held like this: it prices one item for each press.
 
 Where there are no cells to write over, the price appears beside the cursor for a few seconds. So does the reason if nothing was copied. [Currency](#currency-omens-and-runes) gets a card of its own there.
 
@@ -112,7 +112,7 @@ What is traded in the currency exchange of the game is priced as well: currency,
 
 The line on the card is the price of one in the last seven days, and the dot at its end is the price now. Above it stand by how much it has risen or fallen since then, and the lowest and the highest price. Where too few were exchanged the line has a gap, and if that was so most of the time, **few trades** stands there instead of a change that would only be luck. The first time it takes some seconds until the history is there, and the price does not wait for it.
 
-After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items), and goes away when you use the stack with a right click. The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. It goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it, or when the window of the game moves or changes its size. A price that may be wrong is not kept, so press the key again when you come back.
+After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items), and goes away when you use the stack with a right click. The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. Whenever you rest the cursor on a price there, the card comes back without a press, and it goes as soon as you leave the stack. The price goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it, or when the window of the game moves or changes its size. A price that may be wrong is not kept, so press the key again when you come back.
 
 <img src="currency.png" width="300" alt="The details of a stack of omens in the panel: its price, and what every currency brings for it">
 

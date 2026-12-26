@@ -79,13 +79,16 @@ impl Input {
         }
     }
 
-    /// Only the price is told: a panel that opens or a card beside the cursor would be in the way of the next item.
+    /// Only the price is told: a panel that opens or a card beside the cursor would be in the way of the next item. The card
+    /// of a stack comes when the cursor rests on it, see `rest_on_stack`.
     pub(super) fn put_swept(&mut self, point: Point, item: Item) {
         let placed = if self.options.price_marks { self.prices.sweep(&self.shared, point, item) } else { Placed::Nowhere };
         self.update_prices(true);
         self.warn_about_tab(placed);
         match item {
             Item::Known(known) if placed != Placed::Over => self.show_tip(Tip::price(point, known.id, false, Instant::now())),
+            // Where the cells are not known, the same stack is copied once more when the cursor moves a little.
+            Item::Known(known) if self.tip.tip().and_then(Tip::marked) == Some(known.id) => {}
             _ => self.tip.hide(),
         }
     }

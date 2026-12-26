@@ -104,6 +104,11 @@ impl Tip {
         self.is_marked && apart(game, self.point, cursor) > SAME_CELL
     }
 
+    /// This is about the item with this number at this place, and its price is over it too.
+    pub(super) fn is_of(&self, game: Area, point: (i32, i32), id: u64) -> bool {
+        self.marked() == Some(id) && !self.is_left(game, point)
+    }
+
     /// The item whose price has to be over it for as long as this is shown.
     pub fn marked(&self) -> Option<u64> {
         match self.about {

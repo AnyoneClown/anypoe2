@@ -84,6 +84,20 @@ fn a_price_hangs_where_its_stack_was_copied() {
 }
 
 #[test]
+fn the_stack_under_the_cursor_is_the_nearest_one() {
+    let mut marks = priced();
+    let at = |marks: &Marks, x, y| marks.stack_at(FULL_HD, (x, y)).map(|(point, id)| (point.0, id));
+    assert_eq!((at(&marks, 120, 300), at(&marks, 138, 318), at(&marks, 102, 285)), (Some((120, 1)), Some((120, 1)), Some((120, 1))));
+    assert_eq!((at(&marks, 146, 300), at(&marks, 149, 300)), (Some((120, 1)), Some((175, 2))), "between two of them");
+    assert_eq!((at(&marks, 90, 300), at(&marks, 400, 580)), (None, None), "the stack beside it has no price");
+    marks.set_hidden(true);
+    assert_eq!(at(&marks, 120, 300), None);
+    marks.set_hidden(false);
+    marks.on_keys(ESCAPE);
+    assert_eq!(at(&marks, 120, 300), None, "the stash is closed");
+}
+
+#[test]
 fn the_same_stack_never_has_two_prices() {
     let mut marks = priced();
     let near = (POINTS[0].0 + 12, POINTS[0].1 - 9);

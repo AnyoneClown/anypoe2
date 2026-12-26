@@ -11,14 +11,15 @@ mod sweep;
 
 use super::clipboard::KeptText;
 use super::clock::ClockWindow;
-use super::game::{client_rect, cursor, find_game, game_is_active};
+use super::game::{client_rect, cursor, find_game, game_area, game_is_active};
 use super::prices::{mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
 use super::{panel, wide};
 use app::{Added, Shared};
+use copy::is_over_panel;
 use hotkeys::{read_hotkeys, tell_hotkey_problem};
 use maps::Looking;
-use marks::{Copying, Point, Sweep, Tabs, Tip};
+use marks::{Copying, Hover, Point, Sweep, Tabs, Tip};
 use settings::hotkey::{key_code, Hotkey};
 use settings::Command;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -105,6 +106,8 @@ struct Input {
     following: bool,
     /// The answer to the last press, where no price over the item can be one.
     tip: TipWindow,
+    /// The stack in the stash the cursor is on.
+    hover: Hover,
     /// The experience, while it is still being read.
     looking: Option<Looking>,
     /// The clock of the map, and whether its timer is running.
@@ -154,6 +157,7 @@ pub fn run_input(shared: Arc<Shared>) {
             prices: Prices::new(),
             following: false,
             tip: TipWindow::new(),
+            hover: Hover::default(),
             looking: None,
             clock: ClockWindow::new(),
             has_clock: false,
@@ -344,5 +348,18 @@ impl Input {
             self.prices.follow(cursor(), None);
         }
         self.update_prices(active);
+        if self.following {
+            self.rest_on_stack();
+        }
+    }
+
+    /// The card of a stack in the stash comes without a press when the cursor rests on it.
+    fn rest_on_stack(&mut self) {
+        let (Some(game), point) = (game_area(), cursor()) else { return };
+        let is_free = !self.copying.is_waiting() && !is_over_panel(point);
+        let stack = if is_free { self.prices.marks.stack_at(game, point) } else { None };
+        if let Some(tip) = self.hover.look(game, stack, self.tip.tip(), Instant::now()) {
+            self.show_tip(tip);
+        }
     }
 }

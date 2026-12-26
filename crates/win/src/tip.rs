@@ -34,6 +34,10 @@ impl TipWindow {
         self.window.hide();
     }
 
+    pub fn tip(&self) -> Option<&Tip> {
+        self.tip.as_ref()
+    }
+
     pub fn is_visible(&self) -> bool {
         self.window.is_visible()
     }

@@ -16,6 +16,9 @@ use settings::StashTab;
 /// Two points that are not farther from each other than this are in the same cell, in units of the layout. A normal
 /// cell has a side of 78 of them.
 pub(crate) const SAME_CELL: f32 = 60.0;
+/// A cursor that is no farther from such a point is certainly on the stack: half of a normal cell. The stack beside it may
+/// have no price, and must not seem to have this one.
+const ON_IT: f32 = 40.0;
 /// The diagonal of a normal cell.
 const ACROSS: f32 = 110.0;
 /// Where the price hangs: its size and how far its middle is below the point, so that it is in the lower part of the cell
@@ -84,6 +87,13 @@ impl Marks {
 
     pub(super) fn shows_loose(&self, game: Area, point: (i32, i32), id: u64) -> bool {
         !self.hidden && self.loose.iter().any(|loose| loose.id == id && apart(game, loose.point, point) <= SAME_CELL)
+    }
+
+    /// The stack under this point, and where its price hangs.
+    pub fn stack_at(&self, game: Area, point: (i32, i32)) -> Option<((i32, i32), u64)> {
+        let far = |loose: &&Loose| apart(game, loose.point, point);
+        let nearest = self.loose.iter().filter(|_| !self.hidden).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        (far(&nearest) <= ON_IT).then_some((nearest.point, nearest.id))
     }
 
     /// A click with any button. A stack under it is taken or used. Elsewhere a plain left click may press a button of the
