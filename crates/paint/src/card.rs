@@ -5,16 +5,21 @@
 use crate::stamps::{named, scaled, write, Picture, Weight};
 use crate::Theme;
 use epaint::Color32;
-use marks::{Card, Detail, Headline, Note, Sum, Tone, Total, Worth};
+use marks::{Card, Chart, Course, Detail, Headline, Note, Sum, Tone, Total, Worth};
 use settings::ThemeName;
 use trade::currency_names;
 
 const WIDTH: f32 = 320.0;
-const HEIGHT: f32 = 122.0;
+const HEIGHT: f32 = 190.0;
 pub(crate) const TOTAL_HEIGHT: f32 = 162.0;
 const ROUND: f32 = 8.0;
 /// How far the shadow reaches.
 const SHADOW: f32 = 16.0;
+/// The part above the chart, with the price.
+const PRICED: f32 = 93.0;
+/// How wide the chart is, and between which heights below its words the line runs.
+const CHART: f32 = 288.0;
+const LINE: [f32; 2] = [6.0, 35.0];
 /// The last line, with how sure the price is.
 const STRIP: f32 = 28.0;
 const TILE: f32 = 64.0;
@@ -119,8 +124,9 @@ pub fn draw_card(card: &Card, game_height: i32, theme: ThemeName) -> Picture {
     let (t, s) = (named(theme), size_of(game_height));
     let (mut picture, [left, top, right, bottom], strip) = blank(HEIGHT, s, t);
 
-    // The picture of the item, in the middle of the part above the last line.
-    let middle = (top + strip) / 2.0;
+    // The picture of the item, in the middle of the part above the chart.
+    let below = (top + (PRICED - 1.0) * s).round();
+    let middle = (top + below) / 2.0;
     let tile = [left + SIDE * s, middle - TILE * s / 2.0, left + (SIDE + TILE) * s, middle + TILE * s / 2.0].map(f32::round);
     rounded(&mut picture, tile, 6.0 * s, 0.0, t.inset);
     if let Some(image) = pictures::picture(card.trade) {
@@ -146,8 +152,73 @@ pub fn draw_card(card: &Card, game_height: i32, theme: ThemeName) -> Picture {
     };
     line(&mut picture, Weight::Regular, 14.0 * s, (x, middle + 26.0 * s), &detail, t.dim);
 
+    rule(&mut picture, [left, top, right, bottom], below + s.round().max(1.0), s, t);
+    match &card.chart {
+        Chart::Nothing => {}
+        Chart::Words(words) => {
+            let x = (left + right - width(Weight::Regular, 13.0 * s, words)) / 2.0;
+            line(&mut picture, Weight::Regular, 13.0 * s, (x, (below + strip) / 2.0), words, t.faint);
+        }
+        Chart::Course(course) => {
+            let middle = below + 15.5 * s;
+            let after = line(&mut picture, Weight::Regular, 13.0 * s, (tile[0], middle), &course.days, t.faint);
+            line(&mut picture, Weight::Semibold, 13.0 * s, (after + 7.0 * s, middle), &course.change, t.text);
+            let Worth { amount, currency } = &course.range;
+            line_to(&mut picture, 13.0 * s, (end, middle), &format!("{amount} {}", unit(currency)), t.faint);
+            draw_course(&mut picture, course, (tile[0], below + 25.0 * s, strip), s, t);
+        }
+    }
+
     state(&mut picture, card, (tile[0], end, (strip + bottom) / 2.0), s, t);
     picture
+}
+
+/// The line of the price with a faint area below it, from this corner down to the last line of the card. Where nothing is
+/// known there is a gap, and a point that stands alone is a dot.
+fn draw_course(picture: &mut Picture, course: &Course, (left, top, bottom): (f32, f32, f32), s: f32, t: &Theme) {
+    let step = CHART / (course.heights.len().max(2) - 1) as f32;
+    let place = |(i, height): (usize, &Option<u16>)| {
+        let y = LINE[1] - (LINE[1] - LINE[0]) * (*height)? as f32 / 1000.0;
+        Some((left + (1.0 + i as f32 * step) * s, top + y * s))
+    };
+    let points: Vec<Option<(f32, f32)>> = course.heights.iter().enumerate().map(place).collect();
+    let border = s.round().max(1.0) as i32;
+    let pairs = points.windows(2).filter_map(|pair| Some((pair[0]?, pair[1]?)));
+    let pairs: Vec<_> = pairs.collect();
+    for x in (left - s) as i32..(left + (CHART + 4.0) * s) as i32 {
+        let at = x as f32 + 0.5;
+        // How far a pixel is from the nearest part of the line decides, so the joints are not drawn twice.
+        let near: Vec<_> = pairs.iter().filter(|(a, b)| a.0 - 2.0 * s <= at && at <= b.0 + 2.0 * s).collect();
+        let edge = pairs.iter().find(|(a, b)| a.0 <= at && at < b.0).map(|(a, b)| a.1 + (b.1 - a.1) * (at - a.0) / (b.0 - a.0));
+        for y in top as i32..bottom as i32 - border {
+            let middle = y as f32 + 0.5;
+            if let Some(edge) = edge {
+                picture.blend(x, y, t.accent, 0.1 * (middle - edge + 0.5).clamp(0.0, 1.0));
+            }
+            let far = near.iter().map(|((ax, ay), (bx, by))| {
+                let (dx, dy) = (bx - ax, by - ay);
+                let part = (((at - ax) * dx + (middle - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                (at - ax - part * dx).hypot(middle - ay - part * dy)
+            });
+            let far = far.fold(f32::MAX, f32::min);
+            picture.blend(x, y, t.accent, (s + 0.5 - far).clamp(0.0, 1.0));
+        }
+    }
+    let is_known = |i: Option<usize>| i.and_then(|i| *points.get(i)?).is_some();
+    let (last, before) = points.split_last().map_or((None, &[][..]), |(last, before)| (*last, before));
+    for (i, point) in before.iter().enumerate() {
+        if let Some(point) = point.filter(|_| !is_known(i.checked_sub(1)) && !is_known(Some(i + 1))) {
+            dot(picture, point, 2.5 * s, t.accent);
+        }
+    }
+    if let Some(now) = last {
+        dot(picture, now, 5.0 * s, t.background);
+        dot(picture, now, 3.0 * s, t.accent);
+    }
+}
+
+fn dot(picture: &mut Picture, (x, y): (f32, f32), r: f32, color: Color32) {
+    rounded(picture, [x - r, y - r, x + r, y + r], r, 0.0, color);
 }
 
 /// The card with the sum of the inventory, for a game that is this high.
@@ -244,7 +315,13 @@ mod tests {
     use super::*;
 
     fn card(headline: Headline, detail: Detail, bars: u8, state: &str, note: Note) -> Card {
-        Card { name: "Omen of Sinistral Annulment", trade: "unknown", headline, detail, bars, state: state.into(), is_failed: false, note }
+        let name = "Omen of Sinistral Annulment";
+        Card { name, trade: "unknown", headline, detail, chart: Chart::Nothing, bars, state: state.into(), is_failed: false, note }
+    }
+
+    fn course(heights: Vec<Option<u16>>) -> Chart {
+        let range = worth("10000 – 99999", "greater-chaos-orb");
+        Chart::Course(Course { days: "7 days".into(), change: "+99999%".into(), range, heights })
     }
 
     fn worth(amount: &str, currency: &str) -> Worth {
@@ -261,7 +338,15 @@ mod tests {
             card(long, Detail::Each(5000, worth("9999", "greater-chaos-orb")), 1, "Rough guess", few),
             card(Headline::Words("Could not be priced"), Detail::Count(40), 0, "The exchange did not answer", Note::Nothing),
         ];
-        for (height, wide, high) in [(1440, 320, 122), (2160, 480, 183), (1080, 288, 110), (600, 288, 110)] {
+        let gaps = |i: u16| (i < 9 || i.is_multiple_of(5)).then_some(i * 24);
+        let charts = [
+            Chart::Words("The history is on its way"),
+            course((0..43).map(gaps).collect()),
+            course(vec![Some(1000); 43]),
+            course(vec![Some(500), None]),
+        ];
+        let cards: Vec<Card> = cards.into_iter().zip(charts).flat_map(|(card, chart)| [Card { chart, ..card.clone() }, card]).collect();
+        for (height, wide, high) in [(1440, 320, 190), (2160, 480, 285), (1080, 288, 171), (600, 288, 171)] {
             for card in &cards {
                 let picture = draw_card(card, height, ThemeName::Ember);
                 let edge = picture.margin;
@@ -272,9 +357,31 @@ mod tests {
                 let at = |x: i32, y: i32| picture.pixels[(y * picture.width + x) as usize];
                 assert!((0..picture.height).all(|y| at(0, y) >> 24 < 8 && at(picture.width - 1, y) >> 24 < 8));
                 let right = edge + wide - 6;
-                assert!((edge + 12..edge + high / 2).all(|y| at(right, y) == at(right, edge + 12)), "{:?} at {height}", card.headline);
+                for part in [12..high * 9 / 20, high * 11 / 20..high * 4 / 5] {
+                    assert!(part.into_iter().all(|y| at(right, edge + y) == at(right, edge + 12)), "{:?} at {height}", card.headline);
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_line_ends_at_the_price_now_and_has_gaps() {
+        let empty = card(Headline::Waiting, Detail::Count(4), 0, "", Note::Nothing);
+        let heights = [Some(0), Some(0), None, None, None, None, Some(1000), None, None, Some(500)].to_vec();
+        let picture = draw_card(&Card { chart: course(heights), ..empty }, 1440, ThemeName::Ember);
+        let plain = named(ThemeName::Ember).accent;
+        let is_drawn = |x: f32, y: f32| {
+            let at = (picture.margin as f32 + y) as i32 * picture.width + (picture.margin as f32 + x) as i32;
+            let [r, g, b] = [16, 8, 0].map(|shift| (picture.pixels[at as usize] >> shift & 0xff) as i32);
+            (r - plain.r() as i32).abs() + (g - plain.g() as i32).abs() + (b - plain.b() as i32).abs() < 40
+        };
+        // The chart begins 14 to the right, and its points are 32 apart.
+        let row = |x: f32| (118..158).filter(|y| is_drawn(x, *y as f32)).collect::<Vec<_>>();
+        assert_eq!(row(14.0 + 16.0), [152, 153], "the lowest price");
+        assert!(row(14.0 + 100.0).is_empty(), "a gap");
+        assert_eq!(row(14.0 + 192.0).first(), Some(&122), "a point alone, and the highest one");
+        assert!(row(14.0 + 230.0).is_empty());
+        assert!(row(14.0 + 288.0).contains(&138), "the price now");
     }
 
     #[test]

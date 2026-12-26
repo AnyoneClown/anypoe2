@@ -6,6 +6,7 @@
 //! made here, one after another.
 
 mod goods;
+mod past;
 mod queue;
 mod rates;
 mod shop;
@@ -21,6 +22,7 @@ use super::{LockedState, Shared, State};
 use goods::KnownGoods;
 use net::retry::Retry;
 use net::{Connection, Health};
+use past::KnownPast;
 use pricing::Answer;
 use queue::Queue;
 use rates::KnownRates;
@@ -66,6 +68,12 @@ pub(super) enum News {
         hour: i64,
         answer: Result<Goods, TradeError>,
     },
+    /// The same for an hour of the last days, with the rates of that time.
+    Past {
+        league: String,
+        hour: i64,
+        answer: Box<Result<(Rates, Goods), TradeError>>,
+    },
     /// The answer to a question about the shop.
     Shop {
         number: u64,
@@ -84,6 +92,10 @@ enum Task {
     Rates(String),
     /// An hour of the exchange.
     Goods(String, i64),
+    /// One of the last days, for the history of the prices.
+    Past(String, i64),
+    /// The history is complete, and the next start of the program should have it.
+    SaveHistory,
     Shop(u64, Request),
     Leagues,
     /// Another league was chosen, and the next start of the program should know it.
@@ -103,6 +115,7 @@ struct Worker<M> {
     queue: Queue,
     rates: KnownRates,
     goods: KnownGoods,
+    past: KnownPast,
     shop: ShopCheck,
     /// Which state everybody who shows it has been told about.
     shown: u64,
@@ -140,6 +153,7 @@ impl<M: Market> Worker<M> {
             queue: Queue::default(),
             rates: KnownRates::default(),
             goods: KnownGoods::default(),
+            past: KnownPast::default(),
             shop: ShopCheck::default(),
             shown: 0,
             connection: Settings::default().connection(),
@@ -173,7 +187,7 @@ impl<M: Market> Worker<M> {
         self.leagues_failed = None;
         (self.icons, self.goods) = (Retry::new(&ICON_PAUSES), KnownGoods::default());
         (self.loads_icons, self.pictured) = (false, BTreeSet::new());
-        self.shop = ShopCheck::default();
+        (self.past, self.shop) = (KnownPast::default(), ShopCheck::default());
         let mut state = self.shared.lock();
         self.queue.start_over(&mut state);
         if state.shop.check == Check::Running {
@@ -219,6 +233,9 @@ impl<M: Market> Worker<M> {
         if std::mem::take(&mut self.settings_changed) {
             return Ok(Task::SaveSettings);
         }
+        if std::mem::take(&mut self.past.is_new) {
+            return Ok(Task::SaveHistory);
+        }
         let connection = state.settings.connection();
         if connection != self.connection || state.check_proxies {
             state.check_proxies = false;
@@ -256,6 +273,9 @@ impl<M: Market> Worker<M> {
                     return Ok(Task::Goods(state.settings.league.clone(), hour));
                 }
             }
+            if let Some(hour) = self.past.next(state, now, unix_now()) {
+                return Ok(Task::Past(state.settings.league.clone(), hour));
+            }
             // Only what is for sale needs it.
             let is_wanted = state.shop.check == Check::Wanted || self.shop.wants_search() || self.queue.waits_for_spare(state);
             let spare_at = if is_wanted { self.queue.spare_at(&self.market) } else { None };
@@ -271,6 +291,7 @@ impl<M: Market> Worker<M> {
                 .chain(limited_until)
                 .chain(self.rates.next_try())
                 .chain(self.goods.retry_at.filter(|at| *at > now))
+                .chain(self.past.retry_at.filter(|at| *at > now))
                 .chain(self.shop.retry_at.filter(|at| *at > now))
                 .chain(spare_at)
                 .min();
@@ -308,6 +329,7 @@ impl<M: Market> Worker<M> {
             }
             News::Rates { league, answer } => self.rates.hear(state, &league, *answer, now),
             News::Goods { hour, answer } => self.goods.hear(state, hour, answer, now, unix_now()),
+            News::Past { league, hour, answer } => self.past.hear(state, &league, hour, *answer, now, unix_now()),
             News::Shop { number, answer } => {
                 if let Some(found) = self.shop.hear(state, number, answer, now, unix_now()) {
                     state.learn_shop(found);
@@ -345,6 +367,7 @@ impl<M: Market> Worker<M> {
         }
         self.rates.skip_pause(now);
         self.goods.skip_pause();
+        self.past.skip_pause();
     }
 
     fn hear_leagues(&mut self, state: &mut State, answer: Result<Vec<String>, TradeError>, now: Instant) {
@@ -400,6 +423,15 @@ impl<M: Market> Worker<M> {
             Task::Goods(league, hour) => {
                 let call = self.market.goods(&league, hour);
                 self.send(call, move |answer| News::Goods { hour, answer });
+            }
+            Task::Past(league, hour) => {
+                if let Some(call) = self.market.past(&league, hour) {
+                    self.send(call, move |answer| News::Past { league, hour, answer: Box::new(answer) });
+                }
+            }
+            Task::SaveHistory => {
+                let shared = self.shared.clone();
+                (self.run)(Box::new(move || drop(shared.save_history()))); // it can be loaded again
             }
             Task::Shop(number, request) => match request.ask(&mut self.market) {
                 Ok(call) => self.send(call, move |answer| News::Shop { number, answer }),

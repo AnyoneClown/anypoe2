@@ -23,6 +23,8 @@ use ui::App;
 const TITLE: &str = "Waystone Pricer";
 /// What was in the list when the program was closed.
 const LIST: &str = "list.json";
+/// What was exchanged in the last days, so that it does not have to be loaded at every start.
+const HISTORY: &str = "history.json";
 /// The setup starts the program with this word when it could not bring the new version.
 const UPDATE_FAILED: &str = "--update-failed";
 
@@ -93,7 +95,10 @@ fn run() -> ExitCode {
             start("list", move || app::run_keeper(keeper));
             start("updates", move || app::run_updates(updates));
             start("maps", move || app::run_maps(maps, win::game_log, win::wall_clock_ahead));
-            start("prices", move || app::run_worker(shared));
+            start("prices", move || {
+                keep_history(&shared);
+                app::run_worker(shared)
+            });
             Ok(Box::new(app))
         }),
     );
@@ -124,4 +129,13 @@ fn keep_list(shared: &app::Shared, list: Option<String>) {
         shared.restore_list(&text, || file::keep_damaged(&path));
     }
     shared.save_list_with(move |text| file::write(&path, text));
+}
+
+/// The same for the history of the exchange. Nothing is lost with it, so nobody is told when it cannot be read.
+fn keep_history(shared: &app::Shared) {
+    let Ok(path) = file::beside_program(HISTORY) else { return };
+    if let Ok(Some(text)) = file::read(&path) {
+        shared.restore_history(&text);
+    }
+    shared.save_history_with(move |text| file::write(&path, text));
 }

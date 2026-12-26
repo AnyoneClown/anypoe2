@@ -19,7 +19,7 @@ const RATE_HOURS: i64 = 6;
 const LONGEST_ANSWER: Duration = Duration::from_secs(15);
 
 /// An hour of the exchange is several megabytes, and it does not change any more, so none is loaded twice: the rates
-/// and the goods come from the same ones. A day of them is kept.
+/// and the goods come from the same ones. The last day is kept: older hours are read once, for the history.
 const HOURS_KEPT: usize = 24;
 /// An hour that began longer ago than this, in seconds, has been published, even if nothing was exchanged in it.
 const PUBLISHED: i64 = 2 * 3600;
@@ -85,6 +85,14 @@ impl Market for TradeClient {
     fn goods(&mut self, league: &str, hour: i64) -> Call<Goods> {
         let (routes, hours, league) = (self.routes.clone(), self.hours.clone(), league.to_string());
         Box::new(move || Ok(Goods::clone(&load_hour(&routes, &hours, &league, hour)?.1)))
+    }
+
+    fn past(&mut self, league: &str, hour: i64) -> Option<Call<(Rates, Goods)>> {
+        let (routes, hours, league) = (self.routes.clone(), self.hours.clone(), league.to_string());
+        Some(Box::new(move || {
+            let (rates, goods) = load_hour(&routes, &hours, &league, hour)?;
+            Ok((rates, Arc::unwrap_or_clone(goods)))
+        }))
     }
 
     fn free_searches(&self) -> usize {
@@ -186,10 +194,13 @@ fn keep_hour(hours: &mut Vec<Hour>, hour: Hour, now: i64) {
     if goods.is_empty() && now - began <= PUBLISHED {
         return;
     }
-    if hours.len() >= HOURS_KEPT {
-        hours.remove(0);
-    }
+    let league = hour.0.clone();
     hours.push(hour);
+    if hours.len() > HOURS_KEPT {
+        // Those of another league are hardly ever needed again, and old ones neither.
+        let oldest = (0..hours.len()).min_by_key(|i| (hours[*i].0 == league, hours[*i].1)).unwrap_or(0);
+        hours.remove(oldest);
+    }
 }
 
 fn load_rates(load: &dyn Fn(i64) -> LoadedHour) -> Result<Rates, TradeError> {
@@ -334,5 +345,10 @@ mod tests {
             keep_hour(&mut hours, ("L".into(), began * 3600, Rates::default(), goods.clone()), now);
         }
         assert_eq!((hours.len(), hours[0].1 / 3600), (HOURS_KEPT, 99));
+        // An older one does not take the place of a newer one, and one of another league does.
+        keep_hour(&mut hours, ("L".into(), 0, Rates::default(), goods.clone()), now);
+        assert_eq!((hours.len(), hours[0].1 / 3600), (HOURS_KEPT, 99));
+        keep_hour(&mut hours, ("M".into(), 0, Rates::default(), goods), now);
+        assert_eq!((hours.len(), hours[0].1 / 3600, hours[HOURS_KEPT - 1].0.as_str()), (HOURS_KEPT, 100, "M"));
     }
 }

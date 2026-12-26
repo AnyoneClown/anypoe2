@@ -106,17 +106,21 @@ If the two ever get out of step, Escape closes both. With a controller everythin
 
 ## Currency, omens and runes
 
-![Stacks in the currency tab with their prices, and beside the cursor a card: what the whole stack is worth, what one is, and how sure that is](currency-tab.png)
+![Stacks in the currency tab with their prices, and beside the cursor a card: what the whole stack is worth, what one is, how that has changed in seven days, and how sure the price is](currency-tab.png)
 
 What is traded in the currency exchange of the game is priced as well: currency, omens, runes, soul cores, essences, uncut gems, fragments and more, over 600 things. Press **Ctrl+Q** on a stack, and a card beside the cursor tells what all of it is worth, what one is worth, how sure that is and which currency brings you the most, if it makes a difference. It stays while the cursor is on the stack, for up to 20 seconds.
+
+The line on the card is the price of one in the last seven days, and the dot at its end is the price now. Above it stand by how much it has risen or fallen since then, and the lowest and the highest price. Where too few were exchanged the line has a gap, and if that was so most of the time, **few trades** stands there instead of a change that would only be luck. The first time it takes some seconds until the history is there, and the price does not wait for it.
 
 After that the price of the whole stack stays on it, in your inventory and in the currency tab, so you can price one stack after another and compare them. Its frame in the inventory is the same as [that of any item](#prices-over-the-items), and goes away when you use the stack with a right click. The currency tab has cells of many sizes, so there the price hangs where you pressed the key: point at the middle of the stack. It goes away when you take or use the stack, open another tab, click a button of the tab or an empty place in it, send something to the stash or leave it, or when the window of the game moves or changes its size. A price that may be wrong is not kept, so press the key again when you come back.
 
 <img src="currency.png" width="300" alt="The details of a stack of omens in the panel: its price, and what every currency brings for it">
 
-Press the key once more while the price is there to open the details. They tell what you get for the stack in every currency, by how much the others are worse than the **best** one, and how many were exchanged.
+Press the key once more while the price is there to open the details. They tell what you get for the stack in every currency, by how much the others are worse than the **best** one, and how many were exchanged. The exchange gives only whole orbs, so a currency of which your stack does not bring a single one is marked **less than 1** and is never the best.
 
-These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours. It takes some minutes until an hour that is over appears there. Until then the price comes from the hours before it, and pressing the key again a little later brings the newest one.
+Others pay for the same thing in Exalted, Divine and Chaos Orbs, and for cheap things that can make a large difference. The price comes from the currency in which the most was paid during the last day, and if possible from one that your stack can bring.
+
+These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours. What is known about the last seven days is kept in `history.json` next to the program: about 9 MB are loaded for it once, and then about 200 KB for every four hours, only when you price something of this kind. You can delete the file at any time. It takes some minutes until an hour that is over appears there. Until then the price comes from the hours before it, and pressing the key again a little later brings the newest one.
 
 ## My shop
 

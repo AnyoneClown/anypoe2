@@ -383,7 +383,7 @@ mod tests {
         assert!(state.add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 3/10\n"));
         let good = *state.entries[0].item.good().unwrap();
         let traded = *Goods::fixed(&[(good.place, 10.0, 500.0)]).get(good.place).unwrap();
-        let stack = Stack { count: good.count, traded, hours: 2 };
+        let stack = Stack { count: good.count, traded, hours: 2, ..Stack::default() };
         let settings = state.settings.clone();
         let result = PriceResult::exchanged(&state.entries[0].item, stack, &rates(), &settings, unix_now());
         state.entries[0].finish(result, &settings);

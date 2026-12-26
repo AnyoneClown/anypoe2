@@ -6,40 +6,76 @@ use super::PriceResult;
 use item::{Item, Limits};
 use serde::{Deserialize, Serialize};
 use settings::{PriceCurrency, Settings};
-use trade::{exchange_url, Rates, Traded};
+use trade::{exchange_url, is_main, Rates, Traded};
 
 /// This many exchanged tell the price for sure, and this many well enough.
 const MANY: f64 = 50.0;
-const ENOUGH: f64 = 5.0;
+pub(crate) const ENOUGH: f64 = 5.0;
 /// How much better a currency has to be, or it does not matter which one is taken.
 const BETTER: f64 = 1.01;
 
 /// What is known about a stack.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stack {
     pub count: u32,
     /// What became of others like it.
     pub traded: Traded,
     /// For how many hours.
     pub hours: u32,
+    /// The same in a whole day, as far as it is known. It tells only which currency others like it usually bring.
+    #[serde(default)]
+    pub day: Traded,
 }
 
 impl Stack {
     /// Looking at more hours would hardly change the price.
-    pub fn is_settled(&self) -> bool {
-        self.traded.amount() >= ENOUGH
+    pub fn is_settled(&self, rates: &Rates) -> bool {
+        self.usual(rates).is_some_and(|currency| self.is_enough(currency))
+    }
+
+    fn is_enough(&self, currency: &str) -> bool {
+        self.traded.pair(currency).is_some_and(|(_, amount)| amount >= ENOUGH)
+    }
+
+    /// The exchange deals only in whole orbs, so a stack that is worth less than one of them cannot be given for it.
+    pub fn brings_one(&self, each: f64) -> bool {
+        each * self.count as f64 >= 1.0
+    }
+
+    /// The currency the price is looked for in. Cheap things bring very different amounts in different currencies, and
+    /// the one in which the most was paid changes from hour to hour. So the whole day decides, or the price would jump.
+    fn usual(&self, rates: &Rates) -> Option<&'static str> {
+        self.busiest(if self.day.amount() >= ENOUGH { &self.day } else { &self.traded }, rates)
+    }
+
+    /// The currency the price comes from.
+    pub fn currency(&self, rates: &Rates) -> Option<&'static str> {
+        self.usual(rates).filter(|currency| self.is_enough(currency)).or_else(|| self.busiest(&self.traded, rates))
+    }
+
+    /// Where the most was paid, which is the most exact price. A few trades may be luck, and it is better if this stack
+    /// can get that currency too.
+    fn busiest(&self, traded: &Traded, rates: &Rates) -> Option<&'static str> {
+        let pairs = traded.pairs().filter_map(|(currency, each, amount)| {
+            Some((currency, (amount >= ENOUGH, self.brings_one(each)), each * amount * rates.get(currency)?))
+        });
+        pairs.max_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2))).map(|(currency, ..)| currency)
     }
 
     /// What one of them is worth, in Exalted Orbs.
     pub fn each(&self, name: &str, rates: &Rates) -> Option<f64> {
-        // The rates of the currencies are worked out in the same way, and all prices are compared by them.
-        rates.get(name).or_else(|| self.traded.price(rates))
+        let rate = rates.get(name);
+        if is_main(name) {
+            return rate; // all prices are compared by these
+        }
+        let price = |currency| Some(self.traded.pair(currency)?.0 * rates.get(currency)?);
+        self.currency(rates).and_then(price).or(rate)
     }
 
     /// What one of them brings in every currency, in Exalted Orbs. In a few trades a good price is only luck, so those
-    /// currencies are left out.
+    /// currencies are left out, and so are those of which the whole stack does not bring a single one.
     pub fn offers<'a>(&'a self, rates: &'a Rates) -> impl Iterator<Item = (&'static str, f64)> + 'a {
-        let pairs = self.traded.pairs().filter(|(.., amount)| *amount >= ENOUGH);
+        let pairs = self.traded.pairs().filter(|(_, each, amount)| *amount >= ENOUGH && self.brings_one(*each));
         pairs.filter_map(|(currency, each, _)| Some((currency, each * rates.get(currency)?)))
     }
 
@@ -48,8 +84,13 @@ impl Stack {
     pub fn best(&self, rates: &Rates) -> Option<(&'static str, f64)> {
         let mut offers: Vec<_> = self.offers(rates).collect();
         offers.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let [first, second, ..] = offers[..] else { return None };
-        (first.1 > second.1 * BETTER).then_some(first)
+        let is_better = match offers[..] {
+            [] => false,
+            // Others get another currency for it as well, but not for so few.
+            [_] => self.traded.pairs().filter(|(.., amount)| *amount >= ENOUGH).count() > 1,
+            [first, second, ..] => first.1 > second.1 * BETTER,
+        };
+        offers.first().copied().filter(|_| is_better)
     }
 
     fn estimate(&self, name: &str, rates: &Rates, settings: &Settings) -> Estimate {
@@ -134,7 +175,7 @@ mod tests {
         let item = item::parse(&text).unwrap();
         let place = item.good().unwrap().place;
         let traded = Goods::fixed(&[(place, given, got)]).get(place).copied().unwrap_or_default();
-        PriceResult::exchanged(&item, Stack { count, traded, hours: 1 }, &rates(), settings, 0)
+        PriceResult::exchanged(&item, Stack { count, traded, hours: 1, ..Stack::default() }, &rates(), settings, 0)
     }
 
     #[test]
@@ -166,11 +207,50 @@ mod tests {
     #[test]
     fn the_best_currency_is_named_when_it_matters() {
         // How many were given for Exalted, Divine and Chaos Orbs, and how many orbs that brought.
-        let best = |given, got| Stack { count: 1, traded: Traded::fixed(given, got), hours: 1 }.best(&rates());
+        let best = |given, got| Stack { count: 5, traded: Traded::fixed(given, got), ..Stack::default() }.best(&rates());
         assert_eq!(best([50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), Some(("divine", 120.0)), "100 ex or 0.4 div");
         assert_eq!(best([50.0, 20.0, 0.0], [6000.0, 8.0, 0.0]), None, "both are the same");
         assert_eq!(best([50.0, 2.0, 0.0], [5000.0, 8.0, 0.0]), None, "two trades may be luck");
         assert_eq!(best([50.0, 0.0, 0.0], [5000.0, 0.0, 0.0]), None, "there is nothing to choose from");
+    }
+
+    #[test]
+    fn a_stack_cannot_bring_a_part_of_an_orb() {
+        // 100 ex or 0.4 div for one, and twice as many were given for Divine Orbs.
+        let traded = Traded::fixed([50.0, 100.0, 0.0], [5000.0, 40.0, 0.0]);
+        let stack = |count| Stack { count, traded, ..Stack::default() };
+        let known = |count| (stack(count).currency(&rates()), stack(count).each("omen", &rates()), stack(count).best(&rates()));
+        assert_eq!(known(3), (Some("divine"), Some(120.0), Some(("divine", 120.0))));
+        assert_eq!(known(2), (Some("exalted"), Some(100.0), Some(("exalted", 100.0))), "0.8 div");
+        // What is worth less than any orb still has a price.
+        let cheap = Stack { count: 1, traded: Traded::fixed([900.0, 0.0, 800.0], [90.0, 0.0, 16.0]), ..Stack::default() };
+        assert_eq!((cheap.currency(&rates()), cheap.best(&rates())), (Some("chaos"), None));
+        assert!((cheap.each("omen", &rates()).unwrap() - 0.22).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_whole_day_tells_which_currency_is_the_usual_one() {
+        // In this hour a little more was paid in Exalted Orbs, but not in the whole day.
+        let hour = Traded::fixed([60.0, 0.0, 50.0], [120.0, 0.0, 9.0]);
+        let day = Traded::fixed([400.0, 0.0, 900.0], [800.0, 0.0, 180.0]);
+        let stack = |traded, day| Stack { count: 10, traded, day, ..Stack::default() };
+        assert_eq!(stack(hour, Traded::default()).currency(&rates()), Some("exalted"));
+        assert_eq!(stack(hour, day).currency(&rates()), Some("chaos"));
+        // Older hours are looked at until there are enough trades in it, and if there never are, another one will do.
+        let few = Traded::fixed([60.0, 0.0, 2.0], [120.0, 0.0, 1.0]);
+        assert!(stack(hour, day).is_settled(&rates()) && !stack(few, day).is_settled(&rates()));
+        assert_eq!((stack(few, day).currency(&rates()), stack(few, day).each("omen", &rates())), (Some("exalted"), Some(2.0)));
+        assert!(stack(few, Traded::default()).is_settled(&rates()));
+    }
+
+    #[test]
+    fn only_the_main_currencies_are_worth_what_their_rate_says() {
+        let rates = Rates::fixed(&[("divine", 300.0), ("chaos", 11.0), ("mirror", 90_000.0)]);
+        let stack = |traded| Stack { count: 1, traded, hours: 9, ..Stack::default() };
+        let traded = Traded::fixed([0.0, 5.0, 0.0], [0.0, 2000.0, 0.0]);
+        assert_eq!(stack(traded).each("mirror", &rates), Some(120_000.0), "nine hours tell more than one");
+        assert_eq!(stack(traded).each("divine", &rates), Some(300.0));
+        assert_eq!(stack(Traded::default()).each("mirror", &rates), Some(90_000.0));
     }
 
     #[test]
@@ -186,7 +266,7 @@ mod tests {
     fn what_nobody_exchanges_has_no_price() {
         let result = priced("Omen of Chance", 5, 0.0, 0.0, &Settings::default());
         assert!(result.estimate.price.is_none() && result.estimate.confidence == Confidence::None);
-        assert!(!result.stack.unwrap().1.is_settled());
+        assert!(!result.stack.unwrap().1.is_settled(&rates()));
         assert_eq!(priced("Omen of Chance", 5, 1.0, 100.0, &Settings::default()).estimate.confidence, Confidence::Low);
     }
 

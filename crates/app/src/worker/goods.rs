@@ -9,7 +9,7 @@ use crate::{LockedState, State};
 use net::retry::pause;
 use pricing::{PriceResult, Stack};
 use std::time::{Duration, Instant};
-use trade::{Goods, TradeError};
+use trade::{Goods, TradeError, Traded};
 
 /// The history is written hour by hour.
 pub(crate) const HOUR: i64 = 3600;
@@ -30,9 +30,8 @@ pub(super) struct KnownGoods {
     league: String,
     /// When the newest hour that has been looked at began.
     newest: i64,
-    /// What was exchanged in that hour and in those before it, and how many they are.
-    goods: Goods,
-    hours: u32,
+    /// What was exchanged in that hour and in those before it, one after another.
+    hours: Vec<Goods>,
     /// The hour that is on its way.
     asked: Option<i64>,
     failures: usize,
@@ -66,22 +65,31 @@ impl KnownGoods {
             for entry in state.entries.iter_mut().filter(|entry| is_waiting(&&**entry) && entry.status == Status::Pending) {
                 entry.set_status(Status::Working);
             }
-            self.asked = Some(self.newest - self.hours as i64 * HOUR);
+            self.asked = Some(self.newest - self.hours.len() as i64 * HOUR);
         }
         self.asked
     }
 
     fn settle(&self, state: &mut State) {
-        if self.hours == 0 {
+        if self.hours.is_empty() {
             return;
         }
         let (settings, rates) = (&state.settings, state.rates.unwrap_or_default());
+        let history = state.history.clone();
         let found_at = if self.again_at.is_some() { self.newest } else { self.newest + HOUR };
         for entry in state.entries.iter_mut().filter(|entry| is_waiting(&&**entry)) {
             let Some(good) = entry.item.good() else { continue };
-            let traded = self.goods.get(good.place).copied().unwrap_or_default();
-            let stack = Stack { count: good.count, traded, hours: self.hours };
-            if stack.is_settled() || self.hours >= MOST_HOURS {
+            let day = if history.league() == self.league { history.day(good.place, found_at) } else { Traded::default() };
+            let mut stack = Stack { count: good.count, day, ..Stack::default() };
+            // The others may have needed older hours, but this one takes no more than it needs itself.
+            for goods in &self.hours {
+                stack.hours += 1;
+                goods.get(good.place).into_iter().for_each(|traded| stack.traded.merge(traded));
+                if stack.is_settled(&rates) {
+                    break;
+                }
+            }
+            if stack.is_settled(&rates) || stack.hours >= MOST_HOURS {
                 let result = PriceResult::exchanged(&entry.item, stack, &rates, settings, found_at);
                 entry.finish(result, settings);
             }
@@ -98,10 +106,10 @@ impl KnownGoods {
         if is_empty && hour == self.newest && time < hour + HOUR + WRITTEN_AFTER {
             self.again_at = Some(now + LOOK_AGAIN);
         }
-        match answer {
-            Ok(goods) => self.goods.merge(&goods),
+        let goods = match answer {
+            Ok(goods) => goods,
             // There is something wrong with this hour, but the others may be there.
-            Err(TradeError::Rejected(_)) => {}
+            Err(TradeError::Rejected(_)) => Goods::default(),
             Err(TradeError::Limited(until)) => return self.retry_at = Some(until),
             Err(TradeError::Temporary(why) | TradeError::Refused(why)) => {
                 self.retry_at = Some(now + pause(&PAUSES, self.failures));
@@ -113,9 +121,9 @@ impl KnownGoods {
                 }
                 return;
             }
-        }
+        };
         (self.failures, self.retry_at) = (0, None);
-        self.hours += 1;
+        self.hours.push(goods);
     }
 
     /// There is a new connection.

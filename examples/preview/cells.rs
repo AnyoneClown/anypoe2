@@ -5,7 +5,8 @@ use super::save;
 use app::State;
 use eframe::egui::ColorImage;
 use marks::{
-    Area, Card, Container, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Sum, Tab, Tabs, Tip, Tone, Total, Worth,
+    Area, Card, Chart, Container, Course, Detail, Headline, Hint, Item, Known, Label, Layout, Marks, Note, Stamp, Sum, Tab, Tabs, Tip,
+    Tone, Total, Worth,
 };
 use paint::{draw_card, draw_loose, draw_stamps, draw_tip, draw_total, Picture};
 use settings::{StashTab, ThemeName};
@@ -142,6 +143,26 @@ fn totals() -> [Total; 4] {
     ]
 }
 
+/// What one Fracturing Orb and one Expedition Logbook were worth in the days before 25 December 2026.
+const RISEN: [f64; 43] = [
+    1.76, 1.643, 1.577, 1.63, 1.642, 1.796, 1.742, 1.653, 1.54, 1.612, 1.691, 1.812, 1.821, 1.814, 2.035, 2.208, 2.304, 2.468, 2.6, 2.465,
+    2.321, 2.388, 2.461, 2.582, 2.619, 2.492, 2.276, 2.478, 2.612, 2.745, 2.661, 2.638, 2.622, 2.623, 2.643, 2.687, 2.638, 2.547, 2.553,
+    2.561, 2.534, 2.584, 2.623,
+];
+const FALLEN: [f64; 43] = [
+    47.3, 47.0, 42.9, 40.3, 42.6, 45.8, 45.8, 46.4, 43.7, 42.4, 38.9, 37.1, 37.7, 34.8, 29.1, 26.9, 28.6, 29.4, 30.1, 30.5, 28.0, 30.0,
+    30.1, 31.5, 31.6, 32.5, 30.9, 30.2, 31.7, 32.6, 32.2, 31.0, 25.5, 23.4, 24.4, 23.1, 23.6, 25.1, 21.1, 22.1, 24.7, 24.8, 24.4,
+];
+
+/// Of some things only a few are exchanged in a whole week.
+fn few() -> Vec<Option<u16>> {
+    let mut heights = vec![None; 43];
+    for (i, height) in [(7, 0), (8, 180), (9, 420), (16, 300), (42, 1000)] {
+        heights[i] = Some(height);
+    }
+    heights
+}
+
 /// What stands beside the cursor: the card of a stack in every state, that of the inventory, and the plate for everything
 /// else.
 pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
@@ -151,6 +172,7 @@ pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
         trade,
         headline,
         detail,
+        chart: Chart::Nothing,
         bars,
         state: state.into(),
         is_failed: false,
@@ -187,6 +209,29 @@ pub(super) fn tips(output: &str, height: i32, theme: ThemeName) {
             ..card(omen, omen_id, Headline::Words("Could not be priced"), Detail::Count(5), 0, "The exchange did not answer", Note::Nothing)
         },
     ];
+    let course = |change: &str, range: Worth, prices: &[f64]| {
+        let low = prices.iter().copied().fold(f64::MAX, f64::min);
+        let high = prices.iter().copied().fold(0.0, f64::max);
+        // Less than nothing stands for too few trades.
+        let height = |price: &f64| Some(*price).filter(|price| *price >= 0.0).map(|price| ((price - low) / (high - low) * 1000.0) as u16);
+        Chart::Course(Course { days: "7 days".into(), change: change.into(), range, heights: prices.iter().map(height).collect() })
+    };
+    let charts = [
+        Chart::Nothing,
+        course("+49%", worth("1.54 – 2.75", "divine"), &RISEN),
+        course("−48%", worth("21.1 – 47.3", "exalted"), &FALLEN),
+        Chart::Words("The history is on its way"),
+        Chart::Course(Course {
+            days: "6 days".into(),
+            change: "few trades".into(),
+            range: worth("1062 – 3110", "exalted"),
+            heights: few(),
+        }),
+        course("no change", worth("0.04 – 0.06", "exalted"), &[5.0, 5.0, 4.0, 5.0, 6.0, 5.0, 5.0, 4.0, 4.0, 5.0, 5.0, 6.0, 5.0]),
+        Chart::Words("Too few trades for a chart"),
+        Chart::Nothing,
+    ];
+    let cards = cards.into_iter().zip(charts).map(|(card, chart)| Card { chart, ..card }).collect::<Vec<_>>();
     let label = |amount: &str, currency: &str, tone| Label { amount: amount.into(), currency: currency.into(), tone, ..Label::default() };
     let labels = [label("1", "divine", Tone::Sure), label("~12", "exalted", Tone::Unsure), label("Nothing copied", "", Tone::Unsure)];
     let cards = cards.iter().map(|card| draw_card(card, height, theme));

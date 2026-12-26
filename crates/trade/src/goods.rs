@@ -1,7 +1,6 @@
 //! What was exchanged in the game, hour by hour: the price of everything the exchange knows.
 
 use super::rates::ANCHORS;
-use super::Rates;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -23,7 +22,8 @@ impl Traded {
         self.got[anchor] += got;
     }
 
-    fn merge(&mut self, other: &Self) {
+    /// Adds what was exchanged at another time.
+    pub fn merge(&mut self, other: &Self) {
         for anchor in 0..ANCHORS.len() {
             self.add(anchor, other.given[anchor], other.got[anchor]);
         }
@@ -41,10 +41,14 @@ impl Traded {
         (0..ANCHORS.len()).filter(|anchor| self.given[*anchor] > 0.0 && self.got[*anchor] > 0.0).map(pair)
     }
 
-    /// What one is worth in Exalted Orbs, in the pair where the most was paid: it is the most exact one.
-    pub fn price(&self, rates: &Rates) -> Option<f64> {
-        let known = self.pairs().filter_map(|(currency, price, amount)| Some((price * rates.get(currency)?, amount)));
-        known.max_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1))).map(|(price, _)| price)
+    /// The same for one of them.
+    pub fn pair(&self, currency: &str) -> Option<(f64, f64)> {
+        self.pairs().find(|(name, ..)| *name == currency).map(|(_, each, amount)| (each, amount))
+    }
+
+    /// How many were given, and what they have brought: the same as `fixed` takes.
+    pub(super) fn volumes(&self) -> ([f64; ANCHORS.len()], [f64; ANCHORS.len()]) {
+        (self.given, self.got)
     }
 }
 
@@ -71,10 +75,8 @@ impl Goods {
         self.0.get(&place)
     }
 
-    /// Adds what was exchanged in another hour.
-    pub fn merge(&mut self, other: &Self) {
-        for (place, traded) in &other.0 {
-            self.0.entry(*place).or_default().merge(traded);
-        }
+    /// Adds what has become of one more thing.
+    pub fn add(&mut self, place: usize, traded: Traded) {
+        self.0.entry(place).or_default().merge(&traded);
     }
 }

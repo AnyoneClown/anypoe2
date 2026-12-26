@@ -106,24 +106,28 @@ pub struct Price {
 impl Price {
     /// The number to show.
     pub fn text(&self) -> String {
-        let Some(exact) = self.exact else { return self.amount.to_string() };
-        let places = match exact {
-            ..0.01 => return "<0.01".into(),
-            ..10.0 => 2,
-            ..100.0 => 1,
-            _ => 0,
-        };
-        let text = format!("{exact:.places$}");
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.').into()
-        } else {
-            text
-        }
+        self.exact.map_or_else(|| self.amount.to_string(), digits)
     }
 
     /// The note that lists an item for this price in a stash tab.
     pub fn note(&self) -> String {
         format!("~b/o {} {}", self.amount, self.currency)
+    }
+}
+
+/// As much of a number as anybody wants to read.
+pub fn digits(exact: f64) -> String {
+    let places = match exact {
+        ..0.01 => return "<0.01".into(),
+        ..10.0 => 2,
+        ..100.0 => 1,
+        _ => 0,
+    };
+    let text = format!("{exact:.places$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').into()
+    } else {
+        text
     }
 }
 

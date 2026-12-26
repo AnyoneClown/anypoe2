@@ -268,22 +268,23 @@ fn the_best_currency_for_a_stack_is_named_when_it_matters() {
     screen.state().rates = Some(rates);
     assert!(screen.state().add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 1/10\n"));
     // How many were given for Exalted, Divine and Chaos Orbs, and how many orbs that brought.
-    let mut show = |given: [f64; 3], got: [f64; 3]| {
+    let mut show = |count: u32, given: [f64; 3], got: [f64; 3]| {
         let mut state = screen.state();
         let settings = state.settings.clone();
         let item = state.entries[0].item.clone();
         let traded = trade::Traded::fixed(given, got);
-        let stack = pricing::Stack { count: 1, traded, hours: 1 };
+        let stack = pricing::Stack { count, traded, hours: 1, ..Default::default() };
         let result = pricing::PriceResult::exchanged(&item, stack, &rates, &settings, unix_now());
         state.entries[0].set_result(result, pricing::Conditions::new(&item, None, &settings), &settings);
         state.entries[0].status = Status::Done;
         drop(state);
         screen.wait();
-        assert!(screen.sees("One") && !screen.sees("All 1"), "one is not a stack");
-        assert_eq!(screen.sees("best"), screen.sees("Difference"));
-        (screen.sees("best"), screen.sees("−16.7%"))
+        assert!(screen.sees("One") && screen.sees("All 5") == (count == 5) && !screen.sees("All 1"), "one is not a stack");
+        assert_eq!(screen.sees("best") || screen.sees("less than 1"), screen.sees("Difference"));
+        (screen.sees("best"), screen.sees("−16.7%"), screen.sees("less than 1"))
     };
-    assert_eq!(show([50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, true), "100 ex, or 0.4 div, which is more");
-    assert_eq!(show([50.0, 20.0, 0.0], [6000.0, 8.0, 0.0]), (false, false), "both are the same");
-    assert_eq!(show([50.0, 2.0, 0.0], [5000.0, 8.0, 0.0]), (false, false), "two trades may be luck");
+    assert_eq!(show(5, [50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, true, false), "100 ex, or 0.4 div, which is more");
+    assert_eq!(show(5, [50.0, 20.0, 0.0], [6000.0, 8.0, 0.0]), (false, false, false), "both are the same");
+    assert_eq!(show(5, [50.0, 2.0, 0.0], [5000.0, 8.0, 0.0]), (false, false, false), "two trades may be luck");
+    assert_eq!(show(1, [50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, false, true), "nobody gets 0.4 div");
 }

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
+use trade::History;
 
 pub type LockedState<'a> = Locked<'a, MutexGuard<'a, State>>;
 
@@ -41,6 +42,8 @@ pub struct Shared {
     /// The same for the list. Of what is in its file only the number of the state and a sum are remembered.
     save_list: OnceLock<Box<SaveList>>,
     saved_list: Mutex<Option<(u64, u64)>>,
+    /// The same for the history of the exchange.
+    save_history: OnceLock<Box<SaveList>>,
     /// What could not be saved when the panel was closed. There is no place in it any more to tell that.
     pub unsaved: OnceLock<String>,
 }
@@ -149,6 +152,26 @@ impl Shared {
         }
         *saved = Some((revision, sum));
         Ok(())
+    }
+
+    /// Brings back what is known about the last days of the exchange. If it cannot be read, it is loaded again.
+    pub fn restore_history(&self, saved: &str) {
+        if let Some(history) = History::from_json(saved) {
+            self.lock().history = Arc::new(history);
+        }
+    }
+
+    /// From now on this is how the history is written down.
+    pub fn save_history_with(&self, save: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
+        let _ = self.save_history.set(Box::new(save));
+    }
+
+    /// Writes the history down. Not to be called while the state is locked.
+    pub(super) fn save_history(&self) -> io::Result<()> {
+        must_be_unlocked();
+        let Some(save) = self.save_history.get() else { return Ok(()) };
+        let history = self.lock().history.clone();
+        save(&history.to_json())
     }
 
     /// The same without waiting for the disk, which may be busy with the game. The player is told when it fails.

@@ -53,6 +53,20 @@ fn what_is_exchanged_seldom_is_looked_for_in_older_hours() {
     assert_eq!((prices(&w)[0], w.statuses()[0].clone(), w.market.hours.len()), (None, Status::Done, 12));
 }
 
+#[test]
+fn a_price_does_not_depend_on_what_else_was_priced() {
+    let mut w = worker(vec![], &[]);
+    // The omen is found in the older hours too, but the newest one is enough for it.
+    w.market.goods = vec![hour(&[(CHANCE, 10.0, 500.0)]), hour(&[(CHANCE, 90.0, 900.0), (RUNE, 100.0, 20.0)])];
+    for text in [stack("Adept Rune", 5), stack("Omen of Chance", 1)] {
+        assert!(w.shared.lock().add(&text));
+        w.drain();
+    }
+    assert_eq!((prices(&w), w.market.hours.len()), (vec![Some(50.0), Some(1.0)], 2));
+    let hours: Vec<u32> = w.shared.lock().entries.iter().map(|e| e.result.as_ref().unwrap().stack.unwrap().1.hours).collect();
+    assert_eq!(hours, [1, 2]);
+}
+
 /// So many minutes after a full hour somebody needs the price of an Omen of Chance. Returns which hours are asked
 /// for, how many hours ago each of them ended, and until when the exchange was looked at then.
 fn ask(w: &mut Worker<Script>, start: Instant, minute: i64, newest: Result<Goods, TradeError>) -> (Vec<i64>, i64) {

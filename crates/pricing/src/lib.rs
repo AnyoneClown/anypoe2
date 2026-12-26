@@ -6,6 +6,7 @@
 
 mod engine;
 mod estimate;
+mod past;
 mod query;
 mod question;
 mod stack;
@@ -13,7 +14,8 @@ mod stack;
 pub mod testing;
 
 pub use engine::{Engine, Found, PriceResult, Unfinished, CACHE_TIME};
-pub use estimate::{estimate, Comparable, Confidence, Estimate, Price, Waiting};
+pub use estimate::{digits, estimate, Comparable, Confidence, Estimate, Price, Waiting};
+pub use past::Past;
 pub use query::{Conditions, QuerySpec, Shown, MOST_STEPS};
 pub use question::{price_now, Answer, Plan, Question};
 pub use stack::Stack;

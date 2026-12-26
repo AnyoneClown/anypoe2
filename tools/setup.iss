@@ -57,6 +57,7 @@ Filename: "{app}\{#Program}"; Flags: nowait; Check: WizardSilent
 [UninstallDelete]
 ; They are loaded again when they are needed. The settings and the list stay.
 Type: filesandordirs; Name: "{app}\pictures"
+Type: files; Name: "{app}\history.json"
 
 [Code]
 const

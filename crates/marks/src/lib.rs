@@ -21,7 +21,7 @@ mod tracker;
 mod window;
 
 pub use answers::{Answer, Item, Known};
-pub use card::{Card, Detail, Headline, Note, Worth};
+pub use card::{Card, Chart, Course, Detail, Headline, Note, Worth};
 pub use clock::Clock;
 pub use copying::{Copied, Copying, Outcome, Point};
 pub use label::{Label, Stamp, Tone};

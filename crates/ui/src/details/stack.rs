@@ -96,7 +96,7 @@ fn offers(ui: &mut Ui, stack: &Stack, state: &State) {
     if is_stack {
         p.text(pos2(each, y), Align2::LEFT_CENTER, "One", regular(12.0), t.faint);
     }
-    if best.is_some() {
+    if best.is_some() || stack.traded.pairs().any(|(_, one, _)| !stack.brings_one(one)) {
         p.text(pos2(less, y), Align2::LEFT_CENTER, "Difference", regular(12.0), t.faint);
     }
     p.text(pos2(right, y), Align2::RIGHT_CENTER, "Exchanged", regular(12.0), t.faint);
@@ -119,13 +119,18 @@ fn offers(ui: &mut Ui, stack: &Stack, state: &State) {
         let worth = worth.iter().find(|(name, _)| *name == currency).map(|(_, worth)| *worth);
         let (text, ink) = match (best, worth) {
             _ if is_best => ("best".into(), t.good),
+            _ if !stack.brings_one(one) => ("less than 1".into(), t.faint),
             (Some((_, best)), Some(worth)) => (format!("−{:.1}%", (1.0 - worth / best) * 100.0), t.faint),
             _ => (String::new(), t.faint),
         };
         p.text(pos2(less, y), Align2::LEFT_CENTER, text, regular(13.0), ink);
         p.text(pos2(right, y), Align2::RIGHT_CENTER, format!("{amount:.0}"), regular(13.0), t.dim);
         if let Some(rate) = rates.get(currency) {
-            response.on_hover_text(format!("One brings {} here", format::each(one * rate, Some(&rates))));
+            let mut hint = format!("One brings {} here", format::each(one * rate, Some(&rates)));
+            if !stack.brings_one(one) {
+                hint += ".\nThe exchange gives only whole orbs, so it takes a larger stack to get one.";
+            }
+            response.on_hover_text(hint);
         }
     }
 }

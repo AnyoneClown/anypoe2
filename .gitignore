@@ -8,4 +8,6 @@ settings.damaged*.json
 list.json
 list.json.tmp
 list.damaged*.json
+history.json
+history.json.tmp
 error.log

@@ -4,7 +4,7 @@
 //! needs more room than a cell has.
 
 use app::{Entry, State, Status};
-use pricing::{Confidence, Price, PriceResult, Stack};
+use pricing::{digits, Confidence, Past, Price, PriceResult, Stack};
 
 /// So much of a currency, by its name on trade.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -53,6 +53,53 @@ pub enum Note {
     Few(String),
 }
 
+/// How the price of one has changed in the last days.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chart {
+    /// The price itself is not known yet.
+    Nothing,
+    /// Why there is nothing to see.
+    Words(&'static str),
+    Course(Course),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Course {
+    /// How long ago it begins.
+    pub days: String,
+    /// By how much the price has risen or fallen since then.
+    pub change: String,
+    /// Between which prices it was, such as "1.5 – 2.7".
+    pub range: Worth,
+    /// From 0 for the lowest price to 1000 for the highest one, always the same time apart. The last one is the price
+    /// now. `None`: too few were exchanged to tell.
+    pub heights: Vec<Option<u16>>,
+}
+
+impl Course {
+    fn of(past: &Past, is_guess: bool) -> Self {
+        let days = past.days();
+        let change = match past.change().map(f64::round) {
+            // From a few trades a change would only be luck.
+            None => "few trades".into(),
+            _ if is_guess || past.is_sparse() => "few trades".into(),
+            Some(0.0) => "no change".into(),
+            Some(change) if change > 0.0 => format!("+{change}%"),
+            Some(change) => format!("−{}%", -change),
+        };
+        let (low, high) = past.range();
+        let currency = past.currency.as_str();
+        let range = match (digits(low), digits(high)) {
+            (low, high) if low == high => Worth { amount: high, currency: currency.into() },
+            (low, high) => Worth { amount: format!("{low} – {high}"), currency: currency.into() },
+        };
+        // A price that has never changed is in the middle.
+        let height = |point: f64| if high > low { ((point - low) / (high - low) * 1000.0).round() as u16 } else { 500 };
+        let heights = past.line().into_iter().map(|point| point.map(height)).collect();
+        Self { days: if days == 1 { "1 day".into() } else { format!("{days} days") }, change, range, heights }
+    }
+}
+
 /// It has the same lines in every state, so nothing jumps when the price comes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
@@ -62,6 +109,7 @@ pub struct Card {
     pub trade: &'static str,
     pub headline: Headline,
     pub detail: Detail,
+    pub chart: Chart,
     /// How sure the price is, from 1 to 3. Without a price it is 0.
     pub bars: u8,
     pub state: String,
@@ -78,6 +126,17 @@ fn period(stack: &Stack) -> String {
     }
 }
 
+fn chart(result: &PriceResult, place: usize, state: &State) -> Chart {
+    let Some(history) = state.history() else {
+        return Chart::Words(if state.history_failed { "The history did not load" } else { "The history is on its way" });
+    };
+    let past = result.past(place, history, &state.rates.unwrap_or_default(), &state.settings);
+    match past.filter(|past| !past.is_empty()) {
+        Some(past) => Chart::Course(Course::of(&past, result.estimate.confidence <= Confidence::Low)),
+        None => Chart::Words("Too few trades for a chart"),
+    }
+}
+
 impl Card {
     /// `None` for what is not exchanged.
     pub(super) fn of(entry: &Entry, state: &State) -> Option<Self> {
@@ -88,6 +147,7 @@ impl Card {
             trade: what.trade,
             headline: Headline::Waiting,
             detail: Detail::Count(count),
+            chart: Chart::Nothing,
             bars: 0,
             state: "Looking at the exchange".into(),
             is_failed: false,
@@ -95,7 +155,8 @@ impl Card {
         };
         let result = entry.result.as_ref();
         if let Some((result, price)) = result.and_then(|result| Some((result, result.estimate.price.as_ref()?))) {
-            return Some(card.priced(result, price, count, state));
+            let chart = chart(result, good.place, state);
+            return Some(Self { chart, ..card.priced(result, price, count, state) });
         }
         if entry.is_queued() {
             return Some(card);
@@ -105,8 +166,9 @@ impl Card {
             return Some(Self { headline: Headline::Words("Could not be priced"), state, is_failed: true, ..card });
         }
         let stack = result.and_then(|result| result.stack.as_ref());
-        let state = stack.map_or("No trades".into(), |(_, stack)| format!("No trades in {}", period(stack)));
-        Some(Self { headline: Headline::Words("Nobody exchanges it"), state, ..card })
+        let words = stack.map_or("No trades".into(), |(_, stack)| format!("No trades in {}", period(stack)));
+        let chart = result.map_or(Chart::Nothing, |result| chart(result, good.place, state));
+        Some(Self { headline: Headline::Words("Nobody exchanges it"), chart, state: words, ..card })
     }
 
     fn priced(self, result: &PriceResult, price: &Price, count: u32, state: &State) -> Self {
@@ -135,6 +197,8 @@ impl Card {
 mod tests {
     use super::*;
     use pricing::testing::{exchanged, rates};
+    use std::sync::Arc;
+    use trade::{unix_now, Goods, History};
 
     fn stack(count: u32) -> State {
         let mut state = State::default();
@@ -194,6 +258,63 @@ mod tests {
         let card = priced(4, 0.0, 0.0);
         assert_eq!((card.headline, card.bars), (Headline::Words("Nobody exchanges it"), 0));
         assert_eq!((card.state.as_str(), card.is_failed), ("No trades in the last hour", false));
+    }
+
+    /// The card of five things that are worth 120 ex now, after others were exchanged for so many Exalted Orbs in every
+    /// hour of the last days, the oldest first.
+    fn with_past(state: &mut State, given: f64, prices: impl Fn(usize) -> f64) -> Chart {
+        let place = state.entries[0].item.good().unwrap().place;
+        let (now, mut history) = (unix_now(), History::new(&state.settings.league));
+        let missing: Vec<i64> = history.missing(now).collect();
+        for (i, hour) in missing.into_iter().rev().enumerate() {
+            history.add(hour, rates(), Goods::fixed(&[(place, given, given * prices(i))]), now);
+        }
+        state.learn_history(Arc::new(history));
+        Card::of(&state.entries[0], state).unwrap().chart
+    }
+
+    fn priced_state(given: f64) -> State {
+        let mut state = stack(5);
+        let settings = state.settings.clone();
+        let (result, conditions) = exchanged(&state.entries[0].item, given, given * 120.0, &settings);
+        state.entries[0].set_result(result, conditions, &settings);
+        state.entries[0].status = Status::Done;
+        state
+    }
+
+    #[test]
+    fn a_card_shows_how_the_price_has_changed() {
+        let mut state = priced_state(60.0);
+        let course = |chart| match chart {
+            Chart::Course(course) => course,
+            other => panic!("{other:?}"),
+        };
+        let risen = course(with_past(&mut state, 20.0, |i| if i < 21 { 80.0 } else { 100.0 }));
+        assert_eq!((risen.days.as_str(), risen.change.as_str(), risen.range), ("7 days", "+50%", worth("80 – 120", "exalted")));
+        assert_eq!((risen.heights.len(), risen.heights[0], risen.heights[41], risen.heights[42]), (43, Some(0), Some(500), Some(1000)));
+        assert_eq!(course(with_past(&mut state, 20.0, |_| 480.0)).change, "−75%");
+        let same = course(with_past(&mut state, 20.0, |_| 120.0));
+        assert_eq!((same.change.as_str(), same.range, same.heights[0]), ("no change", worth("120", "exalted"), Some(500)));
+        // From a guess nobody can tell how much it has changed.
+        let mut state = priced_state(3.0);
+        assert_eq!(course(with_past(&mut state, 20.0, |_| 80.0)).change, "few trades");
+        assert_eq!(with_past(&mut state, 2.0, |_| 80.0), Chart::Words("Too few trades for a chart"));
+    }
+
+    #[test]
+    fn a_card_tells_why_there_is_no_chart() {
+        let state = stack(4);
+        let chart = |state: &State| Card::of(&state.entries[0], state).unwrap().chart;
+        assert_eq!(chart(&state), Chart::Nothing, "the price comes first");
+        let mut state = priced_state(60.0);
+        assert_eq!(chart(&state), Chart::Words("The history is on its way"));
+        state.history_failed = true;
+        assert_eq!(chart(&state), Chart::Words("The history did not load"));
+        with_past(&mut state, 20.0, |_| 80.0);
+        assert!(matches!(chart(&state), Chart::Course(_)));
+        // The next league has a history of its own.
+        state.settings.league = "Next".into();
+        assert!(matches!(chart(&state), Chart::Words(_)));
     }
 
     #[test]

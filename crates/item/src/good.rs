@@ -66,6 +66,11 @@ pub(super) fn preload() {
     tables();
 }
 
+/// Everything in the table. The place of each is the one in `Good`.
+pub fn all() -> &'static [Exchanged] {
+    &tables().all
+}
+
 /// What the exchange calls by this id: its place, which stays the same for as long as the program runs.
 pub fn place_of(id: &str) -> Option<usize> {
     tables().by_id.get(id.strip_prefix(ID_PREFIX)?).copied()

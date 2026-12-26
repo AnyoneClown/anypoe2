@@ -38,6 +38,11 @@ const CURRENCIES: [(&str, &str); 21] = [
 ];
 pub(super) const ANCHORS: [&str; 3] = ["exalted", "divine", "chaos"];
 
+/// Everything else is priced in these, and all prices are compared by their rates.
+pub fn is_main(currency: &str) -> bool {
+    ANCHORS.contains(&currency)
+}
+
 /// The place of a currency in `CURRENCIES`. Most listings are priced in the very first ones.
 fn index(currency: &str) -> Option<usize> {
     CURRENCIES.iter().position(|(name, _)| *name == currency)
@@ -227,9 +232,9 @@ mod tests {
         let traded = |id: &str| goods.get(good::place_of(id).unwrap());
         let chaos = traded("Metadata/Items/Currency/CurrencyRerollRare").unwrap();
         assert_eq!((chaos.amount(), chaos.pairs().count()), (2800.0, 2));
-        assert!((chaos.price(&rates).unwrap() - 11.11).abs() < 0.01);
+        assert_eq!((chaos.pair("exalted"), chaos.pair("chaos")), (Some((11.0, 100.0)), None));
         let omen = traded("Metadata/Items/Currency/OmenOnChanceNotDestroy").unwrap();
-        assert_eq!((omen.price(&rates), omen.price(&Rates::default())), (Some(150.0), None));
+        assert_eq!(omen.pairs().collect::<Vec<_>>(), [("divine", 0.5, 8.0)]);
         assert_eq!(traded("Metadata/Items/SoulCores/RuneDexterity"), None);
         assert_eq!(Rates::parse(&json, "another league").unwrap(), (Rates::default(), Goods::default()));
         assert!(Rates::parse("<html>", "L").is_err());

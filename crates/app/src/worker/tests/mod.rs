@@ -3,6 +3,7 @@
 mod goods;
 mod mistakes;
 mod network;
+mod past;
 mod queue;
 mod rates;
 mod shop;
@@ -22,6 +23,8 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 use trade::{Listing, Offer, SearchResult};
+
+type Past = Result<(Rates, Goods), TradeError>;
 
 /// Answers searches with the prepared errors first, and then with five listings.
 #[derive(Default)]
@@ -64,6 +67,9 @@ struct Script {
     /// What was exchanged in the last hours, the newest first, and which of them were asked for.
     goods: Vec<Result<Goods, TradeError>>,
     hours: Vec<i64>,
+    /// The same for the hours of the last days. Without it there are none.
+    past: Option<fn(i64) -> Past>,
+    past_hours: Vec<i64>,
 }
 
 /// Limits are known before a request is sent, and everything else only from the answer.
@@ -133,6 +139,11 @@ impl Market for Script {
         let back = unix_now() / 3600 - hour / 3600;
         let answer = self.goods.get(back as usize - 1).cloned().unwrap_or(Ok(Goods::default()));
         Box::new(|| answer)
+    }
+    fn past(&mut self, _: &str, hour: i64) -> Option<Call<(Rates, Goods)>> {
+        let answer = self.past?(hour);
+        self.past_hours.push(hour);
+        Some(Box::new(|| answer))
     }
     fn free_searches(&self) -> usize {
         self.free_searches.unwrap_or(usize::MAX)

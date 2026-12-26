@@ -36,7 +36,8 @@ pub fn priced(item: &Item, ex: Option<f64>, settings: &Settings) -> (PriceResult
 pub fn exchanged(item: &Item, given: f64, got: f64, settings: &Settings) -> (PriceResult, Conditions) {
     let good = item.good().unwrap();
     let traded = Goods::fixed(&[(good.place, given, got)]).get(good.place).copied().unwrap_or_default();
-    let result = PriceResult::exchanged(item, Stack { count: good.count, traded, hours: 1 }, &rates(), settings, unix_now());
+    let result =
+        PriceResult::exchanged(item, Stack { count: good.count, traded, hours: 1, ..Stack::default() }, &rates(), settings, unix_now());
     (result, Conditions::new(item, None, settings))
 }
 

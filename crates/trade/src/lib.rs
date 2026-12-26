@@ -4,6 +4,7 @@
 mod client;
 mod currencies;
 mod goods;
+mod history;
 mod icons;
 pub mod limits;
 mod listings;
@@ -13,10 +14,11 @@ mod rates;
 pub use client::{exchange_url, search_page_url, TradeClient};
 pub use currencies::currency_names;
 pub use goods::{Goods, Traded};
+pub use history::History;
 pub use listings::parse_listings;
 pub use net::TradeError;
 pub use offers::{offers_of, Offer, Spot};
-pub use rates::Rates;
+pub use rates::{is_main, Rates};
 
 use item::{Limits, Measure};
 use net::{Check, Connection, Network};
@@ -92,6 +94,10 @@ pub trait Market {
     /// What was exchanged in the game during the hour that began at this Unix time.
     fn goods(&mut self, _: &str, _hour: i64) -> Call<Goods> {
         Box::new(|| Err(TradeError::Rejected("nothing is known about the exchange".into())))
+    }
+    /// The same together with the rates of that hour, for one that began long ago. `None`: nobody can tell.
+    fn past(&mut self, _league: &str, _hour: i64) -> Option<Call<(Rates, Goods)>> {
+        None
     }
     /// How many searches could be sent right now, from all addresses together.
     fn free_searches(&self) -> usize {

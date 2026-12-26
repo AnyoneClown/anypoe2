@@ -11,8 +11,9 @@ use net::Network;
 use settings::{SavedRegex, Settings};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
-use trade::{Offer, Rates};
+use trade::{unix_now, History, Offer, Rates};
 
 /// A message in the footer that disappears by itself.
 #[derive(Clone)]
@@ -80,6 +81,10 @@ pub struct State {
     pub settings: Settings,
     pub leagues: Vec<String>,
     pub rates: Option<Rates>,
+    /// What was exchanged in the last days, maybe in another league: see `history`.
+    pub(super) history: Arc<History>,
+    /// It does not load.
+    pub history_failed: bool,
     /// The addresses requests are sent from, and how much of their limits is used up.
     pub network: Network,
     /// All proxies must be checked again.
@@ -263,6 +268,24 @@ impl State {
             self.entries.iter_mut().chain(&mut self.removed).chain(self.shop.entries()).filter(loosened).for_each(Entry::queue_again);
         }
         self.rates = Some(rates);
+        self.estimate_again();
+    }
+
+    /// What was exchanged in the last seven days, once enough of it is known.
+    pub fn history(&self) -> Option<&History> {
+        Some(&*self.history).filter(|history| history.league() == self.settings.league && history.is_known(unix_now()))
+    }
+
+    /// From now on the history is known. A price that had to do without it may come from a currency that is not the usual
+    /// one. Those that have become old in the meantime stay as they are.
+    pub fn learn_history(&mut self, history: Arc<History>) {
+        for entry in self.entries.iter_mut().chain(&mut self.removed).filter(|entry| !entry.needs_search()) {
+            let (Some(good), Some(result)) = (entry.item.good(), &mut entry.result) else { continue };
+            if let Some((_, stack)) = result.stack.as_mut().filter(|(_, stack)| stack.day.amount() == 0.0) {
+                stack.day = history.day(good.place, result.found_at);
+            }
+        }
+        (self.history, self.history_failed) = (history, false);
         self.estimate_again();
     }
 
