@@ -2,10 +2,11 @@
 
 use super::icons::{arc, at};
 use super::{stroke, ROUND};
+use crate::format;
 use crate::orbs::{self, orb, tablet};
 use crate::theme::{confidence_color, regular, semibold, tablet_color, theme};
 use eframe::egui::{pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
-use item::{Good, Tablet};
+use item::{Gear, Good, Tablet};
 use pricing::Confidence;
 use trade::currency_names;
 
@@ -44,6 +45,22 @@ pub(crate) fn good_tile(painter: &Painter, rect: Rect, good: &Good) {
     painter.rect_filled(rect, ROUND, t.inset);
     painter.rect_stroke(rect, ROUND, stroke(1.0, t.line), StrokeKind::Inside);
     orbs::good(painter, rect.center(), rect.width() - 8.0, good.what().trade);
+}
+
+/// The picture of a rare item, or a word for its class until it is there.
+pub(crate) fn gear_tile(painter: &Painter, rect: Rect, gear: &Gear) {
+    let t = theme();
+    painter.rect_filled(rect, ROUND, t.inset);
+    // Most weapons and armours are dark, and could hardly be seen without some light behind them.
+    let inside = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
+    for part in 1..=10 {
+        inside.circle_filled(rect.center(), rect.height() * 0.07 * part as f32, t.dim.gamma_multiply(0.03));
+    }
+    painter.rect_stroke(rect, ROUND, stroke(1.0, t.line), StrokeKind::Inside);
+    if !orbs::item(painter, rect.shrink(3.0), gear.picture) {
+        let size = if rect.width() < 40.0 { 9.0 } else { 11.0 };
+        painter.text(rect.center(), Align2::CENTER_CENTER, format::short_class(gear.class.category), regular(size), t.dim);
+    }
 }
 
 /// How many maps a tablet is still good for, in rows of five. `most` is how many a new one has.

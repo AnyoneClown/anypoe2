@@ -3,7 +3,7 @@
 pub use item::testing::*;
 
 use crate::query::steps;
-use crate::{estimate, Conditions, PriceResult, QuerySpec, Stack};
+use crate::{estimate, Conditions, Found, PriceResult, QuerySpec, Stack};
 use item::{table, Item, Measure, Values, PROPS, PROP_COUNT};
 use serde_json::Value;
 use settings::Settings;
@@ -23,7 +23,16 @@ pub fn rates() -> Rates {
 }
 
 pub fn listing(seller: &str, amount: f64, currency: &str) -> Listing {
-    Listing { seller: seller.into(), amount, currency: currency.into(), indexed: None, instant: true, corrupted: false, values: Vec::new() }
+    Listing {
+        seller: seller.into(),
+        amount,
+        currency: currency.into(),
+        indexed: None,
+        instant: true,
+        corrupted: false,
+        values: Vec::new(),
+        lines: Vec::new(),
+    }
 }
 
 /// The answer to a search for this item a moment ago: one listing at this price, or none at all.
@@ -39,6 +48,19 @@ pub fn exchanged(item: &Item, given: f64, got: f64, settings: &Settings) -> (Pri
     let result =
         PriceResult::exchanged(item, Stack { count: good.count, traded, hours: 1, ..Stack::default() }, &rates(), settings, unix_now());
     (result, Conditions::new(item, None, settings))
+}
+
+/// The answer to a search for what the player has chosen themselves.
+pub fn quoted(
+    item: &Item,
+    chosen: &[(Measure, i32)],
+    listings: impl IntoIterator<Item = Listing>,
+    rates: &Rates,
+    settings: &Settings,
+) -> (PriceResult, Conditions) {
+    let listings: Vec<_> = listings.into_iter().map(Arc::new).collect();
+    let found = Found { total: Some(listings.len() as u64), listings, stage: 0, found_at: unix_now() };
+    (PriceResult::restored(item, Some(chosen), found, rates, settings), Conditions::new(item, Some(chosen), settings))
 }
 
 /// The same with these listings. `stage` is the number of the search that has found them: every one after

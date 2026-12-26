@@ -1,6 +1,6 @@
-//! Pictures of the currencies and tablets. The real ones belong to Grinding Gear Games, so they are
-//! not a part of this program: it takes them from the server of the game, like the trade site does, and
-//! keeps them in a folder next to itself, like a browser does.
+//! Pictures of the currencies, the tablets and the types of rare items. The real ones belong to Grinding Gear Games, so they
+//! are not a part of this program: `trade` loads them, and here they are kept in a folder next to the program, like a
+//! browser does.
 
 use epaint::ColorImage;
 use std::collections::BTreeMap;
@@ -25,6 +25,18 @@ pub fn read_saved() {
     set_pictures(folder().map(|folder| read(&folder)).unwrap_or_default());
 }
 
+/// Whether this picture is known by now. That of a type of rare items is in a folder inside the usual one, and only taken
+/// from there when the player has such an item: there are hundreds of them. It may have to wait for the disk.
+pub fn recall(name: &str) -> bool {
+    if picture(name).is_some() {
+        return true;
+    }
+    let png = folder().and_then(|folder| fs::read(folder.join(format!("{name}.png"))).ok());
+    let Some(png) = png.filter(|png| decode(png).is_some()) else { return false };
+    set_pictures(vec![Icon { name: name.into(), png }]);
+    true
+}
+
 /// Takes the pictures that have just been loaded, and keeps them for the next start. If they cannot be
 /// written, they are only loaded again.
 pub fn keep(icons: Vec<Icon>) {
@@ -43,10 +55,11 @@ pub fn stop_waiting() {
 }
 
 fn save(folder: &Path, icons: &[Icon]) -> io::Result<()> {
-    if !icons.is_empty() {
-        fs::create_dir_all(folder)?;
-    }
-    icons.iter().try_for_each(|icon| fs::write(folder.join(format!("{}.png", icon.name)), &icon.png))
+    icons.iter().try_for_each(|icon| {
+        let file = folder.join(format!("{}.png", icon.name));
+        fs::create_dir_all(file.parent().unwrap_or(folder))?;
+        fs::write(file, &icon.png)
+    })
 }
 
 fn read(folder: &Path) -> Vec<Icon> {
@@ -119,6 +132,9 @@ mod tests {
         save(&folder, &[icon("Breach Tablet", b"old"), icon("chaos", b"two")]).unwrap();
         save(&folder, &[icon("Breach Tablet", b"new")]).unwrap();
         fs::write(folder.join("notes.txt"), "not a picture").unwrap();
+        // This one waits in its folder until somebody has such a ring.
+        save(&folder, &[icon("Rings/Basetypes/GoldRing", b"ring")]).unwrap();
+        assert_eq!(fs::read(folder.join("Rings/Basetypes/GoldRing.png")).unwrap(), b"ring");
         let mut saved: Vec<_> = read(&folder).into_iter().map(|icon| (icon.name, icon.png)).collect();
         fs::remove_dir_all(&folder).unwrap();
         saved.sort();

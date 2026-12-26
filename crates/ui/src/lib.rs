@@ -280,9 +280,11 @@ impl App {
         if !has_form && std::mem::replace(&mut self.asked, state.details_asked) != state.details_asked {
             self.page = Page::List;
         }
+        let popup = state.in_popup();
         let page = match self.page {
             _ if self.settings.is_some() => Page::Settings,
             _ if has_form => Page::RegexForm,
+            _ if popup.is_some() => Page::Item,
             page => page,
         };
         let chrome = Frame::new().fill(t.chrome);
@@ -291,6 +293,14 @@ impl App {
         });
         if let Some(page) = &mut self.settings {
             self.line = page.show(context, state, actions);
+            return;
+        }
+        // What was open before is there again when it is closed.
+        if let Some(entry) = popup.filter(|_| !has_form) {
+            if context.input(|i| i.key_pressed(egui::Key::Escape)) {
+                actions.push(Action::ClosePopup);
+            }
+            self.line = self.details.popup(context, entry, state, actions);
             return;
         }
         // What is being written has to be saved or left first.
@@ -307,7 +317,7 @@ impl App {
             Page::Maps => return self.line = self.maps.show(context, state, actions),
             Page::Xp => return self.line = self.xp.show(context, state, actions),
             Page::Regexes | Page::RegexForm => return self.line = self.regexes.show(context, state, actions),
-            Page::List | Page::Settings => {}
+            Page::List | Page::Item | Page::Settings => {}
         }
 
         let frame = chrome.inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 9 });

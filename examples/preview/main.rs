@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`,
+//! `problems`, `gear`, `gear-found`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`,
 //! `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
 //! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
@@ -12,6 +12,7 @@
 //! `live picture.png stone.txt tablet.txt` prices real items from text files first.
 
 mod cells;
+mod gear;
 mod items;
 mod maps;
 mod network;
@@ -20,6 +21,7 @@ mod stacks;
 use app::{run_worker, Desktop, Shared};
 use cells::{cells, goods_tab, tips};
 use eframe::egui::{self, Event, PointerButton, Pos2};
+use gear::fill_gear;
 use items::{fill, fill_shop, STONES, TABLETS};
 use maps::{fill_maps, over_game, with_death};
 use network::network;
@@ -131,6 +133,7 @@ fn main() -> eframe::Result {
         settings.regexes = REGEXES.iter().filter_map(|(name, text)| SavedRegex::new(name, text)).collect();
     }
     let scale = settings.scale as f32 / 100.0;
+    let mut orbs = None;
     if let Some(folder) = options.iter().find_map(|o| o.strip_prefix("orbs=")) {
         let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
         let pictures = files.filter(|file| file.extension().is_some_and(|e| e == "png"));
@@ -139,6 +142,7 @@ fn main() -> eframe::Result {
             png: std::fs::read(&file).unwrap(),
         };
         set_pictures(pictures.map(icon).collect());
+        orbs = Some(folder.to_string());
     }
     if options.iter().any(|o| o == "orbs") {
         let load = TradeClient::default().icons(Vec::new()).expect("the own connection is always there");
@@ -169,7 +173,12 @@ fn main() -> eframe::Result {
     let mut clicks = Vec::new();
     if mode == "live" {
         for path in options {
-            assert!(shared.lock().add(&std::fs::read_to_string(path).unwrap()));
+            let mut state = shared.lock();
+            assert!(state.add(&std::fs::read_to_string(path).unwrap()));
+            let id = state.entries[0].id;
+            if state.has_popup(id) {
+                state.open_popup(id, false);
+            }
         }
         let shared = shared.clone();
         std::thread::spawn(move || run_worker(shared));
@@ -185,6 +194,15 @@ fn main() -> eframe::Result {
         }
         if mode.starts_with("currency") {
             fill_stacks(&shared, &rates);
+        } else if mode.starts_with("gear") {
+            fill_gear(&shared, &rates, mode == "gear-found");
+            if !settings.details_open {
+                shared.lock().popup = None;
+            }
+            // Theirs are in folders inside that one.
+            let names: Vec<_> = shared.lock().entries.iter().filter_map(|entry| entry.item.picture()).collect();
+            let file = |name: &&str| std::fs::read(format!("{}/{name}.png", orbs.as_ref()?)).ok();
+            set_pictures(names.iter().filter_map(|name| Some(Icon { name: name.to_string(), png: file(name)? })).collect());
         } else if mode != "empty" {
             match (tablets, mode.as_str()) {
                 (true, "only") => fill(&shared, &rates, &[], &TABLETS, false),
@@ -220,6 +238,10 @@ fn main() -> eframe::Result {
                 vec![Pos2::new(81.0, 506.0), Pos2::new(230.0, 486.0)]
             };
         }
+    }
+    if mode == "gear" && settings.details_open {
+        // The damage and the speed, and for the speed a lower limit.
+        clicks = vec![Pos2::new(150.0, 184.0), Pos2::new(150.0, 375.0), Pos2::new(331.0, 375.0)];
     }
     if mode == "regexes" {
         // The first one is copied, and then the mouse is away.

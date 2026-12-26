@@ -17,6 +17,8 @@ pub enum Page {
     Regexes,
     /// One of them is being written. It has to be saved or left before anything else can be opened.
     RegexForm,
+    /// The popup of a rare item.
+    Item,
     Settings,
 }
 
@@ -40,6 +42,7 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         let hint = match page {
             Page::Settings => "Close the settings without saving",
             Page::RegexForm => "Close the form without saving",
+            Page::Item => "Close (or press Esc)",
             Page::List => "Close the program",
             _ => "Back to the prices",
         };
@@ -47,15 +50,19 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
             actions.push(match page {
                 Page::Settings => Action::CloseSettings { save: false },
                 Page::RegexForm => Action::CloseRegexForm,
+                Page::Item => Action::ClosePopup,
                 Page::List => Action::CloseProgram,
                 _ => Action::Show(Page::List),
             });
         }
-        let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
-        if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
-            actions.push(Action::Minimize);
+        // A popup is only closed.
+        if page != Page::Item {
+            let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
+            if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
+                actions.push(Action::Minimize);
+            }
         }
-        if !matches!(page, Page::Settings | Page::RegexForm) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
+        if !matches!(page, Page::Settings | Page::RegexForm | Page::Item) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {
             actions.push(Action::OpenSettings);
         }
         right = ui.min_rect().left();

@@ -25,6 +25,7 @@ Point at an item in the game and press <kbd>Ctrl</kbd>+<kbd>Q</kbd>:<br>its pric
 
 - **Prices whole tabs.** Go from item to item without waiting. Several are priced at the same time, and each keeps its price over it while you put them up for sale. One more key adds up the prices in your inventory.
 - **Compares what players pay for.** Tablets are compared by the modifiers that matter and waystones by their properties. Bait is left out, and you see how sure a price is.
+- **Finds items like yours.** Choose the modifiers that matter on a rare item, and see what similar ones cost.
 - **Knows what currency really sells for.** Over 600 things from the currency exchange are priced by what players gave for them, not by what they ask.
 - **Checks your shop.** It tells what is too cheap, too dear or not selling, and keeps a list of what is gone.
 - **Counts your maps.** You see how long they take, which level goes best, and how many are left to your next level.
@@ -54,4 +55,4 @@ It is written in Rust. [AGENTS.md](AGENTS.md) tells how to build it, where every
 
 ## Credits
 
-The look of the panel and the reading of the items are based on [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2); see [NOTICE.txt](NOTICE.txt). The Exo 2 font is distributed under the [OFL](crates/paint/assets/OFL.txt). The pictures of the items belong to Grinding Gear Games and are loaded from the server of the game.
+The look of the panel and the reading of the items are based on [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2); see [NOTICE.txt](NOTICE.txt). The Exo 2 font is distributed under the [OFL](crates/paint/assets/OFL.txt). The pictures of the items belong to Grinding Gear Games and are loaded from the server of the game, and those of rare items from [RePoE](https://repoe-fork.github.io/poe2).

@@ -65,11 +65,13 @@ impl SettingsPage {
             "They are cheaper, so the price may then be marked as \u{201c}likely more\u{201d}",
             &mut d.widen_search,
         );
-        if d.widen_search {
-            let hint = "How much of every value they must have. If this is not enough, 15% and then 30% less. A tablet may first lack the modifiers that only add to its price.";
-            field(ui, "How weak they may be", hint);
-            slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
-        }
+        let hint = if d.widen_search {
+            "How much of every value they must have. If this is not enough, 15% and then 30% less. A tablet may first lack the modifiers that only add to its price. The limits on a rare item begin here too."
+        } else {
+            "The limits on a rare item begin here."
+        };
+        field(ui, "How weak they may be", hint);
+        slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
         switch(ui, "Compare corrupted only with corrupted", "And clean items only with clean ones", &mut d.match_corrupted);
         switch(ui, "Compare 8 modifiers only with 8 modifiers", "For waystones", &mut d.match_eight_mods);
         switch(ui, "Compare the uses that are left", "For tablets: one that is almost used up costs less", &mut d.tablet_uses);

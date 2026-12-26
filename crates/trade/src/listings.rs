@@ -1,7 +1,7 @@
 //! Reads the listings trade has found.
 
 use super::{items, Listing};
-use item::listed;
+use item::{listed, listed_lines};
 use serde_json::Value;
 
 pub fn parse_listings(json: &Value) -> Vec<Listing> {
@@ -18,6 +18,7 @@ pub fn parse_listings(json: &Value) -> Vec<Listing> {
                 instant: !listing["fee"].is_null(),
                 corrupted: item["corrupted"] == true,
                 values: listed(item),
+                lines: listed_lines(item),
             })
         })
         .collect()

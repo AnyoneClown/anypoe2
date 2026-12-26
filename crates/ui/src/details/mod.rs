@@ -4,6 +4,8 @@
 //! the name has its own file.
 
 mod card;
+mod choice;
+mod gear;
 mod listings;
 mod modifiers;
 mod stack;
@@ -15,10 +17,11 @@ use super::{place, Action};
 use app::{plural, Entry, State};
 use card::{about_search, summary, waiting};
 use eframe::egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, Sense, Ui, Vec2};
-use item::{Kind, Limits, Rarity};
+use item::{Item, Kind, Limits, Rarity};
 use listings::listings;
 use modifiers::modifiers;
 use pricing::PriceResult;
+use std::collections::BTreeMap;
 use tiles::{places, tile_rows, Tile, GAP, TILE};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -33,6 +36,8 @@ pub(super) struct Details {
     pub(super) tab: Tab,
     /// Search limits being edited, and what they started from: the item and its conditions.
     draft: Option<(u64, Limits, Limits)>,
+    /// The same for every rare item. To choose is the work of the player, so it stays when they look at another one.
+    choices: BTreeMap<u64, gear::Draft>,
 }
 
 /// The name of the item and what is said about it, or the picture of a tablet beside them.
@@ -135,11 +140,11 @@ fn header(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Actio
     let mut left = area.left();
     let tile = Rect::from_min_size(area.min, Vec2::splat(HEADER));
     match &entry.item.kind {
-        Kind::Waystone(_) => {}
+        Kind::Waystone(_) | Kind::Gear(_) => {}
         Kind::Tablet(tablet) => tablet_tile(ui.painter(), tile, tablet),
         Kind::Good(good) => good_tile(ui.painter(), tile, good),
     }
-    if entry.item.waystone().is_none() {
+    if entry.item.waystone().is_none() && entry.item.gear().is_none() {
         left += HEADER + 10.0;
     }
     place(ui, pos2(left, area.top()), vec2(area.right() - left, HEADER), Layout::top_down(Align::Min), |ui| {
@@ -147,14 +152,28 @@ fn header(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Actio
     });
 }
 
-fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action>) {
+/// The same as pieces of one line.
+fn with_dots(parts: &[(String, Color32)]) -> Vec<(&str, Color32)> {
+    let mut line = Vec::new();
+    for (text, color) in parts {
+        if !line.is_empty() {
+            line.push(("  ·  ", theme().faint));
+        }
+        line.push((text.as_str(), *color));
+    }
+    line
+}
+
+/// What is said about an item below its name.
+fn facts(item: &Item) -> Vec<(String, Color32)> {
     let t = theme();
-    let item = &entry.item;
     let mut parts = Vec::new();
     match &item.kind {
         Kind::Waystone(stone) => parts.push((format!("Tier {}", stone.tier), t.dim)),
         Kind::Tablet(tablet) if !item.name.contains(tablet.title) => parts.push((tablet.title.into(), t.dim)),
         Kind::Tablet(_) => {}
+        Kind::Gear(gear) if item.name != gear.base => parts.push((gear.base.clone(), t.dim)),
+        Kind::Gear(_) => {}
         // The card below tells it together with the price.
         Kind::Good(_) => {}
     }
@@ -175,6 +194,12 @@ fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action
     if let Some(note) = &item.note {
         parts.push((format!("Listed for {}", note.trim_start_matches("~b/o ").trim_start_matches("~price ")), t.dim));
     }
+    parts
+}
+
+fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action>) {
+    let item = &entry.item;
+    let parts = facts(item);
     if parts.is_empty() {
         ui.add_space(10.0); // the name alone stands in the middle of the picture
     }
@@ -199,13 +224,7 @@ fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action
     if parts.is_empty() {
         return;
     }
-    let mut line: Vec<(&str, Color32)> = Vec::new();
-    for (text, color) in &parts {
-        if !line.is_empty() {
-            line.push(("  ·  ", t.faint));
-        }
-        line.push((text, *color));
-    }
+    let line = with_dots(&parts);
     // One line whatever is said, or the price below would move.
     let galley = pieces(ui.painter(), regular(12.5), &line, ui.available_width());
     let cut = galley.elided;

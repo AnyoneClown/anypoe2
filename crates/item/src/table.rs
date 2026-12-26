@@ -104,6 +104,7 @@ fn tables() -> &'static Tables {
 pub fn preload() {
     tables();
     super::good::preload();
+    super::gear::preload();
 }
 
 fn form(stat: usize, kind: &str, text: &str) -> (String, Form) {

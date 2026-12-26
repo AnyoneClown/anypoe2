@@ -5,12 +5,13 @@
 //! [`listed`]. The compiler then points at what has to be drawn for it and at its tab of the stash, but
 //! not at:
 //!
-//! - its place in `Class::WITH_TAB`, without which the prices do not know its tab;
+//! - its place in `Class::WITH_TAB`, if it has a tab of its own in the stash;
 //! - what a search asks for, if there is a new [`Measure`]: `to_json` in `query.rs` of `pricing`;
 //! - the texts and hints of `ui`, of `input/copy.rs` in `win` and of `command.rs` in `settings`, that name
 //!   both kinds.
 
 mod copied;
+pub mod gear;
 pub mod good;
 mod measure;
 mod parser;
@@ -23,6 +24,7 @@ mod waystone;
 mod worth;
 
 pub use copied::copied;
+pub use gear::Gear;
 pub use good::Good;
 pub use measure::{Limits, Measure};
 pub use parser::parse;
@@ -65,6 +67,7 @@ pub enum Kind {
     Waystone(Waystone),
     Tablet(Tablet),
     Good(Good),
+    Gear(Gear),
 }
 
 /// The kinds without anything that belongs to one item.
@@ -73,6 +76,8 @@ pub enum Class {
     Waystone,
     Tablet,
     Good,
+    /// What is worn or held. The player chooses what a similar one must have.
+    Gear,
 }
 
 impl Class {
@@ -85,6 +90,7 @@ impl Class {
             Self::Waystone => "waystone",
             Self::Tablet => "tablet",
             Self::Good => "currency item",
+            Self::Gear => "item",
         }
     }
 }
@@ -111,8 +117,10 @@ trait Rules {
     fn role(&self, _: Measure, _: &Item) -> Role {
         Role::Key
     }
-    /// Reads a line of the copied text. `next` is the line after it, if they are in one section.
-    fn read(&mut self, line: &str, next: Option<&str>, inside: Inside) -> Line;
+    /// The header of the modifier whose lines come next.
+    fn header(&mut self, _: &str) {}
+    /// Reads a line of the copied text. `rest` are the lines after it in the same section.
+    fn read(&mut self, line: &str, rest: &[&str], inside: Inside) -> Line;
     /// Where trade keeps such items.
     fn target(&self, item: &Item) -> Target;
 }
@@ -129,6 +137,7 @@ impl Kind {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
+            Self::Gear(gear) => gear,
         }
     }
 
@@ -137,14 +146,36 @@ impl Kind {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
+            Self::Gear(gear) => gear,
         }
     }
 }
 
 /// What an item found on trade can be compared by.
 pub fn listed(item: &Value) -> Limits {
-    // Only tablets are told by their type: waystones have no other properties to mix up with these.
-    Tablet::listed(item).unwrap_or_else(|| Waystone::listed(item))
+    if let Some(tablet) = Tablet::listed(item) {
+        return tablet;
+    }
+    if is_gear(item) {
+        Gear::listed(item)
+    } else {
+        Waystone::listed(item)
+    }
+}
+
+/// The modifiers of something to wear or to hold that was found on trade, one in every line. Others have none here.
+pub fn listed_lines(item: &Value) -> Vec<String> {
+    if is_gear(item) {
+        Gear::lines(item)
+    } else {
+        Vec::new()
+    }
+}
+
+/// It is neither a waystone nor a tablet. Nothing else is searched for.
+fn is_gear(item: &Value) -> bool {
+    let base = item["baseType"].as_str().or(item["typeLine"].as_str());
+    base.is_some_and(|base| Waystone::recognise(base).is_none() && table::type_named(base).is_none())
 }
 
 /// How trade tells the items of one kind from all others. The names are English, because trade knows
@@ -167,6 +198,8 @@ pub enum Group {
     /// The English name of the type.
     Tablets(&'static str),
     Goods,
+    /// The English name of the class.
+    Gear(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +236,22 @@ impl Item {
     pub fn good(&self) -> Option<&Good> {
         match &self.kind {
             Kind::Good(good) => Some(good),
+            _ => None,
+        }
+    }
+
+    /// What its picture is called, if that has to be loaded for it: a name of trade, or a path in the files of the game.
+    pub fn picture(&self) -> Option<&'static str> {
+        match &self.kind {
+            Kind::Good(good) => Some(good.what().trade),
+            Kind::Gear(gear) => gear.picture,
+            Kind::Waystone(_) | Kind::Tablet(_) => None,
+        }
+    }
+
+    pub fn gear(&self) -> Option<&Gear> {
+        match &self.kind {
+            Kind::Gear(gear) => Some(gear),
             _ => None,
         }
     }

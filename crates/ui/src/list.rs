@@ -2,7 +2,7 @@
 
 use super::theme::{rarity_color, regular, semibold, theme};
 use super::widgets::{
-    confidence_bars, elided, good_tile, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND,
+    confidence_bars, elided, gear_tile, good_tile, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND,
 };
 use super::{format, orbs, Action, SIDE};
 use app::{plural, Entry, State, Status};
@@ -11,11 +11,12 @@ use eframe::egui::{
     pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui,
     Vec2,
 };
+use item::gear::Source;
 use item::{table, Item, Kind, Measure, PROPS};
 use pricing::Confidence;
 use settings::hotkey::{Hotkey, ALT, SHIFT};
 use settings::Settings;
-use trade::currency_names;
+use trade::{currency_names, MOST_COUNTED};
 
 const ROW_HEIGHT: f32 = 54.0;
 const COMPACT_HEIGHT: f32 = 32.0;
@@ -88,11 +89,11 @@ pub fn empty(ui: &mut Ui, state: &State) {
         ui.add_space(10.0);
         ui.label(RichText::new("Nothing to price yet").font(semibold(20.0)).color(t.text));
         ui.add_space(2.0);
-        note(ui, "One press adds one waystone, tablet or stack of currency.", t.dim);
+        note(ui, "One press adds one waystone, tablet, rare item or stack of currency.", t.dim);
         let s = &state.settings;
         // One with Shift or Alt adds a single item for every press.
         if Hotkey::parse(&s.hotkey_add).is_ok_and(|hotkey| hotkey.modifiers & (SHIFT | ALT) == 0) {
-            note(ui, "Hold the hotkey and move over the items to price all of them.", t.dim);
+            note(ui, "Hold the hotkey and move over waystones and tablets to price all of them.", t.dim);
         }
         ui.add_space(gap);
         let keys = [
@@ -227,6 +228,7 @@ pub(super) fn badge(p: &Painter, item: &Item, center: Pos2, compact: bool) -> f3
         }
         Kind::Tablet(tablet) => tablet_tile(p, tile, tablet),
         Kind::Good(good) => good_tile(p, tile, good),
+        Kind::Gear(gear) => gear_tile(p, tile, gear),
     }
     badge.right()
 }
@@ -251,6 +253,7 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
     let priced = entry.result.as_ref().and_then(|r| Some((r, r.estimate.price.as_ref()?)));
     let Some((result, suggested)) = priced else {
         return match &entry.status {
+            Status::Choosing => say("Not searched", t.faint),
             Status::Pending => say("Queued", t.faint),
             Status::Working => say("Searching…", t.dim),
             Status::Failed(_) => say("Failed", t.bad),
@@ -266,20 +269,23 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
     let sign = if compact && result.estimate.from_weaker { "~" } else { "" };
     let amount = format!("{sign}{}", suggested.text());
     let main = price(p, pos2(right, y), Align2::RIGHT_CENTER, 17.0, &amount, &suggested.currency, ink);
-    confidence_bars(
-        p,
-        pos2(main.left() - 21.0, main.center().y + 5.0),
-        10.0,
-        if fresh { result.estimate.confidence } else { Confidence::None },
-    );
-    let left = main.left() - 21.0;
+    let is_quote = result.estimate.is_quote;
+    let left = if is_quote {
+        // Nothing was concluded, so there is nothing to be sure about.
+        p.text(pos2(main.left() - 5.0, main.center().y + 1.0), Align2::RIGHT_CENTER, "from", regular(12.0), t.faint).left()
+    } else {
+        let bars = pos2(main.left() - 21.0, main.center().y + 5.0);
+        confidence_bars(p, bars, 10.0, if fresh { result.estimate.confidence } else { Confidence::None });
+        bars.x
+    };
     if compact {
         return (left, left);
     }
     let (text, color) = match &entry.status {
         Status::Failed(_) => ("Could not refresh".into(), t.bad),
-        Status::Pending | Status::Working => ("Updating…".into(), t.dim),
+        Status::Pending | Status::Working | Status::Choosing => ("Updating…".into(), t.dim),
         Status::Done if !fresh => ("Outdated".into(), t.warn),
+        Status::Done if is_quote => (listed(result.total), t.faint),
         // This is the price of weaker ones.
         Status::Done if result.estimate.from_weaker => ("Likely more".into(), t.warn),
         Status::Done if result.stack.is_some() => {
@@ -291,6 +297,15 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
     };
     let below = p.text(pos2(right, area.bottom() - 9.0), Align2::RIGHT_BOTTOM, text, regular(12.0), color);
     (left, below.left())
+}
+
+/// How many similar ones there are.
+fn listed(total: Option<u64>) -> String {
+    match total {
+        Some(MOST_COUNTED..) => format!("{}k+ listed", MOST_COUNTED / 1000),
+        Some(total) => format!("{total} listed"),
+        None => String::new(),
+    }
 }
 
 fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
@@ -306,6 +321,7 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
             Measure::Property(_) if value == 0 => None,
             Measure::Property(_) => Some((format!("{} ", measure.code()), format!("{value}  "))),
             Measure::Uses => Some((String::new(), format!("{}  ", plural(value.max(0) as usize, "use")))),
+            Measure::Trait(_) => None,
             Measure::Modifier(_) if measure.is_flag() => Some((format!("{}  ", measure.label()), String::new())),
             Measure::Modifier(_) => Some((format!("{} ", measure.label()), format!("{}  ", format::measure(measure, value)))),
         })
@@ -321,12 +337,22 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
     if item.corrupted {
         parts.push(("Corrupted", t.bad));
     }
+    if let Some(gear) = item.gear() {
+        // Its name says nothing, and what it has is told in the words of the game. That of a magic one is its type too.
+        let base = Some((gear.base.as_str(), t.dim)).filter(|(base, _)| *base != item.name);
+        let signs = [(item.unidentified, "Unidentified", t.warn), (item.corrupted, "Corrupted", t.bad)];
+        let signs = signs.into_iter().filter(|(on, ..)| *on).map(|(_, text, color)| (text, color));
+        let own =
+            gear.own.iter().filter(|own| matches!(own.source, Source::Modifier | Source::Relic)).map(|own| (own.text.as_str(), t.faint));
+        let all = base.into_iter().chain(signs).chain(own);
+        parts = all.flat_map(|piece| [("  ·  ", t.faint), piece]).skip(1).collect();
+    }
     let count = count(entry, state);
     if let Some([count, each]) = &count {
         parts.extend([(count.as_str(), t.dim), (each.as_str(), t.faint)]);
     }
     if parts.is_empty() {
-        parts.push(("No bonuses", t.faint));
+        parts.push((if item.gear().is_some() { "No modifiers" } else { "No bonuses" }, t.faint));
     }
     let line = pieces(p, regular(12.0), &parts, width);
     let cut = line.elided;

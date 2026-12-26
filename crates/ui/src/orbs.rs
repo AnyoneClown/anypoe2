@@ -37,6 +37,16 @@ pub fn good(painter: &Painter, center: Pos2, side: f32, name: &str) {
     }
 }
 
+/// The picture of a type of rare items, as large as this place allows. Returns `false` when it is not there yet.
+pub fn item(painter: &Painter, place: Rect, name: Option<&str>) -> bool {
+    let Some(texture) = name.and_then(|name| texture(painter.ctx(), name)) else { return false };
+    let size = texture.size_vec2();
+    let size = size * (place.width() / size.x).min(place.height() / size.y);
+    let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.image(texture.id(), Rect::from_center_size(place.center(), size), whole, Color32::WHITE);
+    true
+}
+
 /// The same for a tablet. `name` is the English name of its type or of a unique one of this type.
 pub fn tablet(painter: &Painter, center: Pos2, side: f32, name: &str, base: &str, opacity: f32) {
     if !draw(painter, center, side, name, opacity) {

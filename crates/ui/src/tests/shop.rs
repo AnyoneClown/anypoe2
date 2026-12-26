@@ -27,6 +27,7 @@ fn shop(offers: &[Offer]) -> Screen {
         instant: true,
         corrupted: false,
         values: entry.item.measures(),
+        lines: Vec::new(),
     };
     let (mut result, conditions) =
         found(&entry.item, (0..12).map(listing), &Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]), &settings, 0);

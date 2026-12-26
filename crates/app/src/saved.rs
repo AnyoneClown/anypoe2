@@ -231,6 +231,7 @@ impl Kept<Listing> {
             entry.set_result(result, conditions, settings);
         }
         entry.status = match self.failed {
+            _ if entry.needs_choice() => Status::Choosing,
             Some(why) => Status::Failed(why),
             None if self.queued || entry.result.is_none() => Status::Pending,
             None => Status::Done,
@@ -318,7 +319,7 @@ pub(super) fn restore(state: &mut State, text: &str) -> Option<Vec<u64>> {
     // Whoever has no place comes on top, as if it had just been added.
     let without: Vec<u64> = state.entries.iter().map(|e| e.id).filter(|id| !seen.contains(id)).collect();
     order.splice(0..0, without);
-    state.selected = file.selected.filter(|id| order.contains(id));
+    state.selected = file.selected.filter(|id| order.contains(id) && !state.has_popup(*id));
     Some(order)
 }
 
@@ -327,7 +328,7 @@ mod tests {
     use super::*;
     use item::testing::text;
     use item::Measure;
-    use pricing::testing::{found, listing, rates};
+    use pricing::testing::{found, listing, quoted, rates};
     use settings::Settings;
     use trade::{unix_now, Goods};
 
@@ -375,6 +376,30 @@ mod tests {
         // It is a day old, so the next press asks for it again.
         assert!(next.entries[0].needs_search() && !next.entries[0].is_outdated());
         assert_eq!(next.snapshot().to_json(), state.snapshot().to_json(), "nothing gets lost with every restart");
+    }
+
+    #[test]
+    fn the_choice_of_the_player_is_kept() {
+        use item::testing::BOOTS;
+        let mut state = State::default();
+        assert!(state.add(BOOTS));
+        assert_eq!(restarted(&state, Settings::default()).entries[0].status, Status::Choosing);
+        let chosen: Limits = state.entries[0].item.measures().into_iter().skip(1).take(3).collect();
+        state.search_again(1, Some(chosen.clone()));
+        let next = restarted(&state, Settings::default());
+        assert_eq!((next.entries[0].status.clone(), next.entries[0].custom.clone()), (Status::Pending, Some(chosen.clone())));
+        // What the sellers ask comes back too, with the modifiers of what they sell.
+        let settings = state.settings.clone();
+        let entry = &mut state.entries[0];
+        let offer = Listing { values: chosen.clone(), lines: vec!["+38% to Fire Resistance".into()], ..listing("Ann", 6.0, "chaos") };
+        let (result, conditions) = quoted(&entry.item, &chosen, [offer], &rates(), &settings);
+        entry.set_result(result, conditions, &settings);
+        entry.set_status(Status::Done);
+        state.set_rates(rates());
+        let next = restarted(&state, settings);
+        let [before, after] = [&state, &next].map(|s| s.entries[0].result.as_ref().unwrap());
+        assert_eq!((&after.listings, after.estimate.is_quote), (&before.listings, true));
+        assert_eq!((next.entries[0].price_ex(), next.entries[0].is_outdated()), (state.entries[0].price_ex(), false));
     }
 
     #[test]

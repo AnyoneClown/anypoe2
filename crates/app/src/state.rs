@@ -61,6 +61,14 @@ pub enum Before {
     Answered,
 }
 
+/// The popup of a rare item. It takes the place of the panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Popup {
+    pub id: u64,
+    /// The panel was hidden before, and goes away again together with it.
+    pub is_alone: bool,
+}
+
 #[derive(Default)]
 pub struct State {
     /// Newest first. The list shows them in another order; see `shown`.
@@ -74,6 +82,7 @@ pub struct State {
     pub picks: u64,
     /// Grows whenever the player asks for the details of the selected item, also when they are open already.
     pub details_asked: u64,
+    pub popup: Option<Popup>,
     /// What the player has for sale, and what they have sold.
     pub shop: Shop,
     /// The maps that were played, and the experience.
@@ -123,9 +132,31 @@ impl State {
         self.notice = Notice::new(text.into());
     }
 
-    /// There always is one, unless the list is empty.
+    /// There always is one, unless there is nothing but rare items in the list.
     pub fn selected(&self) -> Option<&Entry> {
         self.find(self.selected?)
+    }
+
+    /// This one is told about in a popup, and never in the details below the list.
+    pub fn has_popup(&self, id: u64) -> bool {
+        self.find(id).is_some_and(|entry| entry.item.gear().is_some())
+    }
+
+    /// Opens the popup of this item. `is_hidden`: there is no panel to be seen now.
+    pub fn open_popup(&mut self, id: u64, is_hidden: bool) {
+        // Where there is one already, the panel is only there because of it.
+        let is_alone = self.popup.map_or(is_hidden, |popup| popup.is_alone);
+        self.popup = Some(Popup { id, is_alone });
+    }
+
+    /// Returns whether the panel has to go away with it.
+    pub fn close_popup(&mut self) -> bool {
+        self.popup.take().is_some_and(|popup| popup.is_alone)
+    }
+
+    /// The item the popup is about.
+    pub fn in_popup(&self) -> Option<&Entry> {
+        self.find(self.popup?.id)
     }
 
     /// Selects an item and brings it into sight.
@@ -206,7 +237,10 @@ impl State {
             self.order.insert(0, self.next_id);
             Added { id: self.next_id, before: Before::New }
         };
-        self.pick(added.id);
+        // What has a popup leaves the details to the item they are about.
+        if !self.has_popup(added.id) {
+            self.pick(added.id);
+        }
         Some(added)
     }
 
@@ -335,13 +369,15 @@ impl State {
     pub fn remove(&mut self, id: u64) {
         let Some(index) = place(&self.entries, id) else { return };
         if self.selected == Some(id) {
-            // The next item in the list, or the previous one at its end.
+            // The next item in the list that has details, or the previous one at its end.
             let shown = self.shown();
             let place = shown.iter().position(|e| e.id == id).unwrap_or(0);
-            let neighbour = shown.get(place + 1).or(place.checked_sub(1).and_then(|i| shown.get(i)));
-            self.selected = neighbour.map(|e| e.id);
+            let (before, after) = shown.split_at(place);
+            let mut others = after.iter().skip(1).chain(before.iter().rev());
+            self.selected = others.find(|e| e.item.gear().is_none()).map(|e| e.id);
         }
         let entry = self.entries.remove(index);
+        self.popup = self.popup.filter(|popup| popup.id != id);
         self.removal = Notice::new(format!("Removed {}", entry.item.title()));
         (self.removed, self.removed_regex) = (vec![entry], None);
         self.free_places();
@@ -352,6 +388,7 @@ impl State {
             return;
         }
         (self.removed, self.removed_regex) = (std::mem::take(&mut self.entries), None);
+        self.popup = None;
         self.removal = Notice::new(format!("Cleared {}", count(&self.removed)));
         self.free_places();
     }
@@ -384,7 +421,7 @@ impl State {
         self.entries.sort_by_key(|e| Reverse(e.id)); // newest first
         self.free_places();
         if self.selected().is_none() {
-            self.selected = self.shown().first().map(|e| e.id);
+            self.selected = self.shown().iter().find(|e| e.item.gear().is_none()).map(|e| e.id);
         }
     }
 
@@ -431,9 +468,14 @@ impl State {
         true
     }
 
-    /// How many of the items are priced and what they are worth together, in Exalted Orbs.
+    /// How many of the items are priced and what they are worth together, in Exalted Orbs. What somebody asks for something
+    /// similar is no price of the item itself.
     pub fn total(&self) -> (usize, f64) {
-        self.entries.iter().filter_map(Entry::price_ex).fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
+        self.entries
+            .iter()
+            .filter(|entry| entry.item.gear().is_none())
+            .filter_map(Entry::price_ex)
+            .fold((0, 0.0), |(n, sum), ex| (n + 1, sum + ex))
     }
 }
 

@@ -240,3 +240,53 @@ fn whatever_changes_makes_a_price_outdated_at_once() {
     s.undo();
     assert!(s.entries[0].is_outdated(), "what was removed follows the settings too");
 }
+
+/// Only the player knows what matters on it, so nothing asks trade before they have told.
+#[test]
+fn a_rare_item_waits_for_the_choice_of_the_player() {
+    use item::testing::BOOTS;
+    let mut s = State::default();
+    assert_eq!(s.take(BOOTS), Some(Added { id: 1, before: Before::New }));
+    let is_waiting = |s: &State| s.entries[0].status == Status::Choosing && s.entries[0].needs_choice() && !s.entries[0].needs_search();
+    assert!(is_waiting(&s));
+    s.reprice();
+    s.apply_settings(Settings { league: "Another".into(), similarity: 70, ..s.settings.clone() });
+    assert_eq!(s.take(BOOTS), Some(Added { id: 1, before: Before::Answered }), "the next press opens it again");
+    s.remove(1);
+    s.undo();
+    s.search_again(1, None);
+    s.search_again(1, Some(Vec::new()));
+    assert!(is_waiting(&s) && !s.entries[0].is_queued());
+
+    let life = s.entries[0].item.measures().into_iter().find(|(measure, _)| measure.key() == "explicit.stat_3299347043").unwrap();
+    s.search_again(1, Some(vec![life]));
+    assert!(s.entries[0].is_queued() && !s.entries[0].needs_choice());
+    // In another league the same is searched for.
+    s.apply_settings(Settings { league: "Standard".into(), ..s.settings.clone() });
+    assert!(s.entries[0].is_queued());
+}
+
+#[test]
+fn a_popup_goes_with_its_item() {
+    use item::testing::BOOTS;
+    let mut s = State::default();
+    assert!(s.add(&text("A")) && s.add(BOOTS));
+    assert!(!s.close_popup() && s.in_popup().is_none());
+    s.open_popup(2, true);
+    s.remove(1);
+    assert_eq!(s.in_popup().map(|entry| entry.id), Some(2));
+    // The details stay with an item that has them.
+    s.undo();
+    assert_eq!(s.selected, Some(1));
+    s.remove(1);
+    assert_eq!(s.selected, None);
+    // The panel is there only because of it, however many items follow.
+    s.open_popup(2, false);
+    assert!(s.close_popup() && !s.close_popup());
+    for leave in [|s: &mut State| s.remove(2), |s: &mut State| s.clear()] {
+        s.open_popup(2, true);
+        leave(&mut s);
+        assert_eq!(s.popup, None);
+        s.undo();
+    }
+}

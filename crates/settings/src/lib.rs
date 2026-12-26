@@ -3,6 +3,7 @@
 mod choices;
 mod command;
 pub mod file;
+mod gear;
 pub mod hotkey;
 mod regex;
 mod storage;
@@ -97,6 +98,9 @@ pub struct Settings {
     pub warn_mods: BTreeSet<String>,
     /// For the search field of the stash, in the order the player has added them.
     pub regexes: Vec<SavedRegex>,
+    /// What the player looks for on each class of rare items, by the names trade has for both: `accessory.ring` and
+    /// `explicit.stat_3299347043`.
+    pub choices: BTreeMap<String, BTreeSet<String>>,
     /// The tabs of the panel that the player has opened once. The others have a dot.
     pub seen_pages: BTreeSet<String>,
 
@@ -157,6 +161,7 @@ impl Default for Settings {
             clock_place: None,
             warn_mods: BTreeSet::new(),
             regexes: Vec::new(),
+            choices: BTreeMap::new(),
             seen_pages: BTreeSet::new(),
             hotkey_add: "Ctrl+Q".into(),
             hotkey_total: "Ctrl+Shift+E".into(),
@@ -190,6 +195,8 @@ impl Settings {
             Measure::Modifier(_) => {
                 !has(&self.ignored_mods, measure) && (has(&self.wanted_mods, measure) || item.role(measure) != Role::Idle)
             }
+            // The player has chosen these one by one.
+            Measure::Trait(_) => true,
         }
     }
 
@@ -207,6 +214,7 @@ impl Settings {
             free_position: other.free_position,
             details_open: other.details_open,
             regexes: other.regexes.clone(),
+            choices: other.choices.clone(),
             seen_pages: other.seen_pages.clone(),
             clock: other.clock,
             clock_place: other.clock_place,

@@ -1,10 +1,13 @@
 //! Prices waystones and tablets from text files with the same thread as the program, but without its window
 //! and the game: `cargo run --example price -- "League name" stone.txt tablet.txt`
 //!
-//! It asks the real trade site from your own connection, and may have to wait for its limit.
+//! It asks the real trade site from your own connection, and may have to wait for its limit. A rare item is searched for
+//! by all its modifiers, or only by the lines with some of the words in `WANTED`, such as `Speed,total Elemental`.
 
 use app::{run_worker, Entry, Shared, Status};
-use item::Measure;
+use item::gear::Source;
+use item::{Limits, Measure};
+use pricing::usual_limit;
 use settings::Settings;
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
@@ -16,7 +19,23 @@ fn main() {
     pictures::read_saved(); // they are loaded only once
     for path in args {
         let text = std::fs::read_to_string(&path).expect("the file cannot be read");
-        assert!(shared.lock().add(&text), "{path} is neither a waystone nor a tablet");
+        assert!(shared.lock().add(&text), "{path} is nothing that can be priced");
+    }
+    let wanted: Vec<String> = std::env::var("WANTED").iter().flat_map(|words| words.split(',')).map(String::from).collect();
+    let chosen: Vec<(u64, Limits)> = {
+        let state = shared.lock();
+        let choose = |entry: &Entry| {
+            let own = entry.item.gear()?.own.iter().filter(|own| match wanted.is_empty() {
+                true => own.source == Source::Modifier,
+                false => wanted.iter().any(|word| own.text.contains(word)),
+            });
+            let limit = |own: &item::gear::Own| Some((own.what?, usual_limit(own.what?, own.value, state.settings.similarity)));
+            Some((entry.id, own.filter_map(limit).collect()))
+        };
+        state.entries.iter().filter_map(choose).collect()
+    };
+    for (id, limits) in chosen {
+        shared.lock().search_again(id, Some(limits));
     }
     let start = Instant::now();
     let worker = shared.clone();
@@ -58,7 +77,8 @@ fn show(entry: &Entry) {
             _ if c.weaker => " weaker",
             _ => "",
         };
-        println!("    {:>8.1} ex | {} {} | {}{sign}", c.ex, l.amount, l.currency, list(&l.values));
+        let what = if l.lines.is_empty() { list(&l.values) } else { l.lines.join(", ") };
+        println!("    {:>8.1} ex | {} {} | {what}{sign}", c.ex, l.amount, l.currency);
     }
 }
 

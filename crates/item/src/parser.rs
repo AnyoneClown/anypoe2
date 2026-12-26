@@ -6,7 +6,7 @@
 //! Exiled Exchange 2.
 
 use super::text::{labelled, split_label, Inside, Line};
-use super::{Item, Kind, ModLine, Rarity};
+use super::{Gear, Item, Kind, ModLine, Rarity};
 
 const RARITY_LABELS: [&str; 10] =
     ["Rarity", "Редкость", "아이템 희귀도", "稀有度", "Seltenheit", "Rareza", "Rareté", "レアリティ", "Raridade", "ความหายาก"];
@@ -102,8 +102,16 @@ const IMPLICIT_HEADERS: [&str; 10] = [
 pub fn parse(text: &str) -> Option<Item> {
     let text = text.replace('\u{200b}', "");
     let mut sections = text.split("--------").map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>());
-    let base_of = |section: &[&str]| section.iter().enumerate().rev().find_map(|(i, line)| Some((i, Kind::recognise(line)?)));
     let header = sections.next()?;
+    let gear = Gear::recognise(&header);
+    let base_of = |section: &[&str]| match &gear {
+        // The name of the type is the last line there is before the first section ends.
+        Some(gear) => {
+            let line = section.last().filter(|line| labelled(line, &RARITY_LABELS).is_none() && !gear.is_unusable(line))?;
+            Some((section.len() - 1, Kind::Gear(gear.of_type(line))))
+        }
+        None => section.iter().enumerate().rev().find_map(|(i, line)| Some((i, Kind::recognise(line)?))),
+    };
     let (plate, (base_index, kind)) = match base_of(&header) {
         Some(base) => (header.clone(), base),
         // With "You cannot use this item" the name and the base type move to the second section.
@@ -119,8 +127,12 @@ pub fn parse(text: &str) -> Option<Item> {
     }
 
     let rarity = header.iter().find_map(|l| labelled(l, &RARITY_LABELS)).and_then(rarity_of)?;
-    if rarity == Rarity::Currency && !matches!(kind, Kind::Good(_)) {
-        return None;
+    match kind {
+        Kind::Good(_) => {}
+        _ if rarity == Rarity::Currency => return None,
+        // It is found by its name, and nobody knows the names yet.
+        Kind::Gear(_) if rarity == Rarity::Unique => return None,
+        _ => {}
     }
     // A rare item has its own name on the line before the base type.
     let own_name = base_index.checked_sub(1).map(|i| plate[i]).filter(|l| labelled(l, &RARITY_LABELS).is_none());
@@ -142,6 +154,9 @@ pub fn parse(text: &str) -> Option<Item> {
     for section in &body {
         read_section(&mut item, section);
     }
+    if let Kind::Gear(gear) = &mut item.kind {
+        gear.finish(item.corrupted);
+    }
     Some(item)
 }
 
@@ -155,9 +170,10 @@ fn read_section(item: &mut Item, section: &[&str]) {
             if MOD_HEADERS.iter().any(|h| line.contains(h)) {
                 item.mods = Some(item.mods.unwrap_or(0) + 1);
             }
+            item.kind.rules_mut().header(line);
             continue;
         }
-        match item.kind.rules_mut().read(line, after.first().copied(), inside) {
+        match item.kind.rules_mut().read(line, after, inside) {
             Line::Known => {}
             Line::Modifier { text, stat, lines } => {
                 item.mod_lines.push(ModLine::new(text, stat));

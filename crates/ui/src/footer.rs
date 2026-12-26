@@ -68,7 +68,10 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
             // How many there are is told only by the hint: on the button the number would change its size.
             let stale: Vec<_> = state.entries.iter().filter(|e| e.needs_search()).collect();
             let what = if stale.is_empty() { "items".into() } else { count(stale.iter().copied()) };
-            let (tone, hint) = if stale.iter().any(|e| e.is_outdated()) {
+            let is_waiting = stale.is_empty() && state.entries.iter().any(|e| e.needs_choice());
+            let (tone, hint) = if is_waiting {
+                (Tone::Plain, "Nothing to search for again.\nOn a rare item, choose what a similar one must have.".into())
+            } else if stale.iter().any(|e| e.is_outdated()) {
                 (Tone::Accent, format!("Search again for {what}.\nThe search conditions have changed since some prices were found."))
             } else if any && queued == 0 && stale.is_empty() {
                 (Tone::Plain, "Everything was searched for less than 10 minutes ago".into())
@@ -81,6 +84,18 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         });
     });
     line
+}
+
+/// Only the line with the messages, for a page that has no list. `idle` is said while there is nothing else.
+pub fn messages(ui: &mut Ui, state: &State, idle: &str, actions: &mut Vec<Action>) -> Rect {
+    let queued = state.entries.iter().filter(|e| e.is_queued()).count();
+    one_line(ui, Layout::left_to_right(Align::Center), |ui| {
+        if queued == 0 && said(state).is_none() && problem(state).is_none() {
+            note(ui, idle, theme().faint);
+        } else {
+            status(state, queued).show_with_link(ui, state, actions);
+        }
+    })
 }
 
 /// What to click, a hint, and what it does.

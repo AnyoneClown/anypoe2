@@ -200,6 +200,7 @@ fn add(shared: &Shared, rates: &Rates, text: &str, prices: Prices, weaker: bool)
             Measure::Property(_) if weaker => value * 9 / 10 + i,
             Measure::Property(_) => value + i * 3,
             Measure::Uses => (value + i % 4).min(10),
+            Measure::Trait(_) => *value,
             Measure::Modifier(_) => {
                 let by = (i % 3 - weaker as i32) * (value.abs() / 10).min(3);
                 if measure.is_within(value + 1, *value) {
@@ -224,6 +225,7 @@ fn add(shared: &Shared, rates: &Rates, text: &str, prices: Prices, weaker: bool)
             .filter(|(measure, _)| missing == 0 || i % 3 != 1 || entry.item.role(*measure) == Role::Key)
             .map(|own| value(i, own))
             .collect(),
+        lines: Vec::new(),
     };
     let (mut result, conditions) = found(&entry.item, prices.iter().enumerate().map(listing), rates, &settings, weaker as usize);
     result.total = Some(462);
@@ -283,6 +285,7 @@ pub(super) fn fill_shop(shared: &Shared, rates: &Rates) {
             instant: true,
             corrupted: false,
             values: measures.clone(),
+            lines: Vec::new(),
         };
         let (result, conditions) = found(&ware.entry.item, prices.iter().enumerate().map(listing), rates, &settings, 0);
         ware.entry.set_result(result, conditions, &settings);

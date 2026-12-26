@@ -1,5 +1,6 @@
 //! Numbers, prices and times as people read them.
 
+use item::gear::{digits, Source};
 use item::Measure;
 use pricing::Price;
 use trade::{currency_names, Rates};
@@ -15,8 +16,90 @@ pub fn measure(measure: Measure, value: i32) -> String {
     if measure.is_flag() {
         return "yes".into();
     }
+    if let Some(known) = measure.of_gear() {
+        return format!("{}{}", digits(value).replace('-', "−"), if known.text.contains("#%") { "%" } else { "" });
+    }
     let percent = measure.stat().is_some_and(|s| s.text.contains("#%"));
     format!("{}{}{}", if value < 0 { "−" } else { "" }, value.abs(), if percent { "%" } else { "" })
+}
+
+/// A value in hundredths for a narrow column: the larger it is, the less a part of it matters.
+pub fn narrow(value: i32) -> String {
+    let step = match value.abs() {
+        10_000.. => 100,
+        1_000.. => 10,
+        _ => 1,
+    };
+    digits((value as f64 / step as f64).round() as i32 * step)
+}
+
+/// What the most wanted modifiers are called above a narrow column: a part of their text, and the word for it. The first
+/// one that fits counts.
+const CODES: [(&str, &str); 40] = [
+    ("movement speed", "Speed"),
+    ("total elemental resistance", "Res"),
+    ("total resistance", "All"),
+    ("all elemental resistances", "Elem."),
+    ("fire resistance", "Fire"),
+    ("cold resistance", "Cold"),
+    ("lightning resistance", "Light."),
+    ("chaos resistance", "Chaos"),
+    ("maximum life", "Life"),
+    ("maximum mana", "Mana"),
+    ("to maximum energy shield", "+ES"),
+    ("energy shield", "%ES"),
+    ("to armour", "+AR"),
+    ("increased armour", "%AR"),
+    ("to evasion rating", "+EV"),
+    ("increased evasion", "%EV"),
+    ("rarity of items", "Rarity"),
+    ("total to attributes", "Attr."),
+    ("to strength", "Str"),
+    ("to dexterity", "Dex"),
+    ("to intelligence", "Int"),
+    ("critical hit chance", "Crit"),
+    ("critical damage", "Crit d."),
+    ("attack speed", "Attack"),
+    ("cast speed", "Cast"),
+    ("leech", "Leech"),
+    ("physical damage", "Phys"),
+    ("to level of all", "Level"),
+    ("accuracy rating", "Acc."),
+    ("to spirit", "Spirit"),
+    ("spell damage", "Spell"),
+    // The resistances have the whole words.
+    ("fire damage", "Fire d."),
+    ("cold damage", "Cold d."),
+    ("lightning damage", "Ltng d."),
+    ("chaos damage", "Ch. d."),
+    ("elemental damage", "El. d."),
+    ("life regeneration", "Regen"),
+    ("block chance", "Block"),
+    ("stun threshold", "Stun"),
+    ("grants skill", "Skill"),
+];
+
+/// A few letters for the head of a column.
+pub fn code(measure: Measure) -> String {
+    let Some(known) = measure.of_gear() else { return measure.code().into() };
+    let short = match known.ids[0].as_str() {
+        _ if known.source != Source::Property => None,
+        "total_augment_sockets" => Some("Sock."),
+        "reload_time" => Some("Reload"),
+        "quality" => Some("Qual."),
+        "ilvl" => Some("iLvl"),
+        "block" => Some("Block"),
+        "spirit" => Some("Spirit"),
+        "ward" => Some("Ward"),
+        "crit" => Some("Crit"),
+        // DPS, AR, EV, ES
+        id => return id.to_uppercase(),
+    };
+    let text = known.text.to_lowercase();
+    let usual = CODES.iter().find(|(part, _)| text.contains(part)).map(|(_, code)| *code);
+    // The first letters of the words that say something.
+    let initials = || known.text.split(|c: char| !c.is_alphabetic()).filter(|word| word.len() > 3).filter_map(|word| word.chars().next());
+    short.or(usual).map_or_else(|| initials().take(4).collect::<String>().to_uppercase(), String::from)
 }
 
 /// Large values are shown in Divine Orbs once their rate is known.
@@ -109,6 +192,48 @@ pub fn period(seconds: u32) -> String {
 pub fn capitalized(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// A word for the class of a rare item, short enough for the place of its picture.
+pub fn short_class(category: &str) -> &str {
+    match category {
+        "accessory.amulet" => "Amulet",
+        "accessory.belt" => "Belt",
+        "accessory.ring" => "Ring",
+        "armour.chest" => "Body",
+        "armour.boots" => "Boots",
+        "armour.buckler" => "Buckler",
+        "armour.crestshield" | "armour.towershield" => "Shield",
+        "armour.targe" => "Targe",
+        "armour.focus" => "Focus",
+        "armour.gloves" => "Gloves",
+        "armour.helmet" => "Helmet",
+        "armour.quiver" => "Quiver",
+        "flask.charm" => "Charm",
+        "flask.life" | "flask.mana" => "Flask",
+        "jewel" => "Jewel",
+        "sanctum.relic" => "Relic",
+        "weapon.bow" => "Bow",
+        "weapon.claw" => "Claw",
+        "weapon.crossbow" => "X-bow",
+        "weapon.dagger" => "Dagger",
+        "weapon.flail" => "Flail",
+        "weapon.oneaxe" => "Axe",
+        "weapon.onemace" => "Mace",
+        "weapon.onesword" => "Sword",
+        "weapon.rod" => "Rod",
+        "weapon.sceptre" => "Sceptre",
+        "weapon.spear" => "Spear",
+        "weapon.staff" => "Staff",
+        "weapon.talisman" => "Talism.",
+        "weapon.trap" => "Trap",
+        "weapon.wand" => "Wand",
+        "weapon.warstaff" => "Q-staff",
+        "weapon.twoaxe" => "2H Axe",
+        "weapon.twomace" => "2H Mace",
+        "weapon.twosword" => "2H Swd",
+        _ => "Item",
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,61 @@
+# Written by examples/gear_data.rs from the data of Exiled Exchange 2 (MIT, see NOTICE.txt) and RePoE.
+# label or class: its name there, or its category on trade, then what the game writes in every language.
+label	ITEM_CLASS	Item Class	Класс предмета	아이템 종류	物品種類	Gegenstandsklasse	Clase de objeto	Classe d'objet	アイテムクラス	Classe do Item	ชนิดไอเทม
+label	ITEM_LEVEL	Item Level	Уровень предмета	아이템 레벨	物品等級	Gegenstandsstufe	Nivel de objeto	Niveau de l'objet	アイテムレベル	Nível do Item	เลเวลไอเทม
+label	QUALITY	Quality	Качество	퀄리티	品質	Qualität	Calidad	Qualité	品質	Qualidade	ค่าคุณภาพ
+label	SOCKETS	Sockets	Гнезда	홈	插槽	Fassungen	Engarces	Châsses	ソケット	Encaixes	รู
+label	PHYSICAL_DAMAGE	Physical Damage	Физический урон	물리 피해	物理傷害	Physischer Schaden	Daño físico	Dégâts Physiques	物理ダメージ	Dano Físico	ความเสียหายกายภาพ
+label	ELEMENTAL_DAMAGE	Elemental Damage	Урон от стихий	원소 피해	元素傷害	Elementarschaden	Daño elemental	Dégâts Élémentaires	元素ダメージ	Dano Elemental	ความเสียหายธาตุ
+label	FIRE_DAMAGE	Fire Damage	Урон от огня	화염 피해	火焰傷害	Feuerschaden	Daño de fuego	Dégâts de feu	火ダメージ	Dano de Fogo	ความเสียหายไฟ
+label	COLD_DAMAGE	Cold Damage	Урон от холода	냉기 피해	冰冷傷害	Kälteschaden	Daño de hielo	Dégâts de froid	冷気ダメージ	Dano de Frio	ความเสียหายน้ำแข็ง
+label	LIGHTNING_DAMAGE	Lightning Damage	Урон от молнии	번개 피해	閃電傷害	Blitzschaden	Daño de rayo	Dégâts de foudre	雷ダメージ	Dano Elétrico	ความเสียหายสายฟ้า
+label	CRIT_CHANCE	Critical Hit Chance	Шанс крит. попадания	치명타 명중 확률	暴擊率	Kritische Trefferchance	Probabilidad de impacto crítico	Chances de Touche critique	クリティカルヒット率	Chance de Golpe Crítico	โอกาสปะทะคริติคอล
+label	ATTACK_SPEED	Attacks per Second	Атак в секунду	초당 공격 횟수	每秒攻擊次數	Angriffe pro Sekunde	Ataques por segundo	Attaques par seconde	秒間アタック回数	Ataques por Segundo	จำนวนครั้งการโจมตีต่อวินาที
+label	RELOAD_SPEED	Reload Time	Время перезарядки	재장전 시간	裝填時間	Nachladezeit	Tiempo de recarga	Temps de Rechargement	リロード時間	Tempo de Recarga	เวลารีโหลด
+label	ARMOUR	Armour	Броня	방어도	護甲值	Rüstung	Armadura	Armure	アーマー	Armadura	ค่าเกราะ
+label	EVASION	Evasion Rating	Уклонение	회피	閃避值	Ausweichwert	Evasión	Score d'Évasion	回避力	Evasão	อัตราการหลบหลีก
+label	ENERGY_SHIELD	Energy Shield	Энергетический щит	에너지 보호막	能量護盾	Energieschild	Escudo de energía	Bouclier d'énergie	エナジーシールド	Escudo de Energia	โล่พลังงาน
+label	RUNIC_WARD	Runic Ward	Рунический барьер	룬 수호	保護	Runenschutz	Barrera rúnica	Sauvegarde runique	ルーンワード	Salvaguarda Rúnica	วอร์ดอักขระ
+label	BLOCK_CHANCE	Block chance	Шанс блока	막기 확률	格擋機率	Blockchance	Probabilidad de bloqueo	Chances de Blocage	ブロック率	Chance de Bloqueio	โอกาสบล็อค
+label	BASE_SPIRIT	Spirit	Дух	정신력	精魂	Wille	Espíritu	Esprit	スピリット	Espírito	พลังวิญญาณ
+label	CANNOT_USE_ITEM	You cannot use this item. Its stats will be ignored	Вы не можете использовать этот предмет, его параметры не будут учтены	아이템 착용 불가. 아이템 효과 미적용	你無法使用這項裝備，它的數值將被忽略	Du kannst diesen Gegenstand nicht benutzen. Seine Eigenschaften werden ignoriert.	No puedes usar este objeto. Sus estadísticas serán ignoradas	Vous ne pouvez pas utiliser cet objet ; ses stats sont ignorées.	このアイテムを使用できません。アイテムの効果は無視されます	Você não pode usar este item. Os efeitos serão ignorados.	คุณไม่สามารถใช้ไอเทมชิ้นนี้ได้ Stats ของไอเทมนี้จะไม่มีผล
+label	IMPLICIT_MODIFIER	Implicit Modifier	Собственное свойство	고정 속성 부여	固定詞綴	Impliziter Modifikator	Mod. implícito	Modificateur Implicite	暗黙モッド	Modificador Implícito	ม็อดแฝง
+label	ENCHANT_MODIFIER	Enhancement	Улучшение	향상	附魔	Verstärkung	Mejoría	Amélioration	エンハンス	Melhoria	เอนแชนท์
+label	CORRUPTED_IMPLICIT	Corruption Enhancement	Улучшение от осквернения	타락 향상	汙染附魔	Verderbnis-Verstärkung	Mejoría de corrupción	Amélioration de Corruption	コラプトエンハンス	Melhoria de Corrupção	เอนแชนท์มลทิน
+class	accessory.amulet	Amulets	Амулеты	목걸이	項鍊	Amulette	Amuletos	Amulettes	アミュレット	Amuletos	สร้อย
+class	accessory.belt	Belts	Пояса	허리띠	腰帶	Gürtel	Cinturones	Ceintures	ベルト	Cintos	เข็มขัด
+class	accessory.ring	Rings	Кольца	반지	戒指	Ringe	Anillos	Bagues	指輪	Anéis	แหวน
+class	armour.chest	Body Armours	Нательные доспехи	갑옷	胸甲	Körperrüstungen	Armaduras corporales	Armures	鎧	Peitorais	เสื้อเกราะ
+class	armour.boots	Boots	Сапоги	장화	鞋子	Stiefel	Botas	Bottes	靴	Botas	รองเท้า
+class	armour.buckler	Bucklers	Баклеры	버클러	輕盾	Faustschild	Broqueles	Bocles	バックラー	Broquéis	บัคเลอร์
+class	armour.crestshield	Crest Shields	Гербовые щиты	문양 방패	紋章盾	Wappenschilde	Escudos heráldicos	Écus	クレストシールド	Escudos-brasão	โล่สลักตรา
+class	armour.focus	Foci	Фокусы	집중구	法器	Fokusse	Focos	Foci	フォーカス	Focos	โฟกัส
+class	armour.gloves	Gloves	Перчатки	장갑	手套	Handschuhe	Guantes	Gants	手袋	Luvas	ถุงมือ
+class	armour.helmet	Helmets	Шлемы	투구	頭部	Helme	Cascos	Casques	兜	Elmos	หมวก
+class	armour.quiver	Quivers	Колчаны	화살통	箭袋	Köcher	Carcajes	Carquois	矢筒	Aljavas	ซองธนู
+class	armour.targe	Targes	Тарджеты	타지	圓盾	Tartschen	Targes	Targes	タージ	Tarjas	ทาร์จ
+class	armour.towershield	Tower Shields	Ростовые щиты	거대 방패	塔盾	Turmschilde	Escudos torre	Pavois	タワーシールド	Escudos Torreões	โล่สูง
+class	flask.charm	Charms	Обереги	호신부	護符	Phiolen	Viales	Charmes	チャーム	Patuás	ของขลัง
+class	flask.life	Life Flasks	Флаконы жизни	생명력 플라스크	生命藥劑	Lebensfläschchen	Frascos de vida	Flacons de Vie	ライフフラスコ	Frascos de Vida	ขวดยาพลังชีวิต
+class	flask.mana	Mana Flasks	Флаконы маны	마나 플라스크	魔力藥劑	Manafläschchen	Frascos de maná	Flacons de Mana	マナフラスコ	Frascos de Mana	ขวดยามานา
+class	jewel	Jewels	Самоцветы	주얼	珠寶	Juwelen	Joyas	Joyaux	ジュエル	Joias	จิวเวล
+class	sanctum.relic	Relics	Реликвии	유물	聖物	Relikte	Reliquias	Reliques	レリック	Relíquias	วัตถุตกทอด
+class	weapon.bow	Bows	Луки	활	弓	Bögen	Arcos	Arcs	弓	Arcos	ธนู
+class	weapon.claw	Claws	Когти	클로	爪	Klauen	Garras	Griffes	鉤爪	Garras	กรงเล็บ
+class	weapon.crossbow	Crossbows	Самострелы	쇠뇌	十字弓	Armbrüste	Ballestas	Arbalètes	クロスボウ	Bestas	หน้าไม้
+class	weapon.dagger	Daggers	Кинжалы	단검	匕首	Dolche	Dagas	Dagues	短剣	Adagas	มีด
+class	weapon.flail	Flails	Кистени	도리깨	鏈錘	Flegel	Manguales	Fléaux d'armes	フレイル	Manguais	ลูกตุ้ม
+class	weapon.oneaxe	One Hand Axes	Одноручные топоры	한손 도끼	單手斧	Einhandäxte	Hachas a una mano	Haches à une main	片手斧	Machados de Uma Mão	ขวานมือเดียว
+class	weapon.onemace	One Hand Maces	Одноручные булавы	한손 철퇴	單手錘	Einhandstreitkolben	Mazas a una mano	Masses à une main	片手メイス	Maças de Uma Mão	กระบองมือเดียว
+class	weapon.onesword	One Hand Swords	Одноручные мечи	한손 검	單手劍	Einhandschwerter	Espadas a una mano	Épées à une main	片手剣	Espadas de Uma Mão	ดาบมือเดียว
+class	weapon.rod	Fishing Rods	Удочки	낚싯대	魚竿	Angelruten	Cañas de pescar	Cannes à pêche	釣り竿	Varas de Pescar	เบ็ดตกปลา
+class	weapon.sceptre	Sceptres	Скипетры	셉터	權杖	Zepter	Cetros	Sceptres	セプター	Cetros	คทา
+class	weapon.spear	Spears	Копья	창	長矛	Speere	Lanzas	Lances	スピア	Lanças	หอก
+class	weapon.staff	Staves	Посохи	지팡이	長杖	Stäbe	Báculos	Bâtons	スタッフ	Cajados	ไม้พลอง
+class	weapon.talisman	Talismans	Талисманы	부적	魔符	Talismane	Talismanes	Talismans	タリスマン	Talismãs	เครื่องราง
+class	weapon.trap	Traps	Ловушки	덫	陷阱	Fallen	Trampas	Pièges	トラップ	Armadilhas	กับดัก
+class	weapon.wand	Wands	Жезлы	마법봉	法杖	Zauberstäbe	Varitas	Baguettes	ワンド	Varinhas	ไม้กายสิทธิ์
+class	weapon.warstaff	Quarterstaves	Боевые посохи	육척봉	細杖	Kampfstäbe	Bastones	Bâtons de combat	クォータースタッフ	Bastões	ไม้พลองวรยุทธ์
+class	weapon.twoaxe	Two Hand Axes	Двуручные топоры	양손 도끼	雙手斧	Zweihandäxte	Hachas a dos manos	Haches à deux mains	両手斧	Machados de Duas Mãos	ขวานสองมือ
+class	weapon.twomace	Two Hand Maces	Двуручные булавы	양손 철퇴	雙手錘	Zweihandstreitkolben	Mazas a dos manos	Masses à deux mains	両手メイス	Maças de Duas Mãos	กระบองสองมือ
+class	weapon.twosword	Two Hand Swords	Двуручные мечи	양손 검	雙手劍	Zweihandschwerter	Espadas a dos manos	Épées à deux mains	両手剣	Espadas de Duas Mãos	ดาบสองมือ

@@ -16,6 +16,7 @@ pub(crate) enum Icon {
     Copy,
     Trash,
     Refresh,
+    Search,
     Paste,
     Plus,
     Minus,
@@ -78,6 +79,10 @@ pub(crate) fn icon(painter: &Painter, icon: Icon, c: Pos2, r: f32, color: Color3
         Icon::Refresh => {
             painter.add(Shape::line(arc(c, r * 0.8, 0.02, 0.8), s));
             filled(&[(0.95, -0.85), (0.95, -0.05), (0.2, -0.45)]);
+        }
+        Icon::Search => {
+            painter.circle_stroke(c + vec2(-0.2, -0.2) * r, r * 0.68, s);
+            line(&[(0.3, 0.3), (0.95, 0.95)]);
         }
         Icon::Paste => {
             closed(&[(-0.75, -0.65), (0.75, -0.65), (0.75, 0.95), (-0.75, 0.95)]);

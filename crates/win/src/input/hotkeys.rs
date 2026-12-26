@@ -78,6 +78,9 @@ impl Input {
             Command::Total => self.add_up_inventory(),
             Command::Toggle => {
                 if panel::is_visible() {
+                    if self.shared.lock().popup.is_some() {
+                        self.shared.lock().close_popup();
+                    }
                     panel::minimize();
                     self.tip.hide();
                     self.stop_looking();
@@ -90,7 +93,11 @@ impl Input {
                 self.shared.changed();
             }
             Command::Trade => {
-                let url = self.shared.lock().selected().and_then(|e| Some(e.result.as_ref()?.url.clone()));
+                let url = {
+                    let state = self.shared.lock();
+                    let entry = state.in_popup().or(state.selected());
+                    entry.and_then(|e| Some(e.result.as_ref()?.url.clone()))
+                };
                 match url {
                     Some(url) if open_url(&url) => {}
                     Some(_) => self.say("Could not open the browser", cursor()),
@@ -98,6 +105,7 @@ impl Input {
                 }
             }
             Command::Clear => {
+                self.close_popup();
                 self.shared.lock().clear();
                 self.shared.changed();
             }
@@ -124,6 +132,18 @@ impl Input {
             None => "Nothing in the inventory has been priced".into(),
         };
         self.say(&words, cursor());
+    }
+
+    /// The popup of a rare item goes away, and the panel with it if it was hidden before.
+    pub(super) fn close_popup(&mut self) {
+        if self.shared.lock().popup.is_none() {
+            return;
+        }
+        let is_alone = self.shared.lock().close_popup();
+        if is_alone {
+            panel::minimize();
+        }
+        self.shared.changed();
     }
 
     pub(super) fn show_panel(&mut self) {

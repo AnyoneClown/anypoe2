@@ -210,7 +210,7 @@ impl Rules for Waystone {
         self.values.iter().enumerate().map(|(i, value)| (Measure::Property(i), *value)).collect()
     }
 
-    fn read(&mut self, line: &str, _: Option<&str>, inside: Inside) -> Line {
+    fn read(&mut self, line: &str, _: &[&str], inside: Inside) -> Line {
         if inside != Inside::Nothing {
             return Line::Modifier { text: without_ranges(line), stat: None, lines: 1 };
         }

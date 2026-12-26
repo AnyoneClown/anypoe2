@@ -7,6 +7,7 @@
 mod clicks;
 mod details;
 mod exit;
+mod gear;
 mod hotkeys;
 mod language;
 mod list;
@@ -142,6 +143,7 @@ impl Screen {
             instant: true,
             corrupted: false,
             values: [42, 20, 0, 0, 0].into_iter().enumerate().map(|(i, value)| (Measure::Property(i), value)).collect(),
+            lines: Vec::new(),
         };
         let settings = state.settings.clone();
         let entry = &mut state.entries[0];
@@ -169,6 +171,7 @@ impl Screen {
             instant: false,
             corrupted: true,
             values: entry.item.measures(),
+            lines: Vec::new(),
         };
         let (result, conditions) = found(&entry.item, (0..12).map(listing), &rates, &settings, 1);
         entry.set_result(result, conditions, &settings);

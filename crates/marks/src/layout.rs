@@ -164,6 +164,8 @@ impl Tabs {
             Class::Waystone => self.waystones,
             Class::Tablet => self.tablets,
             Class::Good => Tab::GOODS,
+            // It lies anywhere, and most of it takes more than one cell, so no price is put over it.
+            Class::Gear => Tab::new(StashTab::Off, false),
         }
     }
 

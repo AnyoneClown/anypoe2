@@ -309,7 +309,10 @@ fn other_items_and_garbage_are_rejected() {
         "",
         "hello",
         "Waystone (Tier 15)",
-        "Item Class: Boots\nRarity: Rare\nDoom Track\nSandals\n--------\nItem Level: 80\n",
+        "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nLevel: 20\n",
+        // Nobody knows its name yet, and without it there is nothing to compare it with.
+        "Item Class: Boots\nRarity: Unique\nWanderlust\nWrapped Sandals\n--------\nItem Level: 80\n",
+        "Item Class: Boots\nRarity: Rare\nDoom Track\nSandals\n",
         "Item Class: Currency\nRarity: Currency\nBreach Tablet\n--------\nStack Size: 1/10\n",
         "Item Class: Waystones\nRarity: Rare\nX\nWaystone (Tier abc)\n--------\nItem Level: 1\n",
         "Item Class: Waystones\nRarity: Rare\nX\nWaystone (Tier 99999999999)\n--------\nItem Level: 1\n",

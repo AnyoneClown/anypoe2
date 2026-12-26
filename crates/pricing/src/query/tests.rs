@@ -219,3 +219,77 @@ fn whatever_changes_the_search_changes_the_conditions() {
     // These only shape the price that is worked out.
     assert!(!changed(|s| s.undercut = 5) && !changed(|s| s.skip_bait = false) && !changed(|s| s.price_target = PriceTarget::Quick));
 }
+
+/// A ring with everything a similar one may have to have.
+const RING: &str = "Item Class: Rings\nRarity: Rare\nRune Loop\nRuby Ring\n--------\nItem Level: 79\n--------\n{ Implicit Modifier }\n+25(20-30)% to Fire Resistance\n--------\n{ Prefix Modifier \"Fecund\" (Tier: 1) }\n+119(100-119) to maximum Life\n{ Suffix Modifier \"of Skill\" (Tier: 2) }\n9(8-10)% increased Attack Speed\n{ Suffix Modifier \"of the Penguin\" (Tier: 3) }\n+31(31-35)% to Cold Resistance\n{ Suffix Modifier \"of the Apt\" (Tier: 1) }\n25(25-20)% reduced Attribute Requirements\n";
+
+#[test]
+fn only_what_the_player_has_chosen_is_searched_for() {
+    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
+    let own = item.measures();
+    let chosen = |keys: &[&str]| -> Limits {
+        let all = own.iter().filter(|(measure, _)| keys.contains(&measure.key().as_str()));
+        all.map(|(measure, value)| (*measure, usual_limit(*measure, *value, settings.similarity))).collect()
+    };
+    let keys = [
+        "pseudo.pseudo_total_elemental_resistance",
+        "implicit.stat_3372524247",
+        "explicit.stat_3299347043",
+        "explicit.stat_3639275092",
+        "ilvl",
+    ];
+    let mut searched = steps(&item, Some(&chosen(&keys)), &settings);
+    assert_eq!(searched.len(), 1, "nothing is loosened behind the back of the player");
+    let query = searched.remove(0).to_json(&settings, Shown::default());
+    // A level that is a little lower may lack the best modifiers, so it has to be the same.
+    let types = json!({"category": {"option": "accessory.ring"}, "rarity": {"option": "nonunique"}, "ilvl": {"min": 79}});
+    assert_eq!(query["query"]["filters"]["type_filters"]["filters"], types);
+    assert!(query["query"]["filters"].get("equipment_filters").is_none() && query["query"].get("type").is_none());
+    let mut filters = query["query"]["stats"][0]["filters"].as_array().unwrap().clone();
+    filters.sort_by_key(|filter| filter["id"].to_string());
+    assert_eq!(
+        filters,
+        [
+            json!({"id": "explicit.stat_3299347043", "value": {"min": 107}}),
+            // What is reduced is a negative increase, and a listing may have less of it but not more.
+            json!({"id": "explicit.stat_3639275092", "value": {"max": -23}}),
+            json!({"id": "implicit.stat_3372524247", "value": {"min": 23}}),
+            json!({"id": "pseudo.pseudo_total_elemental_resistance", "value": {"min": 50}}),
+        ]
+    );
+    assert_eq!(query["query"]["stats"].as_array().unwrap().len(), 1);
+}
+
+/// A local modifier of a weapon reads like one for all attacks, and a listing can have only one of them.
+#[test]
+fn a_modifier_with_two_numbers_on_trade_may_have_either() {
+    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
+    let speed = item.measures().into_iter().find(|(measure, _)| measure.label() == "#% increased Attack Speed").unwrap();
+    let query = QuerySpec::with_limits(&item, vec![speed], &settings).to_json(&settings, Shown::default());
+    let either = &query["query"]["stats"][1];
+    assert_eq!((&either["type"], &either["value"]["min"], either["filters"].as_array().unwrap().len()), (&json!("count"), &json!(1), 2));
+    assert_eq!(either["filters"][0]["value"], json!({"min": 9}));
+}
+
+#[test]
+fn the_damage_and_the_defences_have_filters_of_their_own() {
+    let text = "Item Class: Bows\nRarity: Rare\nOblivion Strike\nRider Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 100-200\nCritical Hit Chance: 5.45%\nAttacks per Second: 1.20\n--------\nItem Level: 80\n";
+    let (item, settings) = (item::parse(text).unwrap(), Settings::default());
+    let limits: Limits =
+        item.measures().iter().map(|(measure, value)| (*measure, usual_limit(*measure, *value, settings.similarity))).collect();
+    let query = QuerySpec::with_limits(&item, limits, &settings).to_json(&settings, Shown::default());
+    let filters = &query["query"]["filters"];
+    // What is not whole keeps its hundredths.
+    assert_eq!(filters["equipment_filters"]["filters"], json!({"pdps": {"min": 162}, "aps": {"min": 1.08}, "crit": {"min": 4.91}}));
+    assert_eq!(filters["type_filters"]["filters"]["quality"], json!({"min": 18}));
+}
+
+#[test]
+fn a_chosen_search_is_answered_only_by_the_same_one() {
+    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
+    let spec = |limits: Limits| QuerySpec::with_limits(&item, limits, &settings);
+    let own = item.measures();
+    let (one, two) = (spec(vec![own[0]]), spec(vec![own[0], own[1]]));
+    assert!(one.covers(&one) && !one.covers(&two) && !two.covers(&one));
+    assert!(one.matches(&listing("Ann", 1.0, "exalted")), "trade has found it, so it has what was asked for");
+}

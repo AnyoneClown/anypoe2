@@ -52,3 +52,6 @@ pub fn tablet(uses: i32, mods: &[&str]) -> Item {
     let kind = Kind::Tablet(Tablet { base, title: base.name(), unique: None, uses: Some(uses) });
     Item { mod_lines: mods.iter().map(line).collect(), ..item(kind) }
 }
+
+/// Rare boots as the game copies them: two resistances, and a modifier that trade does not know.
+pub const BOOTS: &str = "Item Class: Boots\nRarity: Rare\nDoom Track\nFortress Sabatons\n--------\nQuality: +20% (augmented)\nArmour: 418 (augmented)\n--------\nItem Level: 81\n--------\n{ Prefix Modifier \"Hellion's\" (Tier: 2) }\n30% increased Movement Speed\n{ Prefix Modifier \"Fecund\" (Tier: 3) }\n+124(120-134) to maximum Life\n{ Suffix Modifier \"of the Magma\" (Tier: 2) }\n+38(36-40)% to Fire Resistance\n{ Suffix Modifier \"of the Polar Bear\" (Tier: 3) }\n+33(31-35)% to Cold Resistance\n{ Suffix Modifier \"of Novelty\" (Tier: 1) }\nSomething that was added to the game yesterday\n";

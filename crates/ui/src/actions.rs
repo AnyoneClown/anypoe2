@@ -17,6 +17,7 @@ const HASTY: f64 = 0.6;
 pub(super) enum Action {
     /// Shows the details of this item: of a ware when the shop is open, otherwise of one in the list.
     Pick(u64),
+    ClosePopup,
     CloseDetails,
     Remove(u64),
     /// Price the item again, with search limits chosen by hand or with the usual ones.
@@ -95,8 +96,10 @@ impl App {
         // After these the next click at the same place does something else.
         match action {
             Action::Pick(_)
+            | Action::ClosePopup
             | Action::CloseDetails
             | Action::Remove(_)
+            | Action::Search(..)
             | Action::RemoveProxies(_)
             | Action::RemoveAllProxies
             | Action::ToggleWarning(_)
@@ -196,8 +199,12 @@ impl App {
                 let mut state = self.shared.lock();
                 match text {
                     None => state.notify("The clipboard is busy, try again"),
-                    Some(text) if !state.add(&text) => state.notify("There is nothing on the clipboard that can be priced"),
-                    Some(_) => {}
+                    Some(text) => match state.take(&text).map(|added| added.id) {
+                        None => state.notify("There is nothing on the clipboard that can be priced"),
+                        // Its popup asks what a similar one must have.
+                        Some(id) if state.has_popup(id) => state.open_popup(id, false),
+                        Some(_) => {}
+                    },
                 }
             }
             Action::OpenSettings => {
@@ -309,13 +316,36 @@ impl App {
             Action::CheckProxies => self.shared.lock().check_proxies(),
             Action::Pick(id) if self.page == Page::Shop => self.shop.pick(Some(id)),
             Action::Pick(id) => {
-                self.shared.lock().pick(id);
-                self.shared.show_details(true);
+                let has_popup = {
+                    let mut state = self.shared.lock();
+                    let has_popup = state.has_popup(id);
+                    if has_popup {
+                        state.open_popup(id, false);
+                    } else {
+                        state.pick(id);
+                    }
+                    has_popup
+                };
+                if !has_popup {
+                    self.shared.show_details(true);
+                }
+            }
+            Action::ClosePopup => {
+                let is_alone = self.shared.lock().close_popup();
+                if is_alone {
+                    self.desktop().minimize();
+                }
             }
             Action::CloseDetails if self.page == Page::Shop => self.shop.pick(None),
             Action::CloseDetails => self.shared.show_details(false),
             Action::Remove(id) => self.shared.lock().remove(id),
-            Action::Search(id, custom) => self.shared.lock().search_again(id, custom),
+            Action::Search(id, custom) => {
+                let item = self.shared.lock().find(id).map(|entry| entry.item.clone()).filter(|item| item.gear().is_some());
+                if let Some((item, chosen)) = item.zip(custom.as_ref()) {
+                    self.change_settings(|s| s.remember_choice(&item, chosen));
+                }
+                self.shared.lock().search_again(id, custom);
+            }
             Action::Reprice => self.shared.lock().reprice(),
             Action::Clear => self.shared.lock().clear(),
             Action::Dismiss(trouble) => drop(self.shared.lock().troubles.remove(&trouble)),

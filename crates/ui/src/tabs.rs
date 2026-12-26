@@ -84,7 +84,7 @@ fn fact(state: &State, page: Page) -> String {
             0 => "none saved".into(),
             count => format!("{count} saved"),
         },
-        Page::RegexForm | Page::Settings => String::new(),
+        Page::RegexForm | Page::Item | Page::Settings => String::new(),
     }
 }
 

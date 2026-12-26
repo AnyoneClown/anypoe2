@@ -304,13 +304,13 @@ impl<M: Market> Worker<M> {
         Err(wait_until)
     }
 
-    /// The pictures that are due: the usual ones, and those of the stacks in the list.
+    /// The pictures that are due: the usual ones, and those of the stacks and the rare items in the list.
     fn pictures(&mut self, state: &State, now: Instant) -> Option<LoadIcons> {
         if self.loads_icons {
             return None;
         }
-        let goods = state.entries.iter().filter_map(|entry| Some(entry.item.good()?.what().trade));
-        let missing: BTreeSet<_> = goods.filter(|name| pictures::picture(name).is_none()).collect();
+        let names = state.entries.iter().filter_map(|entry| entry.item.picture());
+        let missing: BTreeSet<_> = names.filter(|name| pictures::picture(name).is_none()).collect();
         let is_new = self.icons.at.is_none() && !missing.is_subset(&self.pictured);
         if !is_new && !self.icons.is_due(now) {
             return None;
@@ -465,7 +465,7 @@ impl<M: Market> Worker<M> {
                 (self.run)(Box::new(move || {
                     // The panel waits for them, so it must hear of the end in any case.
                     let complete = catch_unwind(AssertUnwindSafe(|| {
-                        let (icons, complete) = load(&|name| pictures::picture(name).is_some());
+                        let (icons, complete) = load(&pictures::recall);
                         pictures::keep(icons);
                         complete
                     }));

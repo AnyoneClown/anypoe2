@@ -16,6 +16,6 @@ pub mod testing;
 pub use engine::{Engine, Found, PriceResult, Unfinished, CACHE_TIME};
 pub use estimate::{digits, estimate, Comparable, Confidence, Estimate, Price, Waiting};
 pub use past::Past;
-pub use query::{Conditions, QuerySpec, Shown, MOST_STEPS};
+pub use query::{usual_limit, Conditions, QuerySpec, Shown, MOST_STEPS};
 pub use question::{price_now, Answer, Plan, Question};
 pub use stack::Stack;

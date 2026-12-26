@@ -33,6 +33,7 @@ use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, 
 use windows_sys::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const MSG_SETTINGS: u32 = WM_APP + 1;
@@ -45,6 +46,8 @@ const TIMER_PRICES: usize = 3;
 const TIMER_TIP: usize = 4;
 const TIMER_CLOCK: usize = 5;
 const TIMER_SWEEP: usize = 6;
+/// Escape, while the popup of a rare item is open. The numbers before it are those of the commands.
+const HOTKEY_ESCAPE: usize = Command::ALL.len();
 /// The change of the active window arrives as an event, and this is only a safety net. It also notices
 /// that the game has got another size.
 const TICK_MS: u32 = 1000;
@@ -113,6 +116,8 @@ struct Input {
     /// The clock of the map, and whether its timer is running.
     clock: ClockWindow,
     has_clock: bool,
+    /// The popup of a rare item is open, and Escape belongs to it.
+    takes_escape: bool,
     /// The player knows already that the chosen kind of the stash tab is wrong,
     warned_about_tab: bool,
     /// and that another program has taken the main hotkey.
@@ -161,6 +166,7 @@ pub fn run_input(shared: Arc<Shared>) {
             looking: None,
             clock: ClockWindow::new(),
             has_clock: false,
+            takes_escape: false,
             warned_about_tab: false,
             warned_about_hotkey: false,
         };
@@ -180,6 +186,7 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
                 (WM_TIMER, TIMER_CLOCK) => input.update_clock(game_is_active()),
+                (WM_HOTKEY, HOTKEY_ESCAPE) => input.on_escape(),
                 (WM_INPUT, _) => {
                     input.on_mouse(message.lParam, (message.pt.x, message.pt.y));
                     DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
@@ -268,6 +275,7 @@ impl Input {
             panel::stand(&game);
         }
         self.follow_panel();
+        self.follow_popup();
         self.update_prices(active);
         self.update_tip();
         self.update_clock(active);
@@ -288,6 +296,27 @@ impl Input {
         }
         self.update_tip();
         self.update_clock(game_is_active());
+        self.follow_popup();
+    }
+
+    /// While the popup of a rare item can be seen, Escape closes only that. The game does not get the key, or it would close
+    /// the stash too, and the player wants to look at the next item in it.
+    fn follow_popup(&mut self) {
+        let is_open = game_is_active() && panel::is_visible() && !panel::is_editing() && self.shared.lock().popup.is_some();
+        if is_open && !self.takes_escape {
+            self.takes_escape = unsafe { RegisterHotKey(null_mut(), HOTKEY_ESCAPE as i32, MOD_NOREPEAT, VK_ESCAPE as u32) != 0 };
+        } else if !is_open && std::mem::take(&mut self.takes_escape) {
+            unsafe { UnregisterHotKey(null_mut(), HOTKEY_ESCAPE as i32) };
+        }
+    }
+
+    fn on_escape(&mut self) {
+        // The press may have been waiting while something else has closed the popup.
+        if game_is_active() {
+            self.close_popup();
+        }
+        self.follow_popup();
+        self.prices.forget_keys(); // the inventory is still open
     }
 
     // ---------- answers beside the cursor ----------

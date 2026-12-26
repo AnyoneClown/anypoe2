@@ -35,8 +35,9 @@ impl Marks {
     fn lay(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item, is_aimed: bool) -> Placed {
         let target = |tab| Layout::of(game, tab).target(point.0, point.1);
         let known = match item {
-            Item::Known(known) => known,
-            Item::Other => {
+            Item::Known(known) if known.class != Class::Gear => known,
+            // What is worn or held has a popup instead.
+            Item::Known(_) | Item::Other => {
                 if let Target::Cell(container, cell) = target(self.tab) {
                     self.put_other(container, cell);
                 }

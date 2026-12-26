@@ -106,7 +106,7 @@ impl Rules for Good {
         Limits::new()
     }
 
-    fn read(&mut self, line: &str, _: Option<&str>, _: Inside) -> Line {
+    fn read(&mut self, line: &str, _: &[&str], _: Inside) -> Line {
         let Some(size) = labelled(line, &STACK_LABELS) else { return Line::Unknown };
         // Big numbers have a separator, and every language has another one: `2,448/40`.
         let digits: String = size.split('/').next().unwrap_or(size).chars().filter(char::is_ascii_digit).collect();

@@ -18,13 +18,13 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 
 | Crate | What it does | Uses |
 | --- | --- | --- |
-| `item` | reads the copied text of an item, and writes such a text for one found on trade; the rules of every kind, the tables of tablets and of what is exchanged, which modifiers players pay for | |
+| `item` | reads the copied text of an item, and writes such a text for one found on trade; the rules of every kind, the tables of tablets, of the modifiers of rare items and of what is exchanged, which modifiers of tablets players pay for | |
 | `journal` | what the log of the game tells about the maps and the levels, and what the words over the experience bar mean | |
 | `net` | the own connection and the proxies, and the limit of each | |
 | `update` | whether there is a newer version on GitHub, and its setup | `net` |
 | `settings` | everything the player can choose, and `settings.json`; how a file next to the program is written | `item`, `net` |
 | `trade` | the requests to the trade site and their answers, behind the trait `Market`; the rates of the currencies and what else was exchanged | `item`, `net` |
-| `pictures` | the pictures of the currencies, the tablets and what is exchanged, and their folder | `trade` |
+| `pictures` | the pictures of the currencies, the tablets, what is exchanged and the types of rare items, and their folder | `trade` |
 | `pricing` | an item becomes a search, and its listings a price | `item`, `net`, `settings`, `trade` |
 | `app` | the list of items and the shop of the player, how the threads share them, and the thread that decides what to ask next | all above |
 | `marks` | which price is shown over which cell of the game; what the card with the experience and the clock say | `app`, `item`, `journal`, `pricing`, `settings` |
@@ -45,6 +45,8 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | what is exchanged in the game | `item/src/goods.txt`, which `examples/goods_data.rs` writes; how the history is read: `trade/src/rates.rs`, `goods.rs` |
 | which modifiers of tablets matter | `item/src/worth.rs`; the owner has approved this table, so change it only when asked to |
 | another kind of items | `item/src/`, and the comment at the top of its `lib.rs` |
+| the modifiers of rare items in every language, and how they are read | the tables in `item/src/gear/`, which `examples/gear_data.rs` writes, where also stands of what less is better; `bases.txt` there has the types and their pictures, and `gear/traits.rs` there; what is told apart on an item: `item/src/gear.rs` |
+| the popup of a rare item | the page: `ui/src/details/gear.rs`; the chips and the lines in which the player chooses: `choice.rs` there; when it opens and closes: `Popup` in `app/src/state.rs`, `win/src/input/copy.rs` and `follow_popup` in `win/src/input/mod.rs`, which also gives Esc to it; what is searched for: `pricing/src/query.rs`; what the sellers ask: `quote` in `pricing/src/estimate.rs`; what was chosen on the last one of its class: `settings/src/gear.rs` |
 | the labels of a language, or how the text is read | `item/src/parser.rs`, `text.rs` |
 | the limits of trade | `net/src/ratelimit.rs` |
 | which address sends a request, and what its answer tells about the address | `net/src/routes.rs`, `route.rs`, `place.rs` |
@@ -110,7 +112,7 @@ Run the whole of it before you hand anything over. It also builds the `dlltool` 
 | `cargo test -p win -- --ignored --nocapture drawn_words` | how well the experience is read from numbers drawn like those of the game, in three sizes |
 | `cargo run --example hotkey_test` | the hotkeys and the prices over a made-up game window; it takes the mouse and the keyboard for a moment |
 | `powershell -ExecutionPolicy Bypass -File tools\setup-exe.ps1` | the setup, in `target\setup`; needs Inno Setup 6 |
-| `cargo run --example price -- "<league>" <files>` | prices copied texts of items on the real trade site |
+| `cargo run --example price -- "<league>" <files>` | prices copied texts of items on the real trade site; a rare item is searched for by all its modifiers |
 
 The real trade site blocks an address for ten minutes after some 20 requests in a row. Keep 15 seconds between them, never ask it in a loop or in a test, and never use the proxies in `settings.json` for this. That file is private: do not show, copy or commit what is in it.
 
@@ -122,6 +124,7 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 - **Drawing changes nothing.** The panel reads the state and collects `Action`s, which are carried out when it is unlocked.
 - **Whoever writes to the state changes it.** Every mutable access counts as a change and has the prices over the game worked out again, so look first and write only when something is different.
 - **The newest item is priced first**, and the last free searches are kept for it. What is only priced again leaves a few of the long limits for the next item the player copies. An item that has to wait does not hold up the others. What is in the shop comes after the whole list, and takes a search only while there are a few to spare.
+- **A rare item is searched for only by what the player has chosen**, and never before that. No price is suggested for it: only what the sellers of similar ones ask.
 - **Nothing in the panel moves by itself**: not the rows, not the buttons, not the scroll position. Before you add a setting, look for a fixed rule that is right for everybody.
 - **`settings.json` and `list.json` of an older version still work**, and a damaged one is kept.
 - **No price waits for the history of the exchange**, and nothing is lost with `history.json`: it is loaded again.

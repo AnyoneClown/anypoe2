@@ -6,6 +6,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Pricing items](#pricing-items)
 - [The panel](#the-panel)
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
+- [Rare items](#rare-items)
 - [Currency, omens and runes](#currency-omens-and-runes)
 - [My shop](#my-shop)
 - [Regex for the stash](#regex-for-the-stash)
@@ -28,7 +29,7 @@ When there is a newer version, the panel says so at the bottom. A click on **Upd
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings. When a league ends while the program is open, it goes on in the current one within an hour.
-3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. On a [rare item](#rare-items) you first choose what matters. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others: press **Ctrl+Q** on each, or [hold it](#many-items-at-once) and move the cursor over them. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
@@ -73,7 +74,7 @@ Everything you price in your inventory, in the stash or in your shop gets a fram
 
 ### Many items at once
 
-Hold **Ctrl+Q** and move the cursor over the items in your inventory or in a tab of the stash: each of them is copied and gets its price, as if you had pressed the key on it. About eight cells in a second are not too fast, so a row of the inventory takes a second and a half. If you were quicker and an item was left out, move over it again. Those that have been copied already are left alone until you release the key.
+Hold **Ctrl+Q** and move the cursor over the waystones, tablets and stacks in your inventory or in a tab of the stash: each of them is copied and gets its price, as if you had pressed the key on it. About eight cells in a second are not too fast, so a row of the inventory takes a second and a half. If you were quicker and an item was left out, move over it again. Those that have been copied already are left alone until you release the key.
 
 While you go over the items, no details open and stacks of currency get no card, so that nothing is in the way. Only when you stop on a stack in the stash does its card come. A hotkey with Shift or Alt cannot be held like this: it prices one item for each press.
 
@@ -103,6 +104,27 @@ The program does not look at the screen for this, so it concludes what is open f
 - Letters do not count while you write in the chat or search the stash.
 
 If the two ever get out of step, Escape closes both. With a controller everything is in another place, so switch the prices off on the **Panel** tab.
+
+## Rare items
+
+<img src="rare.png" width="300" alt="The popup of a crossbow: its picture, its damage and its modifiers, two of them chosen"> <img src="rare-found.png" width="300" alt="The same for boots, and below it what the sellers of similar ones ask">
+
+Press **Ctrl+Q** on a rare, magic or normal ring, weapon, piece of armour, jewel, charm, flask or relic, and a popup opens with everything it has. Click what a similar one must have, then **Search**. Nothing is asked of trade before that, because only you know which of the modifiers matter.
+
+The popup takes the place of the panel. **Esc** or **×** closes it, and then everything is as it was before: if the panel was hidden, it hides again. While the popup is open, Esc closes only that, and your stash and inventory stay open. A click on the item in the list opens the popup once more, and the next item you press the key on takes its place.
+
+- Beside the picture are the item level, the sockets and the quality. Below are the damage and the defences, and then the modifiers in the words of the game. **T1** tells that one is of the best tier, and **implicit**, **rune** and **enchant** where it comes from.
+- A line may add up what comes from several modifiers, such as all elemental resistances: buyers seldom care which of them a ring has. The elemental ones have a sum even if there is only one, because the others are as good.
+- What you have chosen has a limit, at first about 10% below what your item has. `−` and `+` move it, and another click takes it back. How far below it begins is set on the **Search** tab of the settings, under **How weak they may be**. Only the item level and the sockets begin with those of your item. Of what is good to have little of, the limit is the most: `≤`.
+- Of a modifier with two numbers, such as **Adds 54 to 94 Physical Damage**, trade counts the average, and so does the limit. The line tells how much that is.
+- Your choice is remembered for every class of items: on the next boots the same is chosen already, as far as they have it, and with limits of their own. **Search** is still yours to click. What you leave out when you search is not chosen any more, and **Choose none** takes back all of it.
+- Damage and defences are counted as on trade: with the quality the item gets once somebody uses it, unless it is corrupted. If that is more than your item shows, **at 20% quality** stands beside it.
+- What was fractured, desecrated or crafted is found like any other modifier. One that is **not on trade** cannot be chosen.
+- You can look at other items before you search: what you have chosen is still there when you come back.
+
+After the search you see below **from** what price similar ones are for sale, how many there are, and the table of the listings with a column for each of the first five things you have chosen. Point at a listing to read all its modifiers. The program suggests no price here: yours may have more than what you have chosen, or less. Change something and search again whenever you like: the limits you have changed since the last search stand out.
+
+There is no frame over such items in the game, and while you [hold the hotkey](#many-items-at-once), they are left out. Unique items cannot be looked for yet.
 
 ## Currency, omens and runes
 
@@ -282,7 +304,7 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 
 ## Limitations
 
-- For waystones and tablets these are the prices people **ask**, not the prices they were sold for. Individual modifiers of waystones, such as dangerous ones, do not affect the price.
+- For waystones and tablets these are the prices people **ask**, not the prices they were sold for. The same goes for [rare items](#rare-items). Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. If trade makes it stop for some minutes all the same, it searches less often for a few hours. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.

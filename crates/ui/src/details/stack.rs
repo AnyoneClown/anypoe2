@@ -73,7 +73,7 @@ fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, stack: &Stack, stat
     } else {
         (confidence.word().into(), Vec::new())
     };
-    state_line(ui, (left, right), line + STRIP / 2.0, entry, (confidence, &word, &why), &facts, actions);
+    state_line(ui, (left, right), line + STRIP / 2.0, entry, (Some(confidence), &word, &why), &facts, actions);
 }
 
 /// What the stack brings in every currency, and by how much the others are worse than the best one. They always stand in

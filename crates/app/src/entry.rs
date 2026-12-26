@@ -14,6 +14,8 @@ const CLOCK_ERROR: i64 = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
+    /// The player has not told yet what a similar item must have, so there is nothing to search for.
+    Choosing,
     Pending,
     Working,
     Done,
@@ -52,10 +54,10 @@ pub struct Entry {
 impl Entry {
     pub(super) fn new(id: u64, item: Item, text: &str) -> Self {
         Self {
+            status: if item.gear().is_some() { Status::Choosing } else { Status::Pending },
             id,
             item,
             text: text.into(),
-            status: Status::Pending,
             result: None,
             priced_at: None,
             answered_at: None,
@@ -68,6 +70,11 @@ impl Entry {
             can_wait: false,
             so_far: None,
         }
+    }
+
+    /// Only the player knows what matters on it, and they have not told yet.
+    pub fn needs_choice(&self) -> bool {
+        self.item.gear().is_some() && self.custom.as_ref().is_none_or(Limits::is_empty)
     }
 
     pub fn is_queued(&self) -> bool {
@@ -91,7 +98,7 @@ impl Entry {
     }
 
     pub(super) fn queue(&mut self) {
-        self.status = Status::Pending;
+        self.status = if self.needs_choice() { Status::Choosing } else { Status::Pending };
         self.attempts = 0;
         self.waits = Waits::Nothing;
         self.can_wait = false;
@@ -192,7 +199,7 @@ impl Entry {
 
     /// A new search can tell something new about this item.
     pub fn needs_search(&self) -> bool {
-        !self.is_queued() && (matches!(self.status, Status::Failed(_)) || self.is_old() || self.outdated)
+        !self.is_queued() && self.status != Status::Choosing && (matches!(self.status, Status::Failed(_)) || self.is_old() || self.outdated)
     }
 }
 

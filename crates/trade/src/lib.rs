@@ -39,6 +39,9 @@ pub struct Listing {
     pub corrupted: bool,
     #[serde(with = "limits")]
     pub values: Limits,
+    /// The modifiers of something to wear or to hold, as the game writes them: the player looks at them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
 }
 
 impl Listing {

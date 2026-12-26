@@ -170,3 +170,23 @@ fn a_price_is_over_its_item_only_while_it_can_be_seen() {
     marks.on_click(Target::Tabs, false, now);
     assert_eq!(press(&mut marks), (false, Placed::Over));
 }
+
+/// It takes more than one cell, and nobody knows which of them the cursor was on.
+#[test]
+fn a_rare_item_gets_no_price_over_it() {
+    let mut marks = Marks::default();
+    let tabs = Tabs::of(&Settings::default());
+    let inventory = *crate::testing::of(crate::testing::FULL_HD, StashTab::Off).grid(Container::Inventory).unwrap();
+    let point = |cell| {
+        let (whole, cell) = (inventory.whole(), inventory.place(cell));
+        (whole.left + cell.left + cell.width / 2, whole.top + cell.top + cell.height / 2)
+    };
+    let game = crate::testing::FULL_HD;
+    assert_eq!(marks.put_at(game, &tabs, point((2, 1)), Item::Known(waystone(1))), Placed::Over);
+    let boots = Known { class: Class::Gear, ..waystone(2) };
+    assert_eq!(marks.put_at(game, &tabs, point((5, 1)), Item::Known(boots)), Placed::Nowhere);
+    assert_eq!(marks.inventory(), [1]);
+    // It lies where the waystone was, so that one is gone.
+    assert_eq!(marks.put_at(game, &tabs, point((2, 1)), Item::Known(boots)), Placed::Nowhere);
+    assert!(marks.inventory().is_empty());
+}

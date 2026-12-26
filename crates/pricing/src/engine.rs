@@ -4,7 +4,7 @@
 //! missing. Whoever uses it asks the market, passes the answer on and tries again. So the questions about
 //! many items can be on their way at the same time.
 
-use super::estimate::{estimate, Estimate, CHAOS_ON_TRADE, ENOUGH};
+use super::estimate::{estimate, quote, Estimate, CHAOS_ON_TRADE, ENOUGH};
 use super::query::{steps, QuerySpec, Shown};
 use super::question::{Answer, Question};
 use super::stack::Stack;
@@ -65,7 +65,7 @@ impl PriceResult {
         let mut steps = steps(item, custom, settings);
         let own = compared(item, &steps[0]);
         let spec = steps.swap_remove(stage.min(steps.len() - 1));
-        let estimate = estimate(&listings, &own, rates, settings, stage, found_at);
+        let estimate = judge(&spec, &listings, &own, rates, settings, stage, found_at);
         // Nobody has kept whether it came from a search for what is cheaper, so then only this is shown.
         let url = link(&spec, settings, &estimate, total.is_none() || is_too_many(total));
         Self { url, estimate, spec, own, total, stage, listings, stack: None, found_at }
@@ -74,8 +74,26 @@ impl PriceResult {
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
         if !self.estimate_stack(rates, settings) {
-            self.estimate = estimate(&self.listings, &self.own, rates, settings, self.stage, self.found_at);
+            self.estimate = judge(&self.spec, &self.listings, &self.own, rates, settings, self.stage, self.found_at);
         }
+    }
+}
+
+/// What these listings say about the price. Where the player has chosen what they have in common, nobody knows how much
+/// the rest is worth, so then it is only told what they ask.
+fn judge(
+    spec: &QuerySpec,
+    listings: &[Arc<Listing>],
+    own: &[(Measure, i32)],
+    rates: &Rates,
+    settings: &Settings,
+    stage: usize,
+    found_at: i64,
+) -> Estimate {
+    if spec.is_chosen() {
+        quote(listings, own, rates, settings)
+    } else {
+        estimate(listings, own, rates, settings, stage, found_at)
     }
 }
 
@@ -303,7 +321,7 @@ impl Engine {
         let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: i64, are_too_many: bool| {
             let new = job.equal.iter().filter(|l| !suitable.contains(l)).cloned().collect::<Vec<_>>();
             let listings = [suitable, new].concat();
-            let estimate = estimate(&listings, job.own, rates, settings, stage, found_at);
+            let estimate = judge(spec, &listings, job.own, rates, settings, stage, found_at);
             PriceResult {
                 spec: spec.clone(),
                 own: job.own.to_vec(),
@@ -318,7 +336,7 @@ impl Engine {
         };
         // The equal ones from the strict search are not the cheapest here, so they do not count
         // when it is decided whether enough of the cheapest listings are known.
-        let judge = |suitable: &[Arc<Listing>], found_at: i64| estimate(suitable, job.own, rates, settings, stage, found_at);
+        let judge = |suitable: &[Arc<Listing>], found_at: i64| judge(spec, suitable, job.own, rates, settings, stage, found_at);
         let sample = settings.sample as usize;
 
         let Some(cached) = known else {

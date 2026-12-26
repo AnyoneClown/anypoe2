@@ -1,4 +1,5 @@
-//! Pictures of currencies and tablets from the server of the game.
+//! Pictures of currencies and tablets from the server of the game, and those of the types of rare items from RePoE: the
+//! server of the game has them too, but tells the address only together with a listing.
 
 use super::{items, Icon};
 use item::table;
@@ -10,6 +11,8 @@ use std::sync::Mutex;
 /// The names and pictures of everything that is exchanged.
 const STATIC: &str = "https://www.pathofexile.com/api/trade2/data/static";
 const IMAGES: &str = "https://web.poecdn.com";
+/// The files of the game, under their own names: `Rings/Basetypes/GoldRing`.
+const FILES: &str = "https://repoe-fork.github.io/poe2/Art/2DItems/";
 /// The currencies prices are usually asked in. They are loaded in any case, and the others when the player has them.
 const WITH_ICONS: [&str; 11] = ["exalted", "divine", "chaos", "regal", "alch", "vaal", "annul", "chance", "aug", "transmute", "mirror"];
 
@@ -18,7 +21,8 @@ pub(super) type Paths = Mutex<HashMap<String, String>>;
 
 pub(super) fn load_icons(agent: &ureq::Agent, paths: &Paths, goods: &[&str], is_known: &dyn Fn(&str) -> bool) -> (Vec<Icon>, bool) {
     let get = |url: &str| agent.get(url).call().ok().filter(|r| r.status().is_success());
-    let missing: Vec<&str> = WITH_ICONS.iter().chain(goods).copied().filter(|name| !is_known(name)).collect();
+    let missing = WITH_ICONS.iter().chain(goods).copied().filter(|name| !is_known(name));
+    let (files, missing): (Vec<&str>, Vec<&str>) = missing.partition(|name| name.contains('/'));
     let mut paths = paths.lock().unwrap_or_else(|e| e.into_inner());
     if !missing.is_empty() && paths.is_empty() {
         let list = get(STATIC).and_then(|r| serde_json::from_str::<Value>(&receive(r).ok()?).ok());
@@ -28,9 +32,12 @@ pub(super) fn load_icons(agent: &ureq::Agent, paths: &Paths, goods: &[&str], is_
     let currencies: Vec<_> = missing.iter().filter_map(|name| Some((name.to_string(), paths.get(*name)?.clone()))).collect();
     drop(paths);
     let tablets = table::pictures().map(|(name, path)| (name.to_string(), path.to_string()));
+    let of_game = currencies.into_iter().chain(tablets).filter(|(name, _)| !is_known(name));
+    let files = files.into_iter().map(|name| (name.to_string(), format!("{FILES}{name}.png")));
     let mut icons = Vec::new();
-    for (name, path) in currencies.into_iter().chain(tablets).filter(|(name, _)| !is_known(name)) {
-        match load_picture(agent, &format!("{IMAGES}{path}")) {
+    // The player is looking at the rare item right now.
+    for (name, url) in files.chain(of_game.map(|(name, path)| (name, format!("{IMAGES}{path}")))) {
+        match load_picture(agent, &url) {
             Ok(Some(png)) => icons.push(Icon { name, png }),
             Ok(None) => {}
             Err(_) => complete = false,

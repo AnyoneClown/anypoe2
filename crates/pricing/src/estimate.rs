@@ -139,12 +139,16 @@ pub struct Estimate {
     pub confidence: Confidence,
     /// How many listings were left out because the rate of their currency is unknown.
     pub unknown_currency: usize,
+    /// How many are for sale by the player, and are left out for that.
+    pub own_listings: usize,
     /// The price is that of weaker items, so this one is probably worth more.
     pub from_weaker: bool,
     /// The cheapest item that is not worse than the priced one: nobody would pay more than this.
     pub cheapest_equal: Option<f64>,
     /// The price would be higher, but items that are not worse are for sale at this one, and nobody buys them.
     pub waiting: Option<Waiting>,
+    /// The price is only what the cheapest one asks, and nothing was worked out.
+    pub is_quote: bool,
 }
 
 impl Estimate {
@@ -164,13 +168,58 @@ impl Estimate {
     /// contain bait that only a longer list reveals.
     pub(super) fn is_settled(&self, sample: usize) -> bool {
         let scattered = self.price.as_ref().is_some_and(|p| p.high > p.low * 4.0);
-        self.usable() >= sample && (!scattered || self.comparables.len() >= sample * 2)
+        self.usable() >= sample && (self.is_quote || !scattered || self.comparables.len() >= sample * 2)
     }
 }
 
 /// Whether a listing is worse than the item in something that counts.
 fn is_weaker(listing: &Listing, own: &[(Measure, i32)]) -> bool {
     own.iter().any(|(measure, own)| !listing.value(*measure).is_some_and(|value| measure.is_within(value, *own)))
+}
+
+/// Everybody who sells something similar.
+struct Sellers {
+    /// The cheapest listing of each of them, cheapest first.
+    found: Vec<Comparable>,
+    /// What those ask whose item is not worse, in Exalted Orbs.
+    equal: Vec<f64>,
+    unknown_currency: usize,
+    own_listings: usize,
+}
+
+fn sellers(listings: &[Arc<Listing>], own: &[(Measure, i32)], rates: &Rates, settings: &Settings) -> Sellers {
+    let account = settings.account.trim();
+    let (mut unknown_currency, mut own_listings) = (0, 0);
+    let mut found: Vec<(f64, &Arc<Listing>)> = Vec::with_capacity(listings.len());
+    for listing in listings.iter().filter(|l| l.amount > 0.0) {
+        match rates.get(&listing.currency) {
+            _ if is_own(&listing.seller, account) => own_listings += 1,
+            Some(rate) => found.push((listing.amount * rate, listing)),
+            None => unknown_currency += 1,
+        }
+    }
+    // Trade sends those that ask the same in any order. The one that tells the most comes first.
+    let telling = |l: &Listing| (is_weaker(l, own), !l.instant, l.indexed.unwrap_or(i64::MAX));
+    found.sort_by(|(ex, a), (other, b)| ex.total_cmp(other).then_with(|| telling(a).cmp(&telling(b))));
+    // The same seller may have a cheaper weaker one, so these are remembered before the reduction.
+    let equal: Vec<f64> = found.iter().filter(|(_, l)| !is_weaker(l, own)).map(|(ex, _)| *ex).collect();
+    let mut sellers = HashSet::with_capacity(found.len());
+    found.retain(|(_, l)| sellers.insert(l.seller.as_str())); // only the cheapest listing of each seller
+    let comparable = |(ex, l): (f64, &Arc<Listing>)| Comparable { listing: l.clone(), ex, outlier: false, weaker: is_weaker(l, own) };
+    Sellers { found: found.into_iter().map(comparable).collect(), equal, unknown_currency, own_listings }
+}
+
+/// What the sellers ask, the cheapest first, without any conclusion: what they sell has only that in common with the item
+/// what the player has chosen.
+pub(super) fn quote(listings: &[Arc<Listing>], own: &[(Measure, i32)], rates: &Rates, settings: &Settings) -> Estimate {
+    let Sellers { found, unknown_currency, own_listings, .. } = sellers(listings, own, rates, settings);
+    let shown = &found[..found.len().min(settings.sample as usize)];
+    let price = shown.first().zip(shown.last()).map(|(first, last)| {
+        let Listing { amount, currency, .. } = &*first.listing;
+        let exact = (amount.fract() != 0.0).then_some(*amount);
+        Price { amount: amount.round().max(1.0) as u32, exact, currency: currency.clone(), ex: first.ex, low: first.ex, high: last.ex }
+    });
+    Estimate { comparables: found, price, unknown_currency, own_listings, is_quote: true, ..Estimate::default() }
 }
 
 /// `own` tells which listings are weaker than the item, and `stage` is the number of the step of
@@ -185,24 +234,7 @@ pub fn estimate(
     stage: usize,
     seen_at: i64,
 ) -> Estimate {
-    let account = settings.account.trim();
-    let mut unknown_currency = 0;
-    let mut found: Vec<(f64, &Arc<Listing>)> = Vec::with_capacity(listings.len());
-    for listing in listings.iter().filter(|l| l.amount > 0.0 && !is_own(&l.seller, account)) {
-        match rates.get(&listing.currency) {
-            Some(rate) => found.push((listing.amount * rate, listing)),
-            None => unknown_currency += 1,
-        }
-    }
-    // Trade sends those that ask the same in any order. The one that tells the most comes first.
-    let telling = |l: &Listing| (is_weaker(l, own), !l.instant, l.indexed.unwrap_or(i64::MAX));
-    found.sort_by(|(ex, a), (other, b)| ex.total_cmp(other).then_with(|| telling(a).cmp(&telling(b))));
-    // The same seller may have a cheaper weaker one, so these are remembered before the reduction.
-    let equal: Vec<f64> = found.iter().filter(|(_, l)| !is_weaker(l, own)).map(|(ex, _)| *ex).collect();
-    let mut sellers = HashSet::with_capacity(found.len());
-    found.retain(|(_, l)| sellers.insert(l.seller.as_str())); // only the cheapest listing of each seller
-    let comparable = |(ex, l): (f64, &Arc<Listing>)| Comparable { listing: l.clone(), ex, outlier: false, weaker: is_weaker(l, own) };
-    let mut found: Vec<Comparable> = found.into_iter().map(comparable).collect();
+    let Sellers { mut found, equal, unknown_currency, own_listings } = sellers(listings, own, rates, settings);
 
     let (skip, is_doubtful) = if settings.skip_bait { bait_count(&found, seen_at) } else { (0, false) };
     found[..skip].iter_mut().for_each(|c| c.outlier = true);
@@ -251,7 +283,8 @@ pub fn estimate(
             }
         }
     };
-    Estimate { comparables: found, price, confidence, unknown_currency, from_weaker, cheapest_equal, waiting }
+    let is_quote = false;
+    Estimate { comparables: found, price, confidence, unknown_currency, own_listings, from_weaker, cheapest_equal, waiting, is_quote }
 }
 
 /// The cheapest price at which items that are not worse have been waiting in vain. Whoever wants to sell quickly

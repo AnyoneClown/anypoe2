@@ -8,7 +8,7 @@ use eframe::egui::{pos2, vec2, Align, Align2, Label, Layout, Rect, RichText, Sen
 use pricing::{Confidence, Estimate, PriceResult, QuerySpec};
 use trade::{unix_now, Rates};
 
-const CARD: f32 = 88.0;
+pub(super) const CARD: f32 = 88.0;
 /// As wide as `59 min ago`.
 const AGE: f32 = 59.0;
 
@@ -111,7 +111,7 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
     if let Some(total) = result.total {
         facts.push(format!("{total}{} listed", if total >= trade::MOST_COUNTED { "+" } else { "" }));
     }
-    state_line(ui, (left, right), line, entry, (estimate.confidence, confidence, &why), &facts, actions);
+    state_line(ui, (left, right), line, entry, (Some(estimate.confidence), confidence, &why), &facts, actions);
     strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
 }
 
@@ -120,24 +120,32 @@ pub(super) fn is_fresh(entry: &Entry) -> bool {
     entry.status == Status::Done && !entry.is_outdated()
 }
 
-/// One line between these edges: how much the price can be trusted and why, what is known besides, and how old it is.
+/// One line between these edges: how much the price can be trusted and why, what is known besides, and how old it is. Of
+/// what the sellers ask nobody has to be told how far it can be trusted.
 pub(super) fn state_line(
     ui: &Ui,
     (left, right): (f32, f32),
     y: f32,
     entry: &Entry,
-    (confidence, word, why): (Confidence, &str, &str),
+    (confidence, word, why): (Option<Confidence>, &str, &str),
     facts: &[String],
     actions: &mut Vec<Action>,
 ) {
     let (t, p) = (theme(), ui.painter());
-    confidence_bars(p, pos2(left, y + 5.0), 10.0, confidence);
-    let label = p.text(pos2(left + 20.0, y), Align2::LEFT_CENTER, word, regular(12.5), confidence_color(confidence));
+    let (start, ink) = match confidence {
+        Some(confidence) => {
+            confidence_bars(p, pos2(left, y + 5.0), 10.0, confidence);
+            (left + 20.0, confidence_color(confidence))
+        }
+        None => (left, t.dim),
+    };
+    let label = p.text(pos2(start, y), Align2::LEFT_CENTER, word, regular(12.5), ink);
     ui.interact(label.expand(4.0), ui.id().with("confidence"), Sense::hover()).on_hover_text(why);
     let fresh = is_fresh(entry);
     let (state_text, color) = match &entry.status {
         Status::Failed(_) => ("not refreshed".into(), t.bad),
         Status::Pending | Status::Working => ("updating…".into(), t.dim),
+        Status::Choosing => (String::new(), t.dim),
         Status::Done if !fresh => ("outdated".into(), t.warn),
         Status::Done => (entry.priced_at.map(|at| format::ago(unix_now() - at)).unwrap_or_default(), t.faint),
     };
@@ -206,7 +214,7 @@ fn describe(estimate: &Estimate, noun: &str, rates: Option<&Rates>) -> (&'static
 }
 
 /// All the listings on one line from cheap to expensive: it shows at a glance whether the sellers agree.
-fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
+pub(super) fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
     let t = theme();
     let all = &result.estimate.comparables;
     let (Some(first), Some(last)) = (all.first(), all.last()) else { return };
@@ -232,12 +240,17 @@ fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
             p.circle_filled(center, 3.0, t.faint.gamma_multiply(0.6));
         }
     }
-    if let Some(suggested) = &result.estimate.price {
+    let is_quote = result.estimate.is_quote;
+    if let Some(suggested) = result.estimate.price.as_ref().filter(|_| !is_quote) {
         p.vline(x(suggested.ex), area.y_range(), stroke(2.0, t.text));
     }
     ui.interact(area, ui.id().with("strip"), Sense::hover()).on_hover_ui(|ui| {
         note(ui, "Listings from the cheapest to the most expensive", t.text);
-        note(ui, "Bright dots are the cheapest sellers; the vertical line is the suggestion.", t.dim);
+        if is_quote {
+            note(ui, "Bright dots are the cheapest sellers.", t.dim);
+        } else {
+            note(ui, "Bright dots are the cheapest sellers; the vertical line is the suggestion.", t.dim);
+        }
         if all.iter().any(|c| c.outlier) {
             note(ui, "Red rings are suspiciously cheap and are left out.", t.dim);
         }

@@ -79,8 +79,8 @@ fn the_empty_page_has_room_for_everything() {
             let lines = [
                 "Pack Size",
                 "Nothing to price yet",
-                "One press adds one waystone, tablet or stack of currency.",
-                "Hold the hotkey and move over the items to price all of them.",
+                "One press adds one waystone, tablet, rare item or stack of currency.",
+                "Hold the hotkey and move over waystones and tablets to price all of them.",
                 "price the item under the cursor",
                 "add up the prices in the inventory",
                 "show or hide this panel",

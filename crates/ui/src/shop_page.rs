@@ -235,7 +235,7 @@ fn ware_row(ui: &mut Ui, ware: &Ware, is_picked: bool, state: &State, rates: &Ra
         Verdict::Unsold(days) => (format!("Not sold for {}", plural(days as usize, "day")), t.warn),
         Verdict::Fine => ("Fine".into(), t.good),
         Verdict::Unknown => match &ware.entry.status {
-            Status::Pending => ("Queued".into(), t.faint),
+            Status::Pending | Status::Choosing => ("Queued".into(), t.faint),
             Status::Working => ("Searching…".into(), t.dim),
             Status::Failed(_) => ("Failed".into(), t.bad),
             Status::Done if suggested.is_some() => ("Hard to compare".into(), t.dim),

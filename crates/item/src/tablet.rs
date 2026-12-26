@@ -81,14 +81,14 @@ impl Rules for Tablet {
         }
     }
 
-    fn read(&mut self, line: &str, next: Option<&str>, inside: Inside) -> Line {
+    fn read(&mut self, line: &str, rest: &[&str], inside: Inside) -> Line {
         if let Some(uses) = table::uses_in(line).filter(|_| inside != Inside::Modifier) {
             self.uses = Some(uses);
             return Line::Known;
         }
         let text = without_ranges(line);
         // One modifier may take two lines.
-        if let Some(next) = next {
+        if let Some(next) = rest.first() {
             let text = format!("{text}\n{}", without_ranges(next));
             if let Some(stat) = table::read(&text) {
                 return Line::Modifier { text, stat: Some(stat), lines: 2 };

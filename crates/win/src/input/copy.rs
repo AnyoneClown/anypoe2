@@ -56,11 +56,13 @@ impl Input {
         if !is_pressed && self.is_copied_by_hand() {
             return self.leave_clipboard();
         }
-        let item = self.read_item();
+        let item = self.read_item(is_pressed);
         self.kept.lose();
         if is_pressed {
             if let Some(sweep) = &mut self.sweep {
-                sweep.skip(item);
+                // If the game copies it once more, it is nothing for a held key: see `read_item`.
+                let is_gear = matches!(item, Item::Known(known) if known.class == Class::Gear);
+                sweep.skip(if is_gear { Item::Other } else { item });
             }
             self.copying.answer(Answer { number, item, at });
             self.shared.changed();
@@ -75,10 +77,13 @@ impl Input {
         self.go_over_items();
     }
 
-    /// Puts the item on the clipboard into the list, if it can be priced.
-    fn read_item(&mut self) -> Item {
+    /// Puts the item on the clipboard into the list, if it can be priced. `is_aimed`: the player has pressed the key on it,
+    /// and not only come over it.
+    fn read_item(&mut self, is_aimed: bool) -> Item {
         match clipboard::read(self.window, Duration::from_millis(300)) {
             None => Item::Unread,
+            // The player would have to choose something for each of them, and nobody has asked for that.
+            Some(text) if !is_aimed && item::parse(&text).is_some_and(|item| item.gear().is_some()) => Item::Other,
             Some(text) => {
                 let mut state = self.shared.lock();
                 state.game_problem = None; // the game does accept the keys
@@ -165,6 +170,19 @@ impl Input {
             Outcome::Item(Item::Other) => return self.say("Nothing that can be priced", point),
             Outcome::Item(Item::Unread) => return self.say("The clipboard is busy, press again", point),
         };
+        if known.class == Class::Gear {
+            // Its popup asks what a similar one must have, and tells what such ones cost.
+            let is_hidden = !panel::is_visible();
+            self.shared.lock().open_popup(known.id, is_hidden);
+            self.shared.changed();
+            self.show_panel();
+            if panel::is_editing() {
+                self.say("Save or cancel in the panel to choose", point);
+            }
+            return;
+        }
+        // The player has gone on to something else.
+        self.close_popup();
         self.warn_about_tab(placed);
         // Over a stack there is room only for the price of all of it, and the card tells what one is worth.
         let is_marked = placed == Placed::Over;

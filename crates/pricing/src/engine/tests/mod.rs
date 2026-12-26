@@ -1,5 +1,6 @@
 //! A market with known listings answers the engine.
 
+mod chosen;
 mod closest;
 mod questions;
 mod reuse;
