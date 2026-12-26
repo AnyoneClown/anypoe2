@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "item",
  "journal",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "item"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "serde_json",
 ]
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "journal"
-version = "0.11.1"
+version = "0.12.0"
 
 [[package]]
 name = "js-sys"
@@ -1113,7 +1113,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "marks"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "app",
  "item",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "serde_json",
  "ureq",
@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "paint"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "ab_glyph",
  "epaint",
@@ -1662,7 +1662,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pictures"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "epaint",
  "png",
@@ -1745,7 +1745,7 @@ dependencies = [
 
 [[package]]
 name = "pricing"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "item",
  "net",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "item",
  "net",
@@ -2273,7 +2273,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "trade"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "item",
  "net",
@@ -2290,7 +2290,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "ui"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "app",
  "eframe",
@@ -2319,7 +2319,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "update"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "net",
  "serde_json",
@@ -2581,7 +2581,7 @@ dependencies = [
 
 [[package]]
 name = "waystone-pricer"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "app",
  "eframe",
@@ -2655,7 +2655,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "win"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "app",
  "item",
