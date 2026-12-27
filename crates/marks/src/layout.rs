@@ -166,6 +166,8 @@ impl Tabs {
             Class::Good => Tab::GOODS,
             // It lies anywhere, and most of it takes more than one cell, so no price is put over it.
             Class::Gear => Tab::new(StashTab::Off, false),
+            // And nobody has told which tab has these.
+            Class::Piece => Tab::new(StashTab::Off, false),
         }
     }
 

@@ -1,6 +1,6 @@
 //! Numbers, prices and times as people read them.
 
-use item::gear::{digits, Source};
+use item::gear::digits;
 use item::Measure;
 use pricing::Price;
 use trade::{currency_names, Rates};
@@ -21,85 +21,6 @@ pub fn measure(measure: Measure, value: i32) -> String {
     }
     let percent = measure.stat().is_some_and(|s| s.text.contains("#%"));
     format!("{}{}{}", if value < 0 { "−" } else { "" }, value.abs(), if percent { "%" } else { "" })
-}
-
-/// A value in hundredths for a narrow column: the larger it is, the less a part of it matters.
-pub fn narrow(value: i32) -> String {
-    let step = match value.abs() {
-        10_000.. => 100,
-        1_000.. => 10,
-        _ => 1,
-    };
-    digits((value as f64 / step as f64).round() as i32 * step)
-}
-
-/// What the most wanted modifiers are called above a narrow column: a part of their text, and the word for it. The first
-/// one that fits counts.
-const CODES: [(&str, &str); 40] = [
-    ("movement speed", "Speed"),
-    ("total elemental resistance", "Res"),
-    ("total resistance", "All"),
-    ("all elemental resistances", "Elem."),
-    ("fire resistance", "Fire"),
-    ("cold resistance", "Cold"),
-    ("lightning resistance", "Light."),
-    ("chaos resistance", "Chaos"),
-    ("maximum life", "Life"),
-    ("maximum mana", "Mana"),
-    ("to maximum energy shield", "+ES"),
-    ("energy shield", "%ES"),
-    ("to armour", "+AR"),
-    ("increased armour", "%AR"),
-    ("to evasion rating", "+EV"),
-    ("increased evasion", "%EV"),
-    ("rarity of items", "Rarity"),
-    ("total to attributes", "Attr."),
-    ("to strength", "Str"),
-    ("to dexterity", "Dex"),
-    ("to intelligence", "Int"),
-    ("critical hit chance", "Crit"),
-    ("critical damage", "Crit d."),
-    ("attack speed", "Attack"),
-    ("cast speed", "Cast"),
-    ("leech", "Leech"),
-    ("physical damage", "Phys"),
-    ("to level of all", "Level"),
-    ("accuracy rating", "Acc."),
-    ("to spirit", "Spirit"),
-    ("spell damage", "Spell"),
-    // The resistances have the whole words.
-    ("fire damage", "Fire d."),
-    ("cold damage", "Cold d."),
-    ("lightning damage", "Ltng d."),
-    ("chaos damage", "Ch. d."),
-    ("elemental damage", "El. d."),
-    ("life regeneration", "Regen"),
-    ("block chance", "Block"),
-    ("stun threshold", "Stun"),
-    ("grants skill", "Skill"),
-];
-
-/// A few letters for the head of a column.
-pub fn code(measure: Measure) -> String {
-    let Some(known) = measure.of_gear() else { return measure.code().into() };
-    let short = match known.ids[0].as_str() {
-        _ if known.source != Source::Property => None,
-        "total_augment_sockets" => Some("Sock."),
-        "reload_time" => Some("Reload"),
-        "quality" => Some("Qual."),
-        "ilvl" => Some("iLvl"),
-        "block" => Some("Block"),
-        "spirit" => Some("Spirit"),
-        "ward" => Some("Ward"),
-        "crit" => Some("Crit"),
-        // DPS, AR, EV, ES
-        id => return id.to_uppercase(),
-    };
-    let text = known.text.to_lowercase();
-    let usual = CODES.iter().find(|(part, _)| text.contains(part)).map(|(_, code)| *code);
-    // The first letters of the words that say something.
-    let initials = || known.text.split(|c: char| !c.is_alphabetic()).filter(|word| word.len() > 3).filter_map(|word| word.chars().next());
-    short.or(usual).map_or_else(|| initials().take(4).collect::<String>().to_uppercase(), String::from)
 }
 
 /// Large values are shown in Divine Orbs once their rate is known.
@@ -174,6 +95,20 @@ pub fn ago(seconds: i64) -> String {
         m @ 60..=1439 => format!("{} h ago", m / 60),
         m => format!("{} d ago", m / 1440),
     }
+}
+
+/// When something was listed, as Exiled Exchange 2 writes it: `2 hr. ago`, `1 day ago`.
+pub fn listed_ago(seconds: i64) -> String {
+    const DAY: i64 = 24 * 3600;
+    let (count, unit) = match seconds.max(0) {
+        s @ ..60 => (s, "sec."),
+        s @ 60..3600 => (s / 60, "min."),
+        s @ 3600..DAY => (s / 3600, "hr."),
+        s if s < 30 * DAY => (s / DAY, if s < 2 * DAY { "day" } else { "days" }),
+        s if s < 365 * DAY => (s / (30 * DAY), "mo."),
+        s => (s / (365 * DAY), "yr."),
+    };
+    format!("{count} {unit} ago")
 }
 
 pub fn countdown(seconds: u64) -> String {
@@ -266,6 +201,8 @@ mod tests {
         assert_eq!(asked(300.0, 300.0, "divine", Some(&known)), "1 div");
         assert_eq!(asked(320.0, 400.0, "chaos", None), "320 – 400 ex", "nobody knows what it is in chaos");
         assert_eq!((ago(-5), ago(300), ago(7200)), ("just now".into(), "5 min ago".into(), "2 h ago".into()));
+        let listed = [44 * 60, 7_300, 90_000, 6 * 86_400, 40 * 86_400, 800 * 86_400].map(listed_ago);
+        assert_eq!(listed, ["44 min. ago", "2 hr. ago", "1 day ago", "6 days ago", "1 mo. ago", "2 yr. ago"]);
         assert_eq!((ago(200_000), countdown(154), countdown(5)), ("2 d ago".into(), "2:34".into(), "0:05".into()));
         assert_eq!((period(10), period(300), period(21600)), ("10 s".into(), "5 min".into(), "6 h".into()));
     }

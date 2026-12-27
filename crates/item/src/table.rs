@@ -105,6 +105,7 @@ pub fn preload() {
     tables();
     super::good::preload();
     super::gear::preload();
+    super::piece::preload();
 }
 
 fn form(stat: usize, kind: &str, text: &str) -> (String, Form) {

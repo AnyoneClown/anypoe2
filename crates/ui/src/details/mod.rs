@@ -4,10 +4,11 @@
 //! the name has its own file.
 
 mod card;
-mod choice;
 mod gear;
 mod listings;
 mod modifiers;
+mod offers;
+mod rows;
 mod stack;
 mod tiles;
 
@@ -38,6 +39,9 @@ pub(super) struct Details {
     draft: Option<(u64, Limits, Limits)>,
     /// The same for every rare item. To choose is the work of the player, so it stays when they look at another one.
     choices: BTreeMap<u64, gear::Draft>,
+    view: gear::View,
+    /// Somebody is typing a number into the popup, so the panel needs the keyboard.
+    pub(super) typing: bool,
 }
 
 /// The name of the item and what is said about it, or the picture of a tablet beside them.
@@ -142,7 +146,7 @@ fn header(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Actio
     match &entry.item.kind {
         Kind::Waystone(_) | Kind::Gear(_) => {}
         Kind::Tablet(tablet) => tablet_tile(ui.painter(), tile, tablet),
-        Kind::Good(good) => good_tile(ui.painter(), tile, good),
+        Kind::Good(_) | Kind::Piece(_) => good_tile(ui.painter(), tile, &entry.item),
     }
     if entry.item.waystone().is_none() && entry.item.gear().is_none() {
         left += HEADER + 10.0;
@@ -176,6 +180,7 @@ fn facts(item: &Item) -> Vec<(String, Color32)> {
         Kind::Gear(_) => {}
         // The card below tells it together with the price.
         Kind::Good(_) => {}
+        Kind::Piece(_) => parts.push(("Sold only on the trade site".into(), t.dim)),
     }
     if let Some(mods) = item.mods {
         parts.push((plural(mods as usize, "modifier"), t.dim));

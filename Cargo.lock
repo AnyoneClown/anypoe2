@@ -947,6 +947,7 @@ dependencies = [
 name = "item"
 version = "0.13.0"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 

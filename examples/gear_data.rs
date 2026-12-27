@@ -59,7 +59,7 @@ const CLASSES: [(&str, &str); 37] = [
 ];
 
 /// The labels in the copied text that tell something about such items, as Exiled Exchange 2 calls them.
-const LABELS: [&str; 22] = [
+const LABELS: [&str; 34] = [
     "ITEM_CLASS",
     "ITEM_LEVEL",
     "QUALITY",
@@ -82,6 +82,18 @@ const LABELS: [&str; 22] = [
     "IMPLICIT_MODIFIER",
     "ENCHANT_MODIFIER",
     "CORRUPTED_IMPLICIT",
+    "PREFIX_MODIFIER",
+    "SUFFIX_MODIFIER",
+    "FRACTURED_MODIFIER",
+    "DESECRATED_MODIFIER",
+    "CRAFTED_MODIFIER",
+    "REQUIRES",
+    "MIRRORED",
+    "SANCTIFIED",
+    "DOUBLE_CORRUPTED",
+    "UNMODIFIABLE",
+    "VEILED_PREFIX",
+    "VEILED_SUFFIX",
 ];
 
 /// The groups of trade and the letters that stand for them in the table. Sums are not in the text of an item.
@@ -133,11 +145,12 @@ const REDUCED: [u32; 3] = [
 ];
 /// The first is for all attacks and the second for the weapon it is on. Some languages have the same words for both, and
 /// no item has both, so they are one here as in the game.
-const TWINS: [[u32; 2]; 4] = [
+const TWINS: [[u32; 2]; 5] = [
     [2557965901, 55876295],   // Life leeched
     [707457662, 669069897],   // Mana leeched
     [239367161, 791928121],   // Stun Buildup
     [2174054121, 1519615863], // Bleeding
+    [1030153674, 1604736568], // Mana recovered on Kill, which is another one on a Jewel
 ];
 
 const HEAD: &str = "# Written by examples/gear_data.rs from the data of Exiled Exchange 2 (MIT, see NOTICE.txt)";
@@ -157,6 +170,10 @@ struct Trait {
     ids: BTreeSet<String>,
     english: String,
     lower_is_better: bool,
+    /// Its values are so small that a part of one counts.
+    counts_parts: bool,
+    /// It allocates a passive skill that players pay for.
+    is_dear: bool,
     /// In every language: `+` the text has the value, `-` the opposite value, `=` always this value.
     forms: [Vec<String>; LANGUAGES.len()],
 }
@@ -197,7 +214,8 @@ fn about_maps(text: &str) -> bool {
 
 /// One form of the text of a modifier, for a line of the table.
 fn form(matcher: &Value, text: &str, is_inverted: bool) -> String {
-    let text = text.replace('\n', "\\n");
+    // The Portuguese texts have marks that nobody sees, and the copied ones lose them.
+    let text = text.replace('\n', "\\n").replace('\u{200b}', "");
     let sign = if is_inverted { -1 } else { 1 };
     match (text.contains('#'), (matcher["negate"] == true) != is_inverted) {
         (true, false) => format!("+{text}"),
@@ -209,6 +227,12 @@ fn form(matcher: &Value, text: &str, is_inverted: bool) -> String {
 /// The text a matcher has in the usual copy of an item, and the one it has when the game tells the ranges too.
 fn texts(matcher: &Value) -> impl Iterator<Item = &str> {
     ["string", "advanced"].into_iter().filter_map(|key| matcher[key].as_str())
+}
+
+/// The numbers of the emotions a passive skill needs: these three cost more than the others.
+fn is_dear(matcher: &Value) -> bool {
+    let mut needed = matcher["oils"].as_str().unwrap_or_default().split(',');
+    needed.any(|number| matches!(number, "9" | "11" | "12"))
 }
 
 /// `enchant.stat_2954116742|57190` → `2954116742|57190` and `n`
@@ -265,7 +289,7 @@ fn label(strings: &str, key: &str) -> String {
     let start = format!("  {key}: '");
     let line = strings.lines().find_map(|line| line.strip_prefix(start.as_str())).unwrap_or_else(|| panic!("no {key}"));
     let text = line.trim_end().trim_end_matches(',').strip_suffix('\'').unwrap_or_else(|| panic!("{key} is written in another way"));
-    text.replace("\\'", "'").trim().trim_end_matches([':', '：']).trim().into()
+    text.replace("\\'", "'").trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '：' | '«')).trim_start().into()
 }
 
 fn main() {
@@ -335,9 +359,11 @@ fn main() {
                     // One that is only about the item it is on, and one for everything, read the same: see `Trait`.
                     let same = traits.iter().position(|t| t.english == english).unwrap_or(traits.len());
                     if same == traits.len() {
-                        traits.push(Trait { ids: BTreeSet::new(), english, lower_is_better: false, forms: Default::default() });
+                        traits.push(Trait { ids: BTreeSet::new(), english, ..Trait::default() });
                     }
                     traits[same].lower_is_better |= lower_is_better;
+                    traits[same].counts_parts |= !matches!(variant["dp"], Value::Null | Value::Bool(false));
+                    traits[same].is_dear |= matchers.iter().any(is_dear);
                     places.insert(same);
                 }
                 for i in places {
@@ -385,7 +411,7 @@ fn main() {
             if text.contains('#') { format!("+{}", text.replace('\n', "\\n")) } else { format!("=1\t{}", text.replace('\n', "\\n")) };
         let mut forms: [Vec<String>; LANGUAGES.len()] = Default::default();
         forms[0].push(form);
-        traits.push(Trait { ids, english: text.into(), lower_is_better: false, forms });
+        traits.push(Trait { ids, english: text.into(), forms, ..Trait::default() });
     }
     traits.sort_by(|a, b| a.english.cmp(&b.english).then_with(|| a.ids.cmp(&b.ids)));
 
@@ -435,8 +461,9 @@ fn main() {
 
     let mut out = format!(
         "{HEAD} and of trade.\n\
-         # The numbers on trade and the letters of the groups that have them, - if less is better, the English text. How the\n\
-         # game writes it is in the file of the language: the texts of the first one here come before its first empty line.\n"
+         # The numbers on trade and the letters of the groups that have them, some marks, the English text. The marks: - less is better,\n\
+         # . a part of one counts, ! a passive skill players pay for. How the game writes it is in the file of the language: the texts\n\
+         # of the first one here come before its first empty line.\n"
     );
     for t in &traits {
         let mut tokens: BTreeMap<String, String> = BTreeMap::new();
@@ -444,8 +471,9 @@ fn main() {
             tokens.entry(name).or_default().push(letter);
         }
         let tokens: Vec<String> = tokens.into_iter().map(|(name, letters)| format!("{name}:{letters}")).collect();
-        let less = if t.lower_is_better { "-" } else { "" };
-        writeln!(out, "{}\t{less}\t{}", tokens.join(" "), t.english.replace('\n', "\\n")).unwrap();
+        let marks = [(t.lower_is_better, '-'), (t.counts_parts, '.'), (t.is_dear, '!')];
+        let marks: String = marks.into_iter().filter(|(on, _)| *on).map(|(_, mark)| mark).collect();
+        writeln!(out, "{}\t{marks}\t{}", tokens.join(" "), t.english.replace('\n', "\\n")).unwrap();
     }
     std::fs::write(folder.join("traits.txt"), &out).unwrap();
     let mut size = out.len();

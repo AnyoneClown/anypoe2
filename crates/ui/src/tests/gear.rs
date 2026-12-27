@@ -1,14 +1,29 @@
-//! Rare items: the player chooses what a similar one must have, and then sees what such ones cost.
+//! Rare items: the popup is the price check of Exiled Exchange 2. What such an item usually must have is chosen already, the
+//! player changes that, and only their click searches.
 
 use super::*;
+use item::gear::{Ink, Look, Told};
 use item::testing::BOOTS;
-use pricing::testing::quoted;
+use pricing::testing::{listing, quoted};
+use trade::Presence;
+
+const LIFE: &str = "124 total maximum Life";
+const SPEED: &str = "30% increased Movement Speed";
+const RESISTANCE: &str = "71% total Elemental Resistance";
+const MIN: usize = 0;
+const MAX: usize = 1;
+
+/// Another pair: faster, with one resistance and without Life.
+const OTHER_BOOTS: &str = "Item Class: Boots\nRarity: Rare\nGloom Stride\nWrapped Sandals\n--------\nItem Level: 80\n--------\n{ Prefix Modifier }\n35% increased Movement Speed\n{ Suffix Modifier }\n+40% to Fire Resistance\n{ Suffix Modifier }\n+25 to Dexterity\n";
+
+const BOW: &str = "Item Class: Bows\nRarity: Rare\nOblivion Strike\nRider Bow\n--------\nPhysical Damage: 36-61\nElemental Damage: 27-36 (fire), 9-13 (cold), 5-82 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.20\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Shocking\" (Tier: 4) }\nAdds 5(1-5) to 82(62-89) Lightning Damage\n{ Prefix Modifier \"Scorching\" (Tier: 5) }\nAdds 27(20-30) to 36(31-46) Fire Damage\n{ Prefix Modifier \"Icy\" (Tier: 8) }\nAdds 9(6-9) to 13(10-15) Cold Damage\n";
 
 impl Screen {
     /// The popup of boots, which are on top of three waystones. Nothing was searched for yet.
     fn with_boots() -> Self {
         let mut screen = Self::with_stones(Settings::default());
         screen.press_on(BOOTS);
+        screen.asked();
         screen
     }
 
@@ -21,131 +36,257 @@ impl Screen {
         self.wait();
     }
 
-    /// Four sellers have such boots, and the cheapest of them asks this many Chaos Orbs.
-    fn quote(&mut self, cheapest: f64) {
+    /// Trade has answered with these listings.
+    fn answer(&mut self, listings: Vec<Listing>) {
         let mut state = self.state();
         let (settings, rates) = (state.settings.clone(), state.rates.unwrap());
         let entry = &mut state.entries[0];
         let chosen = entry.custom.clone().unwrap();
-        let listing = |i: usize| Listing {
-            seller: format!("Cobbler {i}"),
-            amount: cheapest * (i + 1) as f64,
-            currency: "chaos".into(),
-            indexed: Some(unix_now() - 7200 * i as i64),
-            instant: true,
-            corrupted: false,
-            values: chosen.iter().map(|(measure, value)| (*measure, value + 100 * i as i32)).collect(),
-            lines: vec!["+38% to Fire Resistance".into(), "20% increased Light Radius".into()],
-        };
-        let (result, conditions) = quoted(&entry.item, &chosen, (0..4).map(listing), &rates, &settings);
+        let (result, conditions) = quoted(&entry.item, &chosen, listings, &rates, &settings);
         entry.set_result(result, conditions, &settings);
         entry.status = Status::Done;
         drop(state);
         self.wait();
     }
 
-    fn chosen(&self) -> Option<Vec<(String, i32)>> {
+    /// Four sellers have such boots, and the first of them asks for six Chaos Orbs.
+    fn quote(&mut self) {
+        let hours = |i: i64| Some(unix_now() - 7200 * i);
+        self.answer(
+            (0..4).map(|i| Listing { indexed: hours(i), ..listing(&format!("Cobbler {i}"), 6.0 * (i + 1) as f64, "chaos") }).collect(),
+        );
+    }
+
+    fn chosen(&self) -> Vec<(String, i32)> {
         let custom = self.state().entries[0].custom.clone();
-        Some(custom?.into_iter().map(|(measure, limit)| (measure.key(), limit)).collect())
+        custom.into_iter().flatten().map(|(measure, limit)| (measure.key(), limit)).collect()
+    }
+
+    /// Searches, and tells what for.
+    fn search(&mut self) -> Vec<(String, i32)> {
+        self.click("Search");
+        assert!(self.state().entries[0].is_queued());
+        self.chosen()
+    }
+
+    /// The field for the least or for the most of a row.
+    #[track_caller]
+    fn field(&self, row: &str, side: usize) -> Pos2 {
+        Pos2::new(self.size.x - 16.0 - [73.0, 24.0][side], self.find(row).y)
+    }
+
+    /// What is written in it.
+    #[track_caller]
+    fn limit(&self, row: &str, side: usize) -> String {
+        let place = self.field(row, side);
+        self.texts.iter().find(|(_, r)| (r.center() - place).length() < 8.0).map(|(text, _)| text.clone()).unwrap_or_default()
+    }
+
+    fn type_in(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.into())]);
+        self.wait();
     }
 }
 
+fn keys(chosen: &[(String, i32)]) -> Vec<&str> {
+    chosen.iter().map(|(key, _)| key.as_str()).collect()
+}
+
 #[test]
-fn nothing_is_searched_for_before_the_player_has_chosen() {
+fn what_matters_is_chosen_and_only_a_click_searches() {
     let mut screen = Screen::with_boots();
-    for text in ["Not searched yet", "What must a similar one have?", "Fortress Sabatons  ·  5 modifiers"] {
+    for text in ["Category: Boots", "Not Corrupted", "Item Level:", "81", "4 of 6, stats", "Armour: 418", RESISTANCE, LIFE, SPEED] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    for text in ["pseudo x 2", "Tier 2", "Something that was added to the game yesterday", "not recognized modifier"] {
         assert!(screen.sees(text), "{text}");
     }
-    // Everything the item has is there, in the words of the game, and how good it is.
-    let numbers = ["Armour: 418", "Item Level: 81", "Quality: 20%", "Boots"];
-    let lines = ["+71% total Elemental Resistance", "30% increased Movement Speed", "+124 to maximum Life", "T3"];
-    for text in numbers.into_iter().chain(lines) {
-        assert!(screen.sees(text), "{text}");
+    // A tenth less will do, but nothing below the lowest roll of the tier.
+    assert_eq!([RESISTANCE, LIFE, SPEED].map(|row| screen.limit(row, MIN)), ["67", "120", "30"]);
+    assert_eq!(screen.limit(LIFE, MAX), "max");
+    assert!(screen.state().entries[0].custom.is_none() && !screen.state().entries[0].is_queued());
+    let chosen = screen.search();
+    assert_eq!(chosen.len(), 4);
+    assert!(chosen.contains(&("pseudo.pseudo_total_life".into(), 12_000)), "{chosen:?}");
+}
+
+#[test]
+fn a_click_on_the_words_chooses_and_moves_nothing() {
+    let mut screen = Screen::with_boots();
+    let before = screen.texts.clone();
+    screen.click(LIFE);
+    assert!(screen.sees("3 of 6, stats"));
+    assert_eq!(screen.moved(&before), Vec::<String>::new());
+    screen.click(SPEED);
+    screen.click(LIFE);
+    assert!(screen.sees("3 of 6, stats"), "another click takes it back");
+    let chosen = screen.search();
+    assert!(keys(&chosen).contains(&"pseudo.pseudo_total_life") && !keys(&chosen).contains(&"pseudo.pseudo_increased_movement_speed"));
+}
+
+#[test]
+fn limits_are_typed_into_the_fields() {
+    let mut screen = Screen::with_boots();
+    screen.click(LIFE);
+    screen.click_at(screen.field(LIFE, MIN));
+    assert!(screen.sees("4 of 6, stats"), "whoever changes a limit wants it");
+    assert_eq!(screen.asked(), ["take the keyboard"]);
+    // All of it is marked, so what is typed takes its place.
+    screen.type_in("110");
+    assert_eq!(screen.limit(LIFE, MIN), "110");
+    // The wheel and the arrows count.
+    screen.key(Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(screen.limit(LIFE, MIN), "111");
+    screen.scroll(screen.field(LIFE, MIN), -50.0);
+    assert_eq!(screen.limit(LIFE, MIN), "110");
+    // An empty one gets what is usual on its side, and a right click empties it.
+    screen.click_at(screen.field(LIFE, MAX));
+    assert_eq!(screen.limit(LIFE, MAX), "134");
+    screen.press_button(screen.field(LIFE, MIN), PointerButton::Secondary);
+    assert_eq!(screen.limit(LIFE, MIN), "min");
+    assert_eq!(screen.asked(), Vec::<String>::new(), "it has the keyboard all the time");
+    // Enter searches, and the game gets the keyboard back.
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(screen.asked()[0], "give the keyboard back");
+    assert!(screen.chosen().contains(&("pseudo.pseudo_total_life far".into(), 13_400)));
+    assert!(!keys(&screen.chosen()).contains(&"pseudo.pseudo_total_life"));
+}
+
+#[test]
+fn a_row_without_numbers_only_has_to_be_there() {
+    let mut screen = Screen::with_boots();
+    screen.press_button(screen.field(SPEED, MIN), PointerButton::Secondary);
+    assert_eq!(screen.limit(SPEED, MIN), "min");
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert!(screen.chosen().contains(&("pseudo.pseudo_increased_movement_speed any".into(), 100)), "{:?}", screen.chosen());
+}
+
+/// Letters that belong to the game must not end in a field.
+#[test]
+fn only_numbers_can_be_typed() {
+    let mut screen = Screen::with_boots();
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("1a0.5b");
+    assert_eq!(screen.limit(LIFE, MIN), "10.5");
+    screen.key(Key::Escape, Modifiers::NONE);
+    assert!(!screen.sees(LIFE), "Esc closes the popup from there too");
+    assert_eq!(screen.asked().iter().filter(|call| *call == "give the keyboard back").count(), 1);
+}
+
+#[test]
+fn chips_ask_for_what_every_item_has() {
+    let mut screen = Screen::with_boots();
+    screen.click("Item Level:");
+    let level = screen.find("81");
+    screen.click_at(level);
+    screen.type_in("79");
+    screen.click("Category: Boots");
+    assert!(screen.sees("Fortress Sabatons") && !screen.sees("Category: Boots"));
+    screen.click("Not Corrupted");
+    assert!(screen.sees("Corrupted") && !screen.sees("Not Corrupted"));
+    let chosen = screen.search();
+    for (key, value) in [("ilvl", 7_900), ("exact_type", 100), ("other_corruption", 100)] {
+        assert!(chosen.contains(&(key.into(), value)), "{key}: {chosen:?}");
     }
-    assert!(!screen.sees("Choose none"), "nothing is chosen yet");
-    screen.click("Search");
-    assert_eq!((screen.chosen(), screen.state().entries[0].is_queued()), (None, false));
-    screen.click("Something that was added to the game yesterday");
-    assert!(screen.sees("not on trade"));
-    screen.click("Search");
-    assert_eq!(screen.chosen(), None, "trade cannot be asked for that");
 }
 
 #[test]
-fn a_click_chooses_what_is_searched_for() {
+fn what_hardly_matters_is_hidden_until_somebody_asks() {
     let mut screen = Screen::with_boots();
-    screen.click("+124 to maximum Life");
-    screen.click("30% increased Movement Speed");
-    screen.click("+71% total Elemental Resistance");
-    // A tenth less is good enough, as the settings say.
-    assert!(screen.sees("≥ 112") && screen.sees("≥ 27%") && screen.sees("≥ 64%"));
-    let limit = screen.find("≥ 27%");
-    screen.click_at(limit + vec2(39.0, 0.0));
-    assert!(screen.sees("≥ 28%"), "the plus asks for more");
-    screen.click_at(screen.find("≥ 112") - vec2(39.0, 0.0));
-    assert!(screen.sees("≥ 110"), "and the minus for less, in round steps");
-    screen.click("+71% total Elemental Resistance");
-    assert!(!screen.sees("≥ 64%"), "another click takes it back");
-    // What every item has is in chips, with the signs at both ends. A click moves none of them.
-    let quality = screen.find("Quality: 20%");
-    screen.click("Item Level: 81");
-    screen.click_at(screen.find("Item Level ≥ 81") - vec2(54.0, 0.0));
-    assert!(screen.sees("Item Level ≥ 80"), "it begins with its own level, and every one counts");
-    assert_eq!(screen.find("Quality: 20%"), quality);
-    screen.click("Item Level ≥ 80");
-    assert!(screen.sees("Item Level: 81"));
-    screen.click("Search");
-    let wanted = [("explicit.stat_3299347043", 11_000), ("explicit.stat_2250533757", 2_800)];
-    let mut chosen = screen.chosen().unwrap();
-    chosen.sort_by_key(|(_, limit)| -limit);
-    assert_eq!(chosen, wanted.map(|(key, limit)| (key.to_string(), limit)));
-    assert!(screen.state().entries[0].is_queued());
-    // Nothing moves when the answer is there.
-    let before = screen.texts.clone();
-    screen.quote(6.0);
-    assert!(screen.sees("4 listed"));
-    assert_eq!(screen.moved(&before), Vec::<String>::new());
+    assert!(!screen.sees("38% total to Fire Resistance"));
+    screen.click("Hidden");
+    assert!(screen.sees("38% total to Fire Resistance") && !screen.sees(LIFE), "{:?}", screen.texts);
+    screen.click("38% total to Fire Resistance");
+    assert!(screen.sees("5 of 6, stats"), "it counts although it is hidden again");
+    screen.click("Hidden");
+    assert!(screen.sees(LIFE));
+    assert!(keys(&screen.search()).contains(&"pseudo.pseudo_total_fire_resistance"));
 }
 
 #[test]
-fn a_click_moves_nothing_and_never_loses_a_limit() {
+fn the_modifiers_of_a_row_are_seen_when_somebody_asks() {
     let mut screen = Screen::with_boots();
-    let before = screen.texts.clone();
-    screen.click("+124 to maximum Life");
-    assert_eq!(screen.moved(&before), Vec::<String>::new());
-    screen.click_at(screen.find("≥ 112") - vec2(39.0, 0.0));
-    // Whoever misses the sign clicks on the number.
-    screen.click("≥ 110");
-    assert!(screen.sees("≥ 110"));
-    screen.click("+124 to maximum Life");
-    assert!(!screen.sees("≥ 110"));
+    let title = "Prefix \"Fecund\" (Tier: 3)";
+    screen.hover(screen.find(LIFE));
+    assert!(!screen.sees(title));
+    screen.click("Mods");
+    screen.hover(screen.find(LIFE));
+    assert!(screen.sees(title) && screen.sees("+124 to maximum Life"), "{:?}", screen.texts);
+    screen.hover(screen.find("Search"));
+    assert!(!screen.sees(title));
+}
+
+#[test]
+fn the_rows_fold_up_and_make_room() {
+    let mut screen = Screen::with_boots();
+    let before = screen.find("Search");
+    screen.click("Collapse");
+    assert!(!screen.sees(LIFE) && screen.sees("4 of 6, stats") && screen.find("Search").y < before.y);
+    screen.click("4 of 6, stats");
+    assert!(screen.sees(LIFE));
+    assert_eq!(screen.find("Search"), before);
+    // The next item begins with all of them.
+    screen.click("Collapse");
+    screen.press_on(OTHER_BOOTS);
+    assert!(screen.sees("35% increased Movement Speed"));
+}
+
+#[test]
+fn a_good_base_is_searched_for_as_a_base() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on(&BOOTS.replace("Quality: +20% (augmented)\n", ""));
+    let boots = screen.find("Pseudo");
+    screen.click("Base item");
+    assert!(screen.sees("Fortress Sabatons") && !screen.sees("Category: Boots"));
+    assert!(screen.sees("38% to Fire Resistance") && !screen.sees(RESISTANCE));
+    assert!(keys(&screen.search()).contains(&"base_item"));
+    // The first one is as it was.
+    screen.click_at(boots);
+    assert!(screen.sees("Category: Boots") && screen.sees("4 of 6, stats"));
+    assert!(!keys(&screen.search()).contains(&"base_item"));
+}
+
+#[test]
+fn one_kind_of_damage_is_searched_for_alone() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on(BOW);
+    let all = "Elemental DPS: 103";
+    assert!(screen.sees(all), "{:?}", screen.texts);
+    screen.click("Lightning");
+    assert!(screen.sees("Elemental DPS: 52") && !screen.sees(all), "{:?}", screen.texts);
+    assert!(keys(&screen.search()).contains(&"edps_lightning"));
+    screen.click("Any");
+    assert!(screen.sees(all));
+    // However much of it: it only matters that there is nothing of the others.
+    screen.press_button(screen.find("Cold"), PointerButton::Secondary);
+    assert_eq!(screen.search().iter().filter(|(key, _)| key.starts_with("edps_")).collect::<Vec<_>>(), [&("edps_cold any".into(), 100)]);
 }
 
 /// To choose is work, and the player may look at something else in between.
 #[test]
 fn a_choice_waits_while_another_item_is_looked_at() {
     let mut screen = Screen::with_boots();
-    screen.click("+124 to maximum Life");
-    screen.click("30% increased Movement Speed");
-    screen.click_at(screen.find("≥ 27%") + vec2(39.0, 0.0));
+    screen.click(SPEED);
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("99");
     screen.key(Key::Escape, Modifiers::NONE);
     screen.click("Second Stone");
-    assert!(!screen.sees("≥ 28%"));
     screen.click("Doom Track");
-    assert!(screen.sees("≥ 28%") && screen.sees("≥ 112"));
-    // The usual limits follow the settings, and the one that was moved does not.
-    let settings = Settings { similarity: 80, ..screen.state().settings.clone() };
+    assert!(screen.sees("3 of 6, stats"));
+    assert_eq!(screen.limit(LIFE, MIN), "99");
+    // The usual limits follow the settings, and the one that was typed does not.
+    let settings = Settings { similarity: 100, ..screen.state().settings.clone() };
     screen.state().apply_settings(settings);
     screen.wait();
-    assert!(screen.sees("≥ 28%") && screen.sees("≥ 99"));
+    assert_eq!([LIFE, RESISTANCE].map(|row| screen.limit(row, MIN)), ["99", "71"]);
 }
 
 #[test]
-fn a_pasted_rare_item_asks_what_matters() {
+fn a_pasted_rare_item_opens_its_popup() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.on_the_clipboard(OTHER_BOOTS);
     screen.click("Paste");
-    assert!(screen.sees("What must a similar one have?") && screen.sees("35% increased Movement Speed"));
+    assert!(screen.sees("Category: Boots") && screen.sees("35% increased Movement Speed"));
 }
 
 /// It takes the whole panel, and what was there before comes back.
@@ -155,15 +296,15 @@ fn the_popup_leaves_everything_as_it_was() {
     screen.click("Maps");
     let before = screen.texts.clone();
     screen.press_on(BOOTS);
-    assert!(screen.sees("What must a similar one have?") && !screen.sees("Prices") && !screen.sees("Shop"));
+    assert!(screen.sees(LIFE) && !screen.sees("Prices") && !screen.sees("Shop"));
     screen.key(Key::Escape, Modifiers::NONE);
     assert_eq!(screen.texts.len(), before.len());
-    assert!(!screen.asked.0.lock().unwrap().contains(&"minimize".to_string()));
+    assert!(!screen.asked().contains(&"minimize".to_string()));
     // Its row opens it again, and the details stay with the waystone they were about.
     screen.click("Prices");
-    assert!(screen.sees("Not searched") && !screen.sees("What must a similar one have?") && screen.shows_details());
+    assert!(screen.sees("Not searched") && !screen.sees(LIFE) && screen.shows_details());
     screen.click("Doom Track");
-    assert!(screen.sees("What must a similar one have?") && screen.state().settings.details_open);
+    assert!(screen.sees(LIFE) && screen.state().settings.details_open);
     screen.key(Key::Escape, Modifiers::NONE);
     let before = screen.texts.clone();
     let id = screen.state().entries[0].id;
@@ -176,7 +317,7 @@ fn the_popup_leaves_everything_as_it_was() {
     // Without the item there is nothing to show.
     screen.state().clear();
     screen.wait();
-    assert!(!screen.sees("What must a similar one have?") && screen.sees("Nothing to price yet"));
+    assert!(!screen.sees(LIFE) && screen.sees("Nothing to price yet"));
 }
 
 /// The player has hidden the panel, and one item does not bring it back for good.
@@ -193,164 +334,372 @@ fn a_hidden_panel_hides_again_with_the_popup() {
     press(&mut screen, BOOTS, true);
     // The panel is there only because of the first one.
     press(&mut screen, OTHER_BOOTS, false);
-    assert!(screen.sees("Gloom Stride"));
+    assert!(screen.sees("35% increased Movement Speed"));
     screen.key(Key::Escape, Modifiers::NONE);
-    assert_eq!(screen.asked.0.lock().unwrap().iter().filter(|call| *call == "minimize").count(), 1);
+    assert_eq!(screen.asked().iter().filter(|call| *call == "minimize").count(), 1);
 }
 
 #[test]
 fn a_row_tells_what_a_rare_item_is() {
     let mut screen = Screen::with_boots();
     screen.key(Key::Escape, Modifiers::NONE);
-    let row = |screen: &Screen, part: &str| screen.texts.iter().any(|(text, _)| text == part);
     let corrupted = OTHER_BOOTS.replace("--------\nItem Level", "--------\nCorrupted\n--------\nItem Level");
     let normal = "Item Class: Helmets\nRarity: Normal\nDivine Crown\n--------\nArmour: 174\n--------\nItem Level: 81\n";
     assert!(screen.state().add(&corrupted) && screen.state().add(normal));
     screen.wait();
     let mods = "35% increased Movement Speed  ·  +40% to Fire Resistance  ·  +25 to Dexterity";
-    assert!(row(&screen, &format!("Wrapped Sandals  ·  Corrupted  ·  {mods}")), "{:?}", screen.texts);
-    assert!(row(&screen, "No modifiers"), "its type is its name");
+    assert!(screen.sees(&format!("Wrapped Sandals  ·  Corrupted  ·  {mods}")), "{:?}", screen.texts);
+    assert!(screen.sees("No modifiers"), "its type is its name");
 }
 
 #[test]
 fn what_the_sellers_ask_is_told_and_no_price_suggested() {
     let mut screen = Screen::with_boots();
-    screen.click("+124 to maximum Life");
-    screen.click("Search");
-    screen.quote(6.0);
-    for text in ["from", "6", "4 listed", "Listed", "Life", "112"] {
-        assert!(screen.sees(text), "{text}");
+    screen.search();
+    assert!(screen.sees("Matched: ...") && !screen.sees("Search"));
+    screen.quote();
+    for text in ["Matched: 4", "Instant", "Trade", "Price", "iLvl", "Listed", "6 chaos (60 ex)", "2 hr. ago"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
     }
-    for text in ["Rough guess", "Approximate", "Reliable", "No price", "Note"] {
+    for text in ["Rough guess", "Approximate", "Reliable", "No price", "Search"] {
         assert!(!screen.sees(text), "{text}");
     }
-    assert!(screen.texts.iter().any(|(text, _)| text.contains("the first 4 ask 6 – 24 chaos")));
-    // The other modifiers of a listing tell what the money is for.
-    let row = screen.texts.iter().find(|(text, _)| text == "2 h ago").unwrap().1.center();
-    screen.hover(row);
-    assert!(screen.sees("Cobbler 1") && screen.sees("20% increased Light Radius"));
     // It says nothing about the worth of the boots, so it is not added up.
     assert_eq!(screen.state().total().0, 1);
 }
 
 #[test]
-fn a_choice_is_changed_after_a_search() {
+fn another_choice_hides_the_answer_and_the_same_one_brings_it_back() {
     let mut screen = Screen::with_boots();
-    screen.click("+124 to maximum Life");
-    screen.click("Search");
-    screen.quote(6.0);
-    screen.click("Search");
-    assert!(!screen.state().entries[0].is_queued(), "it was searched for just now");
-    // What was chosen is still there, together with the prices.
-    screen.click("30% increased Movement Speed");
-    assert!(screen.sees("Reset") && screen.sees("≥ 27%") && screen.sees("≥ 112"));
-    screen.click("Reset");
-    assert!(!screen.sees("Reset") && !screen.sees("≥ 27%"));
-    screen.click("+124 to maximum Life");
-    screen.click("Search");
-    assert_eq!(screen.chosen().unwrap().len(), 1, "without anything there is nothing to search for");
-    screen.click("+38% to Fire Resistance");
-    screen.click("Search");
-    assert_eq!(screen.chosen(), Some(vec![("explicit.stat_3372524247".into(), 3_400)]));
-    // The older answer stays until the new one comes.
-    assert!(screen.sees("6") && screen.sees("4 listed"));
+    screen.search();
+    screen.quote();
+    screen.click(SPEED);
+    assert!(!screen.sees("Matched: 4") && screen.sees("Search"));
+    screen.click(SPEED);
+    assert!(screen.sees("Matched: 4") && !screen.sees("Search"));
+    screen.click(SPEED);
+    assert_eq!(screen.search().len(), 3);
+    // The older answer says nothing about this.
+    assert!(screen.sees("Matched: ...") && !screen.sees("6 chaos (60 ex)"));
+}
+
+#[test]
+fn other_terms_are_searched_for_at_once() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    screen.quote();
+    screen.click("Instant");
+    screen.click("1 Day Ago");
+    assert!(screen.state().entries[0].is_queued());
+    assert!(keys(&screen.chosen()).contains(&"listed_1day"));
+    screen.quote();
+    screen.click("Instant");
+    screen.click("Ex/Div Orbs");
+    let chosen = screen.chosen();
+    assert!(keys(&chosen).contains(&"listed_1day") && keys(&chosen).contains(&"price_exalted_divine"));
+    // The next one of the same type is looked at in the same currency, and at first with the usual terms otherwise.
+    screen.quote();
+    screen.press_on(&BOOTS.replace("Doom Track", "Dire Span"));
+    let chosen = screen.search();
+    assert!(!keys(&chosen).contains(&"listed_1day") && keys(&chosen).contains(&"price_exalted_divine"), "{chosen:?}");
+    screen.press_on(OTHER_BOOTS);
+    assert!(!keys(&screen.search()).contains(&"price_exalted_divine"));
+}
+
+#[test]
+fn a_listing_shows_its_item_and_what_is_special_about_it() {
+    let mut screen = Screen::with_stones(Settings { account: "Me#1234".into(), ..Settings::default() });
+    screen.press_on(BOOTS);
+    screen.search();
+    let told = |text: &str| Told { text: text.into(), tier: "P1".into(), ink: Ink::Plain };
+    let look = Look {
+        names: vec!["Gloom Stride".into(), "Wrapped Sandals".into()],
+        rarity: "Rare".into(),
+        sections: vec![vec![told("20% increased Light Radius")]],
+    };
+    let first = Listing {
+        look: Some(Box::new(look)),
+        in_demand: true,
+        instant: false,
+        presence: Presence::Online,
+        ..listing("Ann#1", 5.0, "divine")
+    };
+    screen.answer(vec![first, listing("Me#1234", 6.0, "divine"), listing("Bob#2", 1.0, "perfect-chaos-orb")]);
+    for text in ["5 divine", "in demand", "You", "1 P. chaos"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    screen.hover(screen.find("5 divine"));
+    for text in ["Gloom Stride", "5 divine  ·  Ann#1  ·  in person, online"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("20% increased Light Radius")));
+}
+
+#[test]
+fn unusual_currencies_can_be_left_out() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    screen.answer((0..18).map(|i| listing(&format!("Seller {i}"), 40.0, "transmute")).collect());
+    assert!(screen.sees("Mostly non-standard currency"));
+    screen.click("Filter by Exalt/Divine");
+    assert!(screen.state().entries[0].is_queued());
+    assert!(keys(&screen.chosen()).contains(&"price_exalted_divine"));
 }
 
 #[test]
 fn nothing_similar_is_said_in_so_many_words() {
     let mut screen = Screen::with_boots();
-    screen.click("+124 to maximum Life");
-    screen.click("Search");
-    let answer = |screen: &mut Screen, offers: Vec<Listing>| {
-        let mut state = screen.state();
-        let (settings, rates) = (Settings { account: "Me#1234".into(), ..state.settings.clone() }, state.rates.unwrap());
-        let entry = &mut state.entries[0];
-        let (result, conditions) = quoted(&entry.item, &entry.custom.clone().unwrap(), offers, &rates, &settings);
-        entry.set_result(result, conditions, &settings);
-        entry.status = Status::Done;
-        drop(state);
-        screen.wait();
-    };
-    answer(&mut screen, Vec::new());
-    assert!(screen.sees("No similar listings"));
-    let hint = "is selling anything with all of that right now. Choose less or lower a limit above, and search again.";
-    assert!(screen.sees(&format!("Nobody {hint}")));
-    // Trade has found one, but it is what the player sells.
-    let own = pricing::testing::listing("Me#1234", 5.0, "chaos");
-    answer(&mut screen, vec![own.clone()]);
-    assert!(screen.sees("1 listed") && screen.sees(&format!("Nobody else {hint}")));
-    // A single price is no range.
-    answer(&mut screen, vec![Listing { seller: "Ann".into(), ..own }]);
-    assert!(screen.sees("1 listed") && !screen.texts.iter().any(|(text, _)| text.contains("the first")));
+    screen.search();
+    screen.answer(Vec::new());
+    assert!(screen.sees("Matched: 0") && screen.texts.iter().any(|(text, _)| text.starts_with("Nobody sells anything")));
 }
 
 #[test]
-fn the_values_of_the_listings_fit_into_their_columns() {
-    use crate::format::{code, narrow};
-    assert_eq!([150_800, 33_317, 3_642, 653, 133, -1_250].map(narrow), ["1508", "333", "36.4", "6.53", "1.33", "-12.5"]);
-    let head = |line: &str| {
-        let text = format!("Item Class: Gloves\nRarity: Rare\nX\nY\n--------\n{{ Prefix Modifier }}\n{line}\n");
-        let own = item::parse(&text).unwrap().gear().unwrap().own.iter().rev().find_map(|own| own.what).unwrap();
-        code(own)
-    };
-    let lines =
-        ["+150 to Accuracy Rating", "+61 to Armour", "62% increased Armour", "Adds 11 to 23 Fire damage to Attacks", "+30 to Spirit"];
-    assert_eq!(lines.map(head), ["Acc.", "+AR", "%AR", "Fire d.", "Spirit"]);
-}
-
-/// Another pair: faster, with one resistance and without Life.
-const OTHER_BOOTS: &str = "Item Class: Boots\nRarity: Rare\nGloom Stride\nWrapped Sandals\n--------\nItem Level: 80\n--------\n{ Prefix Modifier }\n35% increased Movement Speed\n{ Suffix Modifier }\n+40% to Fire Resistance\n{ Suffix Modifier }\n+25 to Dexterity\n";
-
-#[test]
-fn the_next_one_of_the_class_has_the_same_lines_chosen() {
+fn a_failed_search_is_repeated_or_opened_in_the_browser() {
     let mut screen = Screen::with_boots();
-    for text in ["+124 to maximum Life", "30% increased Movement Speed", "+71% total Elemental Resistance"] {
-        screen.click(text);
-    }
-    screen.click("Search");
-    screen.press_on(OTHER_BOOTS);
-    // The limits are its own, and it is still the player who begins the search.
-    assert!(screen.sees("≥ 32%") && screen.sees("≥ 36%") && !screen.sees("≥ 23"));
-    assert!(screen.state().entries[0].needs_choice());
-    screen.click("Search");
-    let chosen = [("pseudo.pseudo_total_elemental_resistance", 3_600), ("explicit.stat_2250533757", 3_200)];
-    assert_eq!(screen.chosen(), Some(chosen.map(|(key, limit)| (key.to_string(), limit)).to_vec()));
-
-    // These had no Life, so it is still wanted on the next ones, and a ring has nothing to do with it.
-    screen.press_on(&BOOTS.replace("Doom Track", "Dire Span"));
-    assert!(screen.sees("≥ 112") && screen.sees("≥ 27%") && screen.sees("≥ 64%"));
-    screen.press_on(&OTHER_BOOTS.replace("Item Class: Boots", "Item Class: Rings"));
-    assert!(!screen.sees("≥ 32%"));
-}
-
-#[test]
-fn what_was_chosen_from_the_beginning_can_be_taken_back() {
-    let mut screen = Screen::with_boots();
-    screen.click("30% increased Movement Speed");
-    screen.click("Search");
-    screen.press_on(OTHER_BOOTS);
-    screen.click("Choose none");
-    assert!(!screen.sees("≥ 32%"));
+    screen.search();
+    screen.state().entries[0].status = Status::Failed("no connection (timeout: global)".into());
     screen.wait();
-    screen.click("Search");
-    assert_eq!(screen.chosen(), None, "it does not come back by itself");
-    screen.click("+25 to Dexterity");
-    screen.click("Search");
-    // From now on the speed is not wanted any more.
+    assert!(screen.sees("Trade site request failed") && screen.sees("Error: No connection (timeout: global)"), "{:?}", screen.texts);
+    screen.asked();
+    screen.click("Browser");
+    assert!(screen.asked()[0].starts_with("open https://www.pathofexile.com/trade2/search/poe2/"));
+    let chosen = screen.chosen();
+    screen.click("Retry");
+    assert!(screen.state().entries[0].is_queued());
+    assert_eq!(screen.chosen(), chosen);
+}
+
+#[test]
+fn other_sites_know_more_about_an_item() {
+    let mut screen = Screen::with_boots();
+    screen.click("wiki");
+    screen.click("poedb");
+    screen.click("Trade");
+    let asked = screen.asked();
+    assert_eq!(asked[..2], ["open https://www.poe2wiki.net/wiki/Fortress_Sabatons", "open https://poe2db.tw/us/Fortress_Sabatons"]);
+    assert!(asked[2].starts_with("open https://www.pathofexile.com/trade2/search/poe2/"));
+    assert!(screen.state().entries[0].custom.is_none(), "that is no search of this program");
+}
+
+#[test]
+fn the_next_one_of_the_class_has_the_same_rows_chosen() {
+    let mut screen = Screen::with_boots();
+    screen.click(SPEED);
+    screen.search();
+    screen.press_on(OTHER_BOOTS);
+    let (speed, dexterity) = ("35% increased Movement Speed", "25 total to Dexterity");
+    let chosen = screen.search();
+    assert!(!keys(&chosen).contains(&"pseudo.pseudo_increased_movement_speed"), "{chosen:?}");
+    // What was not usual is wanted from now on, and what was not wanted is again.
+    screen.click(speed);
+    screen.click(dexterity);
+    screen.search();
     screen.press_on(&OTHER_BOOTS.replace("Gloom Stride", "Dread Pace"));
-    assert!(screen.sees("≥ 23") && !screen.sees("≥ 32%"));
+    let chosen = screen.search();
+    for key in ["pseudo.pseudo_increased_movement_speed", "pseudo.pseudo_total_dexterity"] {
+        assert!(keys(&chosen).contains(&key), "{key}: {chosen:?}");
+    }
+    // A ring has nothing to do with it.
+    screen.press_on(&OTHER_BOOTS.replace("Item Class: Boots", "Item Class: Rings"));
+    assert!(!keys(&screen.search()).contains(&"pseudo.pseudo_total_dexterity"));
 }
 
 /// The page works on a copy of the settings, and the choice was made in the meantime or before.
 #[test]
 fn saving_the_settings_forgets_no_choice() {
     let mut screen = Screen::with_boots();
-    screen.click("30% increased Movement Speed");
-    screen.click("Search");
+    screen.click(SPEED);
+    screen.search();
     let before = screen.state().settings.choices.clone();
     assert_eq!(before["armour.boots"].len(), 1);
     screen.key(Key::Escape, Modifiers::NONE);
     screen.open_settings("Pricing");
     screen.click("Save");
     assert_eq!(screen.state().settings.choices, before);
+}
+
+#[test]
+fn everything_the_item_has_is_seen_at_once() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.size.y = 820.0;
+    screen.press_on(BOW);
+    let last = screen.find("Critical Hit Chance: 5%").y;
+    let fold = screen.find("Collapse").y;
+    assert!((20.0..60.0).contains(&(fold - last)), "the button stands right below the last row: {last} and {fold}");
+    // In a low window the rows are scrolled, and the way to search stays.
+    screen.size.y = 420.0;
+    screen.wait();
+    assert!(screen.sees("Search") && screen.sees("wiki") && !screen.sees("Critical Hit Chance: 5%"));
+    screen.scroll(screen.find("Total DPS: 173"), -400.0);
+    assert!(screen.sees("Critical Hit Chance: 5%"));
+}
+
+/// The panel gets the keyboard only when it asks for it, so nothing may depend on having it before.
+#[test]
+fn a_field_works_while_the_game_is_in_front() {
+    let mut screen = Screen::with_boots();
+    screen.has_keyboard = Some(false);
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("110");
+    assert_eq!((screen.limit(LIFE, MIN).as_str(), screen.asked()), ("110", vec!["take the keyboard".to_string()]));
+    screen.click_at(screen.field(LIFE, MAX));
+    assert_eq!(screen.asked(), Vec::<String>::new(), "another field goes on with it");
+    // A click into the game ends it, and one into the field begins it again.
+    screen.has_keyboard = Some(false);
+    screen.wait();
+    assert_eq!(screen.asked(), ["give the keyboard back"]);
+    screen.type_in("5");
+    assert_eq!(screen.limit(LIFE, MAX), "134");
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("99");
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert!(screen.chosen().contains(&("pseudo.pseudo_total_life".into(), 9_900)));
+}
+
+#[test]
+fn an_emptied_chip_is_switched_off() {
+    let level = |screen: &Screen| screen.chosen().iter().filter(|(key, _)| key.starts_with("ilvl")).count();
+    let mut screen = Screen::with_boots();
+    screen.has_keyboard = Some(false);
+    screen.press_button(screen.find("81"), PointerButton::Secondary);
+    assert!(!screen.sees("81"));
+    // Esc is a hotkey while the game is in front.
+    screen.state().close_popup();
+    screen.wait();
+    let id = screen.state().entries[0].id;
+    screen.state().open_popup(id, false);
+    screen.wait();
+    assert!(screen.sees("81"));
+    screen.search();
+    assert_eq!(level(&screen), 0);
+}
+
+#[test]
+fn a_letter_does_not_empty_a_field() {
+    let mut screen = Screen::with_boots();
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("q");
+    assert_eq!(screen.limit(LIFE, MIN), "120");
+}
+
+#[test]
+fn tab_goes_from_field_to_field() {
+    let mut screen = Screen::with_boots();
+    screen.click_at(screen.field(RESISTANCE, MIN));
+    for number in ["81", "82", "83"] {
+        screen.key(Key::Tab, Modifiers::NONE);
+        screen.type_in(number);
+    }
+    assert_eq!([screen.limit(RESISTANCE, MAX), screen.limit(LIFE, MIN), screen.limit(LIFE, MAX)], ["81", "82", "83"]);
+    assert_eq!(screen.asked(), ["take the keyboard"]);
+}
+
+#[test]
+fn a_search_changes_no_choice() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on(&BOOTS.replace("Quality: +20% (augmented)\n", ""));
+    let usual = screen.find("Pseudo");
+    screen.click(SPEED);
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("99");
+    screen.click("Base item");
+    screen.search();
+    screen.quote();
+    // The other tab is as it was, and so are the numbers of a row that is switched off.
+    screen.click_at(usual);
+    assert!(screen.sees("3 of 6, stats"));
+    screen.click(LIFE);
+    screen.search();
+    screen.quote();
+    screen.click(LIFE);
+    assert_eq!(screen.limit(LIFE, MIN), "99");
+}
+
+#[test]
+fn a_new_answer_begins_with_the_cheapest() {
+    let mut screen = Screen::with_boots();
+    let offers = |currency: &str| (1..=40).map(|i| listing(&format!("{currency} {i}"), i as f64, currency)).collect::<Vec<_>>();
+    screen.search();
+    screen.answer(offers("exalted"));
+    screen.scroll(screen.find("5 exalted"), -2_000.0);
+    assert!(!screen.sees("1 exalted"));
+    screen.click(SPEED);
+    screen.search();
+    screen.answer(offers("divine"));
+    assert!(screen.sees("1 divine"));
+}
+
+/// The first answer may take the place of some rows, but a click on one of them moves nothing.
+#[test]
+fn a_click_moves_nothing_in_a_low_window_either() {
+    let mut screen = Screen::with_boots();
+    screen.size.y = 480.0;
+    screen.wait();
+    screen.search();
+    screen.quote();
+    screen.scroll(screen.find(RESISTANCE), -2_000.0);
+    let before = screen.texts.clone();
+    screen.click(SPEED);
+    assert_eq!(screen.moved(&before), Vec::<String>::new());
+}
+
+#[test]
+fn the_way_to_search_is_there_in_the_lowest_window() {
+    for height in [540.0, 480.0, 420.0, 360.0, 333.0] {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.size.y = height;
+        screen.press_on(BOW);
+        screen.asked();
+        screen.search();
+        assert!(screen.asked().iter().all(|call| !call.starts_with("open")), "{height}");
+        screen.quote();
+        let bottom = screen.texts.iter().filter(|(text, _)| text.ends_with("ex)")).map(|(_, place)| place.bottom()).fold(0.0, f32::max);
+        let links = screen.texts.iter().find(|(text, _)| text == "wiki").map_or(height, |(_, place)| place.top());
+        assert!(bottom <= links, "{height}: the listings end at {bottom}, and the links begin at {links}");
+    }
+}
+
+#[test]
+fn whatever_was_folded_can_be_unfolded() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on("Item Class: Rings\nRarity: Rare\nX\nIron Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier }\nSomething that was added to the game yesterday\n--------\nCorrupted\n");
+    let unknown = "Something that was added to the game yesterday";
+    assert!(screen.sees(unknown));
+    screen.click("Collapse");
+    assert!(!screen.sees(unknown));
+    screen.click("Stats ignored");
+    assert!(screen.sees(unknown));
+}
+
+#[test]
+fn prices_are_told_as_the_sellers_wrote_them() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    let offers = [
+        (1.25, "divine"),
+        (0.04, "divine"),
+        (3.0, "greater-orb-of-transmutation"),
+        (3.0, "perfect-orb-of-augmentation"),
+        (2.0, "greater-essence-of-ice"),
+    ];
+    let mut offers: Vec<Listing> = offers.map(|(amount, currency)| listing(&format!("{amount} {currency}"), amount, currency)).to_vec();
+    offers[0].of_tab = true;
+    screen.answer(offers);
+    for text in ["1.25 divine", "0.04 divine", "?"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    for start in ["3 G. transmute", "3 P. aug", "2 greater-essence-of-ice"] {
+        assert!(screen.texts.iter().any(|(text, _)| text.starts_with(start)), "{start}: {:?}", screen.texts);
+    }
+    assert_eq!(screen.texts.iter().filter(|(text, _)| text == "?").count(), 1);
+}
+
+#[test]
+fn a_cannon_is_searched_for_by_its_type() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on("Item Class: Crossbows\nRarity: Rare\nX\nTrarthan Cannon\n--------\nPhysical Damage: 95-219\nAttacks per Second: 1.40\n--------\nItem Level: 60\n");
+    screen.click("Trarthan Cannon");
+    assert!(!screen.sees("Category: Crossbow"));
+    assert!(keys(&screen.search()).contains(&"exact_type"));
 }

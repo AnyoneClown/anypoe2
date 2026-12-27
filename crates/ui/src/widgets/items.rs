@@ -6,7 +6,7 @@ use crate::format;
 use crate::orbs::{self, orb, tablet};
 use crate::theme::{confidence_color, regular, semibold, tablet_color, theme};
 use eframe::egui::{pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
-use item::{Gear, Good, Tablet};
+use item::{Gear, Item, Tablet};
 use pricing::Confidence;
 use trade::currency_names;
 
@@ -39,12 +39,12 @@ pub(crate) fn tablet_tile(painter: &Painter, rect: Rect, item: &Tablet) {
     tablet(painter, rect.center(), rect.width() - 4.0, name, base, 1.0);
 }
 
-/// The picture of what is exchanged, on a tile like that of a tablet.
-pub(crate) fn good_tile(painter: &Painter, rect: Rect, good: &Good) {
+/// The picture of something whose name says everything, on a tile like that of a tablet.
+pub(crate) fn good_tile(painter: &Painter, rect: Rect, item: &Item) {
     let t = theme();
     painter.rect_filled(rect, ROUND, t.inset);
     painter.rect_stroke(rect, ROUND, stroke(1.0, t.line), StrokeKind::Inside);
-    orbs::good(painter, rect.center(), rect.width() - 8.0, good.what().trade);
+    orbs::good(painter, rect.center(), rect.width() - 8.0, item.picture().unwrap_or(&item.name));
 }
 
 /// The picture of a rare item, or a word for its class until it is there.

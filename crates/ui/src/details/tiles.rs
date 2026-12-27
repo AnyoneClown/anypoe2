@@ -132,6 +132,7 @@ impl Tile<'_> {
                     lines.map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n")
                 }
                 _ if measure == Measure::Uses => format!("This tablet can be used for {}", plural(own.max(0) as usize, "more map")),
+                Measure::Points => format!("{}: {own}", measure.label()),
                 _ => format!("{}: this {noun} has {own}%", measure.label()),
             };
             note(ui, name, t.text);

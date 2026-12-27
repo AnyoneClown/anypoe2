@@ -1,7 +1,7 @@
 //! Reads the listings trade has found.
 
-use super::{items, Listing};
-use item::{listed, listed_lines};
+use super::{items, Listing, Presence};
+use item::{listed, look_of};
 use serde_json::Value;
 
 pub fn parse_listings(json: &Value) -> Vec<Listing> {
@@ -18,10 +18,29 @@ pub fn parse_listings(json: &Value) -> Vec<Listing> {
                 instant: !listing["fee"].is_null(),
                 corrupted: item["corrupted"] == true,
                 values: listed(item),
-                lines: listed_lines(item),
+                look: look_of(item).map(Box::new),
+                presence: presence(&listing["account"]["online"]),
+                in_demand: listing["in_demand"] == true,
+                of_tab: item["note"].is_null(),
+                gem_sockets: gem_sockets(item),
             })
         })
         .collect()
+}
+
+/// Of a granted skill trade tells them with the gem in the item.
+fn gem_sockets(item: &Value) -> u8 {
+    let count = |item: &Value| item["gemSockets"].as_array().map(Vec::len).filter(|count| *count > 0);
+    let inside = || items(&item["socketedItems"]).filter_map(count).min();
+    count(item).or_else(inside).unwrap_or(0) as u8
+}
+
+fn presence(online: &Value) -> Presence {
+    match online {
+        Value::Null => Presence::Offline,
+        online if online["status"] == "afk" => Presence::Away,
+        _ => Presence::Online,
+    }
 }
 
 /// `2026-12-22T01:10:29Z` → Unix time.

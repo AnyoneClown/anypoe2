@@ -6,7 +6,7 @@ use crate::{format, place, Action};
 use app::{plural, Entry, State, Status};
 use eframe::egui::{pos2, vec2, Align, Align2, Label, Layout, Rect, RichText, Sense, StrokeKind, Ui};
 use pricing::{Confidence, Estimate, PriceResult, QuerySpec};
-use trade::{unix_now, Rates};
+use trade::{currency_names, unix_now, Rates};
 
 pub(super) const CARD: f32 = 88.0;
 /// As wide as `59 min ago`.
@@ -87,10 +87,11 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
         if button(ui, Some(Icon::Open), "Trade", Tone::Plain, true).on_hover_text("Open this search on the trade site").clicked() {
             actions.push(Action::Open(result.url.clone()));
         }
-        if let Some(suggested) = &estimate.price {
-            let hint = format!("Copy {} to paste into the price note of the item", suggested.note());
+        // The note tells the price of one, however many there are.
+        if let Some(one) = result.one(&rates.copied().unwrap_or_default(), &state.settings) {
+            let hint = format!("Copy {} to paste into the price note of the item", one.note());
             if button(ui, Some(Icon::Copy), "Note", Tone::Plain, true).on_hover_text(hint).clicked() {
-                actions.push(Action::CopyNote(suggested.note()));
+                actions.push(Action::CopyNote(one.note()));
             }
         }
     });
@@ -106,7 +107,12 @@ pub(super) fn summary(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &
         let used = estimate.comparables.iter().filter(|c| !c.outlier).count().min(state.settings.sample as usize);
         let all_weaker = estimate.comparables.iter().filter(|c| !c.outlier).take(used).all(|c| c.weaker);
         let who = if all_weaker { "weaker:".to_string() } else { format!("{} at", plural(used, "seller")) };
-        facts.push(format!("{who} {}", format::range_of(suggested, rates)));
+        // The sellers ask for one, however many there are.
+        let one = result.one(&rates.copied().unwrap_or_default(), &state.settings).filter(|_| result.count > 1);
+        if let Some(one) = &one {
+            facts.push(format!("{} × {} {}", result.count, one.text(), currency_names(&one.currency).0));
+        }
+        facts.push(format!("{who} {}", format::range_of(one.as_ref().unwrap_or(suggested), rates)));
     }
     if let Some(total) = result.total {
         facts.push(format!("{total}{} listed", if total >= trade::MOST_COUNTED { "+" } else { "" }));
@@ -241,7 +247,8 @@ pub(super) fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
         }
     }
     let is_quote = result.estimate.is_quote;
-    if let Some(suggested) = result.estimate.price.as_ref().filter(|_| !is_quote) {
+    let one = result.one(&state.rates.unwrap_or_default(), &state.settings);
+    if let Some(suggested) = one.filter(|_| !is_quote) {
         p.vline(x(suggested.ex), area.y_range(), stroke(2.0, t.text));
     }
     ui.interact(area, ui.id().with("strip"), Sense::hover()).on_hover_ui(|ui| {

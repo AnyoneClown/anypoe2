@@ -217,6 +217,9 @@ impl Kept<Listing> {
     pub(super) fn into_entry(self, state: &State, is_same_league: bool) -> Option<Entry> {
         let mut entry = Entry::new(self.id, item::parse(&self.text)?, &self.text);
         entry.custom = self.custom.map(|custom| custom.0);
+        if let Some(gear) = entry.item.gear() {
+            entry.custom = entry.custom.map(|custom| gear.renamed(custom));
+        }
         let settings = &state.settings;
         if let Some(price) = self.price.filter(|_| is_same_league) {
             let rates = state.rates.unwrap_or_default();
@@ -391,7 +394,8 @@ mod tests {
         // What the sellers ask comes back too, with the modifiers of what they sell.
         let settings = state.settings.clone();
         let entry = &mut state.entries[0];
-        let offer = Listing { values: chosen.clone(), lines: vec!["+38% to Fire Resistance".into()], ..listing("Ann", 6.0, "chaos") };
+        let look = item::gear::Look { names: vec!["Gloom Stride".into()], ..Default::default() };
+        let offer = Listing { look: Some(Box::new(look)), presence: trade::Presence::Away, ..listing("Ann", 6.0, "chaos") };
         let (result, conditions) = quoted(&entry.item, &chosen, [offer], &rates(), &settings);
         entry.set_result(result, conditions, &settings);
         entry.set_status(Status::Done);
@@ -400,6 +404,55 @@ mod tests {
         let [before, after] = [&state, &next].map(|s| s.entries[0].result.as_ref().unwrap());
         assert_eq!((&after.listings, after.estimate.is_quote), (&before.listings, true));
         assert_eq!((next.entries[0].price_ex(), next.entries[0].is_outdated()), (state.entries[0].price_ex(), false));
+    }
+
+    /// Version 0.13 asked for the modifiers one by one, and the rows of today have other names.
+    #[test]
+    fn what_an_older_version_has_searched_for_is_still_chosen() {
+        use item::testing::BOOTS;
+        let limits = |all: &[(&str, i32)]| -> Limits { all.iter().map(|(key, limit)| (Measure::from_key(key).unwrap(), *limit)).collect() };
+        let restarted_with = |text: &str, all: &[(&str, i32)]| {
+            let mut state = State::default();
+            assert!(state.add(text));
+            state.search_again(1, Some(limits(all)));
+            let next = restarted(&state, Settings::default());
+            let entry = &next.entries[0];
+            let custom = entry.custom.clone().unwrap();
+            let choice = pricing::Choice::of(entry.item.gear().unwrap(), &custom, &next.settings);
+            let query = pricing::QuerySpec::with_limits(&entry.item, custom.clone(), &next.settings);
+            let query = query.to_json(&next.settings, pricing::Shown::default()).to_string();
+            // The popup shows the answer only if it asks for the same as the search.
+            (choice.limits(entry.item.gear().unwrap()) == custom, choice.count(), query)
+        };
+        let old = [
+            ("pseudo.pseudo_total_elemental_resistance", 6_400),
+            ("explicit.stat_3299347043", 11_200),
+            ("explicit.stat_2250533757", 2_700),
+        ];
+        let (is_same, count, query) = restarted_with(BOOTS, &old);
+        assert!(is_same && count == 3 && query.contains("\"min\":112"), "{count} {query}");
+        // These have no row any more, but trade still knows them.
+        let ring = "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 60\n--------\n{ Suffix Modifier }\n+40% to Fire Resistance\n";
+        let (_, _, query) = restarted_with(ring, &[("pseudo.pseudo_total_resistance", 7_000)]);
+        assert!(query.contains(r#"{"id":"pseudo.pseudo_total_resistance","value":{"min":70}}"#), "{query}");
+        let (_, _, query) = restarted_with(BOOTS, &[("total_augment_sockets", 200)]);
+        assert!(query.contains(r#""total_augment_sockets":{"min":2}"#), "{query}");
+    }
+
+    /// It was found among sellers in person, and the price is that of all of them.
+    #[test]
+    fn a_stack_of_keys_is_still_worth_as_much() {
+        let mut state = State::default();
+        assert!(state.add("Item Class: Map Fragments\nRarity: Normal\nRaven's Reflection\n--------\nStack Size: 3/10\n"));
+        state.set_rates(rates());
+        let settings = state.settings.clone();
+        let entry = &mut state.entries[0];
+        let offers = (0..5).map(|i| Listing { instant: false, ..listing(&format!("Seller {i}"), 40.0, "exalted") });
+        let (result, conditions) = found(&entry.item, offers, &rates(), &settings, 1);
+        entry.set_result(result, conditions, &settings);
+        entry.set_status(Status::Done);
+        let next = restarted(&state, settings);
+        assert_eq!((next.entries[0].price_ex(), next.entries[0].is_outdated()), (Some(120.0), false));
     }
 
     #[test]

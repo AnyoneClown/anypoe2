@@ -109,6 +109,8 @@ struct Screen {
     texts: Vec<(String, Rect)>,
     time: f64,
     size: egui::Vec2,
+    /// The game is in front, and the panel gets the keyboard only when it asks for it. `None`: it has it all the time.
+    has_keyboard: Option<bool>,
     /// The panel has asked to be closed.
     is_closed: bool,
     /// When it is drawn again if nothing happens.
@@ -120,8 +122,17 @@ impl Screen {
         let context = egui::Context::default();
         let asked = Asked::default();
         let app = App::new(Shared::new(settings), &context, asked.clone());
-        let mut screen =
-            Self { app, asked, context, texts: Vec::new(), time: 0.0, size: SIZE, is_closed: false, next_frame: Duration::ZERO };
+        let mut screen = Self {
+            app,
+            asked,
+            context,
+            texts: Vec::new(),
+            time: 0.0,
+            size: SIZE,
+            has_keyboard: None,
+            is_closed: false,
+            next_frame: Duration::ZERO,
+        };
         screen.wait();
         screen
     }
@@ -141,9 +152,8 @@ impl Screen {
             currency: "chaos".into(),
             indexed: Some(unix_now() - 60 * i as i64),
             instant: true,
-            corrupted: false,
             values: [42, 20, 0, 0, 0].into_iter().enumerate().map(|(i, value)| (Measure::Property(i), value)).collect(),
-            lines: Vec::new(),
+            ..Listing::default()
         };
         let settings = state.settings.clone();
         let entry = &mut state.entries[0];
@@ -171,7 +181,7 @@ impl Screen {
             instant: false,
             corrupted: true,
             values: entry.item.measures(),
-            lines: Vec::new(),
+            ..Listing::default()
         };
         let (result, conditions) = found(&entry.item, (0..12).map(listing), &rates, &settings, 1);
         entry.set_result(result, conditions, &settings);
@@ -184,17 +194,26 @@ impl Screen {
 
     fn frame(&mut self, events: Vec<Event>) {
         self.time += 0.05;
+        let has_keyboard = self.has_keyboard.unwrap_or(true);
+        let is_key = |event: &Event| matches!(event, Event::Text(_) | Event::Key { .. });
+        let events: Vec<Event> = events.into_iter().filter(|event| has_keyboard || !is_key(event)).collect();
         let modifiers = events.iter().find_map(|e| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None });
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             modifiers: modifiers.unwrap_or_default(),
+            focused: has_keyboard,
             events,
             ..Default::default()
         };
         // As the window library does it.
         eframe::App::raw_input_hook(&mut self.app, &self.context, &mut input);
         let output = self.context.clone().run(input, |context| self.app.frame(context));
+        if self.has_keyboard.is_some() {
+            let asked = self.asked.0.lock().unwrap();
+            let last = asked.iter().rev().find(|call| call.ends_with("the keyboard") || call.ends_with("the keyboard back"));
+            self.has_keyboard = last.map(|call| call.starts_with("take")).or(self.has_keyboard);
+        }
         self.next_frame = output.viewport_output.values().map(|viewport| viewport.repaint_delay).min().unwrap();
         let mut commands = output.viewport_output.values().flat_map(|viewport| &viewport.commands);
         self.is_closed |= commands.any(|command| *command == egui::ViewportCommand::Close);

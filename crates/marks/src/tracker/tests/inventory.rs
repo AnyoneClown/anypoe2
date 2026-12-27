@@ -171,6 +171,24 @@ fn a_price_is_over_its_item_only_while_it_can_be_seen() {
     assert_eq!(press(&mut marks), (false, Placed::Over));
 }
 
+/// It takes one cell like a waystone, but nobody has told in which tab of the stash it is kept.
+#[test]
+fn what_is_sold_only_on_trade_gets_its_price_in_the_inventory() {
+    let (mut marks, tabs, game) = (Marks::default(), Tabs::of(&Settings::default()), crate::testing::FULL_HD);
+    let layout = crate::testing::of(game, StashTab::Waystones);
+    let middle = |container, cell| {
+        let grid = layout.grid(container).unwrap();
+        let (whole, cell) = (grid.whole(), grid.place(cell));
+        (whole.left + cell.left + cell.width / 2, whole.top + cell.top + cell.height / 2)
+    };
+    let key = Known { class: Class::Piece, ..waystone(2) };
+    let in_inventory = middle(Container::Inventory, (2, 1));
+    assert_eq!(marks.answer_at(game, &tabs, in_inventory, Item::Known(key)), (false, Placed::Over));
+    assert_eq!(marks.answer_at(game, &tabs, in_inventory, Item::Known(key)), (true, Placed::Over));
+    assert!(marks.inventory().is_empty(), "only waystones and tablets are added up");
+    assert_eq!(marks.put_at(game, &tabs, middle(Container::Stash, (3, 3)), Item::Known(key)), Placed::Nowhere);
+}
+
 /// It takes more than one cell, and nobody knows which of them the cursor was on.
 #[test]
 fn a_rare_item_gets_no_price_over_it() {

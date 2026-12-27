@@ -146,6 +146,7 @@ impl PriceResult {
             estimate: stack.estimate(name, rates, settings),
             stage: 0,
             listings: Vec::new(),
+            count: stack.count,
             stack: Some((name, stack)),
             found_at,
         }
@@ -153,8 +154,11 @@ impl PriceResult {
 
     /// What one thing of the stack is worth, while the price is that of all of them.
     pub fn one(&self, rates: &Rates, settings: &Settings) -> Option<Price> {
-        let ((_, stack), all) = (self.stack.as_ref()?, self.estimate.price.as_ref()?);
-        Some(Price::exchanged(all.ex / stack.count.max(1) as f64, rates, settings))
+        let all = self.estimate.price.as_ref()?;
+        Some(match self.stack {
+            Some((_, stack)) => Price::exchanged(all.ex / stack.count.max(1) as f64, rates, settings),
+            None => all.of_one(self.count),
+        })
     }
 
     pub(super) fn estimate_stack(&mut self, rates: &Rates, settings: &Settings) -> bool {

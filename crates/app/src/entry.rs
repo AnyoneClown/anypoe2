@@ -74,7 +74,7 @@ impl Entry {
 
     /// Only the player knows what matters on it, and they have not told yet.
     pub fn needs_choice(&self) -> bool {
-        self.item.gear().is_some() && self.custom.as_ref().is_none_or(Limits::is_empty)
+        self.item.gear().is_some() && self.custom.is_none()
     }
 
     pub fn is_queued(&self) -> bool {

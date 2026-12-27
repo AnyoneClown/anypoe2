@@ -1,5 +1,6 @@
 //! What is searched for, and which search is wider than another.
 
+use super::super::choice::Picked;
 use super::super::testing::{listing, mins, stone, tablet, wanting, IDLE_MODS, MODS};
 use super::*;
 use item::{table, Kind, PROP_COUNT};
@@ -220,76 +221,185 @@ fn whatever_changes_the_search_changes_the_conditions() {
     assert!(!changed(|s| s.undercut = 5) && !changed(|s| s.skip_bait = false) && !changed(|s| s.price_target = PriceTarget::Quick));
 }
 
-/// A ring with everything a similar one may have to have.
-const RING: &str = "Item Class: Rings\nRarity: Rare\nRune Loop\nRuby Ring\n--------\nItem Level: 79\n--------\n{ Implicit Modifier }\n+25(20-30)% to Fire Resistance\n--------\n{ Prefix Modifier \"Fecund\" (Tier: 1) }\n+119(100-119) to maximum Life\n{ Suffix Modifier \"of Skill\" (Tier: 2) }\n9(8-10)% increased Attack Speed\n{ Suffix Modifier \"of the Penguin\" (Tier: 3) }\n+31(31-35)% to Cold Resistance\n{ Suffix Modifier \"of the Apt\" (Tier: 1) }\n25(25-20)% reduced Attribute Requirements\n";
+/// Items as the game copies them, and what Exiled Exchange 2 asks trade about each, by their names.
+const ITEMS: &str = include_str!("../../../item/tests/gear_items.txt");
+const QUERIES: &str = include_str!("../../tests/gear_queries.txt");
 
-#[test]
-fn only_what_the_player_has_chosen_is_searched_for() {
-    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
-    let own = item.measures();
-    let chosen = |keys: &[&str]| -> Limits {
-        let all = own.iter().filter(|(measure, _)| keys.contains(&measure.key().as_str()));
-        all.map(|(measure, value)| (*measure, usual_limit(*measure, *value, settings.similarity))).collect()
+fn parts(file: &'static str) -> Vec<(&'static str, &'static str)> {
+    let parts = file.split("=== ").skip(1).map(|part| part.split_once('\n').unwrap());
+    parts.map(|(name, text)| (name.trim(), text)).collect()
+}
+
+fn gear_item(name: &str) -> Item {
+    let text = parts(ITEMS).into_iter().find(|(known, _)| *known == name).unwrap_or_else(|| panic!("{name}")).1;
+    item::parse(text).unwrap()
+}
+
+/// What is asked for when the player clicks Search at once.
+fn at_once(item: &Item, check: usize, settings: &Settings) -> Value {
+    let gear = item.gear().unwrap();
+    let choice = Choice { check, ..Choice::usual(gear, settings) };
+    QuerySpec::with_limits(item, choice.limits(gear), settings).to_json(settings, Shown { one_per_seller: true, up_to: None })
+}
+
+/// A modifier that is asked for: its numbers on trade, any of which will do, the limits and whether it is switched off.
+type Filter = (Vec<String>, String, bool);
+
+/// Every one of them, and the other groups as they are.
+fn asked(query: &Value) -> (Vec<Filter>, Vec<String>) {
+    let (mut all, mut others) = (Vec::new(), Vec::new());
+    let id = |filter: &Value| filter["id"].as_str().unwrap().to_string();
+    let limits = |filter: &Value| if filter["value"].is_null() { "{}".into() } else { filter["value"].to_string() };
+    for group in query["query"]["stats"].as_array().unwrap() {
+        let filters = group["filters"].as_array().unwrap();
+        if group["type"] == "and" {
+            all.extend(filters.iter().map(|filter| (vec![id(filter)], limits(filter), filter["disabled"] == true)));
+        } else if group["type"] == "count" && group["value"]["max"].is_null() {
+            all.push((filters.iter().map(id).collect(), limits(&filters[0]), group["disabled"] == true));
+        } else {
+            let ids: Vec<String> = filters.iter().map(|filter| format!("{} {}", id(filter), limits(filter))).collect();
+            others.push(format!("{} {} {}", group["type"], group["disabled"] == true, ids.join(", ")));
+        }
+    }
+    (all, others)
+}
+
+/// The filters of the numbers and of everything else, one in a line.
+fn filters(query: &Value) -> Vec<String> {
+    let groups = query["query"]["filters"].as_object().unwrap();
+    let of_group = |(group, all): (&String, &Value)| -> Vec<String> {
+        all["filters"].as_object().unwrap().iter().map(|(name, value)| format!("{group}.{name} {value}")).collect()
     };
-    let keys = [
-        "pseudo.pseudo_total_elemental_resistance",
-        "implicit.stat_3372524247",
-        "explicit.stat_3299347043",
-        "explicit.stat_3639275092",
-        "ilvl",
+    let mut all: Vec<String> = groups.iter().flat_map(of_group).collect();
+    all.extend([format!("type {}", query["query"]["type"]), format!("status {}", query["query"]["status"]["option"])]);
+    all.sort();
+    all
+}
+
+#[test]
+fn trade_is_asked_like_by_exiled_exchange() {
+    let settings = Settings::default();
+    let mut wrong = Vec::new();
+    for (title, expected) in parts(QUERIES) {
+        let (name, preset) = title.split_once(", ").unwrap();
+        let item = gear_item(name);
+        let check = item.gear().unwrap().checks.iter().position(|check| format!("{:?}", check.preset) == preset).unwrap();
+        let (own, expected): (Value, Value) = (at_once(&item, check, &settings), serde_json::from_str(expected.trim()).unwrap());
+        if filters(&own) != filters(&expected) {
+            wrong.push(format!("{title}\n   {:?}\n   {:?}", filters(&own), filters(&expected)));
+        }
+        let ((own, own_groups), (expected, expected_groups)) = (asked(&own), asked(&expected));
+        if own_groups != expected_groups {
+            wrong.push(format!("{title}\n   {own_groups:?}\n   {expected_groups:?}"));
+        }
+        // Where trade has two numbers for the same words, this asks for either.
+        let is_same = |(ids, limits, off): &(Vec<String>, String, bool), other: &(Vec<String>, String, bool)| {
+            ids.contains(&other.0[0]) && *limits == other.1 && *off == other.2
+        };
+        for other in expected.iter().filter(|other| !own.iter().any(|one| is_same(one, other))) {
+            wrong.push(format!("{title}: {other:?} is missing in {own:?}"));
+        }
+        if own.len() != expected.len() {
+            wrong.push(format!("{title}: {} instead of {}", own.len(), expected.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The query for this item with these changes to what is usual.
+fn asked_with(item: &Item, change: impl FnOnce(&mut Choice)) -> Value {
+    let (gear, settings) = (item.gear().unwrap(), Settings::default());
+    let mut choice = Choice::usual(gear, &settings);
+    change(&mut choice);
+    QuerySpec::with_limits(item, choice.limits(gear), &settings).to_json(&settings, Shown::default())
+}
+
+#[test]
+fn one_element_is_searched_for_without_the_others() {
+    let item = gear_item("RareItem");
+    let row = item.gear().unwrap().check().rows.iter().position(|row| row.text.starts_with("Elemental DPS")).unwrap();
+    let query = asked_with(&item, |choice| {
+        let rows = &item.gear().unwrap().check().rows;
+        choice.picks_mut().rows[row] = Picked { is_on: true, ..Picked::usual(&rows[row], 1, 10) };
+    });
+    assert_eq!(query["query"]["filters"]["equipment_filters"]["filters"]["edps"], json!({"min": 34}));
+    let group = query["query"]["stats"].as_array().unwrap().iter().find(|group| group["type"] == "not").unwrap();
+    let ids: Vec<&str> = group["filters"].as_array().unwrap().iter().map(|filter| filter["id"].as_str().unwrap()).collect();
+    assert_eq!((ids.len(), ids[0], ids[6]), (12, "explicit.stat_1037193709", "explicit.stat_3336890334"));
+}
+
+#[test]
+fn the_label_of_the_corruption_can_be_turned_over() {
+    let misc =
+        |name: &str, change: fn(&mut Choice)| asked_with(&gear_item(name), change)["query"]["filters"]["misc_filters"]["filters"].clone();
+    let turn = |choice: &mut Choice| choice.other_corruption = true;
+    let no = json!({"option": "false"});
+    // A corrupted one may be anything, as long as it was not done twice.
+    assert_eq!(misc("Boots", turn), json!({"twice_corrupted": no, "mirrored": no}));
+    assert_eq!(misc("CorruptedBoots", |_| {}), json!({"twice_corrupted": no, "mirrored": no}));
+    assert_eq!(misc("CorruptedBoots", turn), json!({"corrupted": no, "mirrored": no, "sanctified": no}));
+    let jewel = misc("MagicJewel", turn);
+    assert_eq!((&jewel["corrupted"], &jewel["sanctified"]), (&json!({"option": "true"}), &no));
+}
+
+#[test]
+fn both_ends_and_none_of_them_can_be_asked_for() {
+    let item = gear_item("Ring");
+    let rows = &item.gear().unwrap().check().rows;
+    let at = |part: &str| rows.iter().position(|row| row.text.contains(part)).unwrap();
+    let query = asked_with(&item, |choice| {
+        let rows = &mut choice.picks_mut().rows;
+        rows.iter_mut().for_each(|row| row.is_on = false);
+        rows[at("Strength")] = Picked { is_on: true, way: 0, least: Some(2_000), most: Some(4_050) };
+        rows[at("Life")] = Picked { is_on: true, way: 0, least: None, most: None };
+        rows[at("Chaos")] = Picked { is_on: true, way: 0, least: None, most: Some(1_000) };
+    });
+    let (all, _) = asked(&query);
+    let on: Vec<(&str, &str)> = all.iter().filter(|(.., off)| !off).map(|(ids, limits, _)| (ids[0].as_str(), limits.as_str())).collect();
+    let expected = [
+        ("pseudo.pseudo_total_chaos_resistance", r#"{"max":10}"#),
+        ("pseudo.pseudo_total_strength", r#"{"max":40.5,"min":20}"#),
+        ("pseudo.pseudo_total_life", "{}"),
     ];
-    let mut searched = steps(&item, Some(&chosen(&keys)), &settings);
-    assert_eq!(searched.len(), 1, "nothing is loosened behind the back of the player");
-    let query = searched.remove(0).to_json(&settings, Shown::default());
-    // A level that is a little lower may lack the best modifiers, so it has to be the same.
-    let types = json!({"category": {"option": "accessory.ring"}, "rarity": {"option": "nonunique"}, "ilvl": {"min": 79}});
-    assert_eq!(query["query"]["filters"]["type_filters"]["filters"], types);
-    assert!(query["query"]["filters"].get("equipment_filters").is_none() && query["query"].get("type").is_none());
-    let mut filters = query["query"]["stats"][0]["filters"].as_array().unwrap().clone();
-    filters.sort_by_key(|filter| filter["id"].to_string());
-    assert_eq!(
-        filters,
-        [
-            json!({"id": "explicit.stat_3299347043", "value": {"min": 107}}),
-            // What is reduced is a negative increase, and a listing may have less of it but not more.
-            json!({"id": "explicit.stat_3639275092", "value": {"max": -23}}),
-            json!({"id": "implicit.stat_3372524247", "value": {"min": 23}}),
-            json!({"id": "pseudo.pseudo_total_elemental_resistance", "value": {"min": 50}}),
-        ]
-    );
-    assert_eq!(query["query"]["stats"].as_array().unwrap().len(), 1);
-}
-
-/// A local modifier of a weapon reads like one for all attacks, and a listing can have only one of them.
-#[test]
-fn a_modifier_with_two_numbers_on_trade_may_have_either() {
-    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
-    let speed = item.measures().into_iter().find(|(measure, _)| measure.label() == "#% increased Attack Speed").unwrap();
-    let query = QuerySpec::with_limits(&item, vec![speed], &settings).to_json(&settings, Shown::default());
-    let either = &query["query"]["stats"][1];
-    assert_eq!((&either["type"], &either["value"]["min"], either["filters"].as_array().unwrap().len()), (&json!("count"), &json!(1), 2));
-    assert_eq!(either["filters"][0]["value"], json!({"min": 9}));
+    assert_eq!(on, expected);
 }
 
 #[test]
-fn the_damage_and_the_defences_have_filters_of_their_own() {
-    let text = "Item Class: Bows\nRarity: Rare\nOblivion Strike\nRider Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 100-200\nCritical Hit Chance: 5.45%\nAttacks per Second: 1.20\n--------\nItem Level: 80\n";
-    let (item, settings) = (item::parse(text).unwrap(), Settings::default());
-    let limits: Limits =
-        item.measures().iter().map(|(measure, value)| (*measure, usual_limit(*measure, *value, settings.similarity))).collect();
-    let query = QuerySpec::with_limits(&item, limits, &settings).to_json(&settings, Shown::default());
-    let filters = &query["query"]["filters"];
-    // What is not whole keeps its hundredths.
-    assert_eq!(filters["equipment_filters"]["filters"], json!({"pdps": {"min": 162}, "aps": {"min": 1.08}, "crit": {"min": 4.91}}));
-    assert_eq!(filters["type_filters"]["filters"]["quality"], json!({"min": 18}));
+fn the_terms_of_one_search_come_before_the_settings() {
+    let item = gear_item("Ring");
+    let settings = Settings { listed_within: ListedWithin::Week1, ..Settings::default() };
+    let gear = item.gear().unwrap();
+    let query = |terms: Terms| {
+        let choice = Choice { terms, ..Choice::usual(gear, &settings) };
+        let query = QuerySpec::with_limits(&item, choice.limits(gear), &settings).to_json(&settings, Shown::default());
+        (query["query"]["status"]["option"].clone(), query["query"]["filters"]["trade_filters"].clone())
+    };
+    assert_eq!(query(Terms::default()), (json!("securable"), json!({"filters": {"indexed": {"option": "1week"}}})));
+    let terms = Terms { status: Some("online"), listed: Some("any"), currency: Some("divine") };
+    assert_eq!(query(terms), (json!("online"), json!({"filters": {"price": {"option": "divine"}}})));
+}
+
+/// Version 0.13 asked for the modifiers one by one, and the list may still have such a search.
+#[test]
+fn an_older_search_still_asks_for_the_same() {
+    let item = gear_item("Ring");
+    let limits: Limits = [("explicit.stat_3372524247", 2_700), ("pseudo.pseudo_total_life", 13_000)]
+        .into_iter()
+        .map(|(key, limit)| (Measure::from_key(key).unwrap(), limit))
+        .collect();
+    let settings = Settings::default();
+    let (all, _) = asked(&QuerySpec::with_limits(&item, limits, &settings).to_json(&settings, Shown::default()));
+    let on: Vec<(&str, &str)> = all.iter().filter(|(.., off)| !off).map(|(ids, limits, _)| (ids[0].as_str(), limits.as_str())).collect();
+    assert_eq!(on, [("pseudo.pseudo_total_life", r#"{"min":130}"#), ("explicit.stat_3372524247", r#"{"min":27}"#)]);
 }
 
 #[test]
 fn a_chosen_search_is_answered_only_by_the_same_one() {
-    let (item, settings) = (item::parse(RING).unwrap(), Settings::default());
+    let (item, settings) = (gear_item("Ring"), Settings::default());
     let spec = |limits: Limits| QuerySpec::with_limits(&item, limits, &settings);
     let own = item.measures();
     let (one, two) = (spec(vec![own[0]]), spec(vec![own[0], own[1]]));
     assert!(one.covers(&one) && !one.covers(&two) && !two.covers(&one));
+    assert!(one.is_chosen() && spec(Limits::new()).is_chosen(), "also without anything in particular");
     assert!(one.matches(&listing("Ann", 1.0, "exalted")), "trade has found it, so it has what was asked for");
 }

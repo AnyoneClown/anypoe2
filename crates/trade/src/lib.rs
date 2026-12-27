@@ -20,14 +20,25 @@ pub use net::TradeError;
 pub use offers::{offers_of, Offer, Spot};
 pub use rates::{is_main, Rates};
 
+use item::gear::Look;
 use item::{Limits, Measure};
 use net::{Check, Connection, Network};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+/// Whether the seller is in the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presence {
+    #[default]
+    Offline,
+    /// In the game, but not at the keyboard.
+    Away,
+    Online,
+}
+
 /// A trade listing reduced to what the comparison needs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
     pub seller: String,
     pub amount: f64,
@@ -39,9 +50,21 @@ pub struct Listing {
     pub corrupted: bool,
     #[serde(with = "limits")]
     pub values: Limits,
-    /// The modifiers of something to wear or to hold, as the game writes them: the player looks at them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lines: Vec<String>,
+    /// Only for something to wear or to hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Box<Look>>,
+    /// Whether the seller can be asked. That matters only for what is not instant.
+    #[serde(default)]
+    pub presence: Presence,
+    /// Trade says that many players look at it.
+    #[serde(default)]
+    pub in_demand: bool,
+    /// The seller has a price for everything in the tab, and none for this.
+    #[serde(default)]
+    pub of_tab: bool,
+    /// How many support gems the skill can take that a wand, a staff or a sceptre grants.
+    #[serde(default)]
+    pub gem_sockets: u8,
 }
 
 impl Listing {

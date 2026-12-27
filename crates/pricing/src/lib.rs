@@ -4,6 +4,7 @@
 //! Nothing here waits for the network. `query` and `estimate` calculate, `Engine` keeps what the market has
 //! answered, and `question` is what it has to be asked next.
 
+mod choice;
 mod engine;
 mod estimate;
 mod past;
@@ -13,9 +14,10 @@ mod stack;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use choice::{slack_of, Choice, Picked, Picks, Terms};
 pub use engine::{Engine, Found, PriceResult, Unfinished, CACHE_TIME};
 pub use estimate::{digits, estimate, Comparable, Confidence, Estimate, Price, Waiting};
 pub use past::Past;
-pub use query::{usual_limit, Conditions, QuerySpec, Shown, MOST_STEPS};
+pub use query::{Conditions, QuerySpec, Shown, MOST_STEPS};
 pub use question::{price_now, Answer, Plan, Question};
 pub use stack::Stack;

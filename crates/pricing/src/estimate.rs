@@ -57,6 +57,10 @@ pub struct Comparable {
     pub outlier: bool,
     /// Something that counts is worse than in the priced item, or missing.
     pub weaker: bool,
+    /// How many such listings this one stands for: the same seller asks the same for each. Only where nothing was concluded.
+    pub count: usize,
+    /// The player sells it themselves.
+    pub is_own: bool,
 }
 
 impl Comparable {
@@ -109,6 +113,21 @@ impl Price {
         self.exact.map_or_else(|| self.amount.to_string(), digits)
     }
 
+    /// The price of so many of them, if this is that of one.
+    pub(super) fn times(self, count: u32) -> Self {
+        let all = count.max(1) as f64;
+        let amount = self.amount.saturating_mul(count.max(1));
+        Self { amount, exact: self.exact.map(|exact| exact * all), ex: self.ex * all, low: self.low * all, high: self.high * all, ..self }
+    }
+
+    /// The other way round.
+    pub(super) fn of_one(&self, count: u32) -> Self {
+        let all = count.max(1) as f64;
+        let amount = self.amount / count.max(1);
+        let exact = self.exact.map(|exact| exact / all);
+        Self { amount, exact, ex: self.ex / all, low: self.low / all, high: self.high / all, currency: self.currency.clone() }
+    }
+
     /// The note that lists an item for this price in a stash tab.
     pub fn note(&self) -> String {
         format!("~b/o {} {}", self.amount, self.currency)
@@ -133,7 +152,7 @@ pub fn digits(exact: f64) -> String {
 
 #[derive(Clone, Debug, Default)]
 pub struct Estimate {
-    /// One listing per seller, cheapest first.
+    /// One listing per seller, cheapest first. A quote has them as trade does.
     pub comparables: Vec<Comparable>,
     pub price: Option<Price>,
     pub confidence: Confidence,
@@ -152,6 +171,11 @@ pub struct Estimate {
 }
 
 impl Estimate {
+    /// The same for so many of them, while the sellers go on asking for one.
+    pub(super) fn times(self, count: u32) -> Self {
+        Self { price: self.price.map(|price| price.times(count)), ..self }
+    }
+
     /// Sellers whose listings the price can be based on.
     pub(super) fn usable(&self) -> usize {
         self.comparables.iter().filter(|c| !c.outlier).count()
@@ -205,21 +229,48 @@ fn sellers(listings: &[Arc<Listing>], own: &[(Measure, i32)], rates: &Rates, set
     let equal: Vec<f64> = found.iter().filter(|(_, l)| !is_weaker(l, own)).map(|(ex, _)| *ex).collect();
     let mut sellers = HashSet::with_capacity(found.len());
     found.retain(|(_, l)| sellers.insert(l.seller.as_str())); // only the cheapest listing of each seller
-    let comparable = |(ex, l): (f64, &Arc<Listing>)| Comparable { listing: l.clone(), ex, outlier: false, weaker: is_weaker(l, own) };
+    let comparable = |(ex, l): (f64, &Arc<Listing>)| Comparable {
+        listing: l.clone(),
+        ex,
+        outlier: false,
+        weaker: is_weaker(l, own),
+        count: 1,
+        is_own: false,
+    };
     Sellers { found: found.into_iter().map(comparable).collect(), equal, unknown_currency, own_listings }
 }
 
-/// What the sellers ask, the cheapest first, without any conclusion: what they sell has only that in common with the item
-/// what the player has chosen.
-pub(super) fn quote(listings: &[Arc<Listing>], own: &[(Measure, i32)], rates: &Rates, settings: &Settings) -> Estimate {
-    let Sellers { found, unknown_currency, own_listings, .. } = sellers(listings, own, rates, settings);
-    let shown = &found[..found.len().min(settings.sample as usize)];
-    let price = shown.first().zip(shown.last()).map(|(first, last)| {
+/// What the sellers ask, in the order of trade, without any conclusion: what they sell has only that in common with the item
+/// what the player has chosen. Whatever is for sale is shown, also for a currency without a rate and by the player.
+pub(super) fn quote(listings: &[Arc<Listing>], rates: &Rates, settings: &Settings) -> Estimate {
+    let account = settings.account.trim();
+    let mut found: Vec<Comparable> = Vec::with_capacity(listings.len());
+    for listing in listings.iter().filter(|l| l.amount > 0.0) {
+        let last = found.len();
+        // One who sells many things alike, or several in a row, takes one line.
+        let is_same = |(i, other): &(usize, &mut Comparable)| {
+            let other = &other.listing;
+            let asks_same = other.currency == listing.currency && other.amount == listing.amount;
+            other.seller == listing.seller && (asks_same || last - i <= 2)
+        };
+        if let Some((_, known)) = found.iter_mut().enumerate().find(is_same) {
+            known.count += 1;
+            continue;
+        }
+        let ex = rates.get(&listing.currency).map_or(0.0, |rate| listing.amount * rate);
+        let is_own = is_own(&listing.seller, account);
+        found.push(Comparable { listing: listing.clone(), ex, outlier: false, weaker: false, count: 1, is_own });
+    }
+    // The list tells one price, and that has to be known in Exalted Orbs.
+    let others = || found.iter().filter(|c| !c.is_own && c.ex > 0.0);
+    let high = others().map(|c| c.ex).fold(0.0, f64::max);
+    let price = others().next().map(|first| {
         let Listing { amount, currency, .. } = &*first.listing;
         let exact = (amount.fract() != 0.0).then_some(*amount);
-        Price { amount: amount.round().max(1.0) as u32, exact, currency: currency.clone(), ex: first.ex, low: first.ex, high: last.ex }
+        Price { amount: amount.round().max(1.0) as u32, exact, currency: currency.clone(), ex: first.ex, low: first.ex, high }
     });
-    Estimate { comparables: found, price, unknown_currency, own_listings, is_quote: true, ..Estimate::default() }
+    let own_listings = found.iter().filter(|c| c.is_own).count();
+    Estimate { comparables: found, price, own_listings, is_quote: true, ..Estimate::default() }
 }
 
 /// `own` tells which listings are weaker than the item, and `stage` is the number of the step of

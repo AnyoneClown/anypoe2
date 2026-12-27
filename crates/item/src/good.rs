@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("goods.txt");
 const ID_PREFIX: &str = "Metadata/Items/";
-const STACK_LABELS: [&str; 10] = [
+pub(super) const STACK_LABELS: [&str; 10] = [
     "Stack Size",
     "Размер стопки",
     "중첩 개수",

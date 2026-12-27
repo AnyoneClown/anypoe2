@@ -48,13 +48,28 @@ pub(super) enum Label {
     Spirit,
     /// The whole line: "You cannot use this item".
     Unusable,
-    /// These three are in the headers of the modifiers.
+    /// These are in the headers of the modifiers.
     Implicit,
     Enchant,
     Corruption,
+    Prefix,
+    Suffix,
+    Fractured,
+    Desecrated,
+    Crafted,
+    /// Who can use it: `Level 79, 89 Str`.
+    Requires,
+    /// The whole line again: nobody can change it any more.
+    Mirrored,
+    Sanctified,
+    TwiceCorrupted,
+    Unmodifiable,
+    /// In the place of a modifier that nobody has seen yet.
+    HiddenPrefix,
+    HiddenSuffix,
 }
 
-const LABELS: [Label; 22] = [
+const LABELS: [Label; 34] = [
     Label::Class,
     Label::Level,
     Label::Quality,
@@ -77,6 +92,18 @@ const LABELS: [Label; 22] = [
     Label::Implicit,
     Label::Enchant,
     Label::Corruption,
+    Label::Prefix,
+    Label::Suffix,
+    Label::Fractured,
+    Label::Desecrated,
+    Label::Crafted,
+    Label::Requires,
+    Label::Mirrored,
+    Label::Sanctified,
+    Label::TwiceCorrupted,
+    Label::Unmodifiable,
+    Label::HiddenPrefix,
+    Label::HiddenSuffix,
 ];
 
 struct Names {
@@ -109,6 +136,16 @@ pub(super) fn classes() -> &'static [GearClass] {
 /// How the client with this language writes it.
 pub(super) fn written(label: Label, language: usize) -> &'static str {
     names().labels[label as usize][language]
+}
+
+/// The header of a modifier without its name, and the name. Every language has quotation marks of its own.
+pub(super) fn without_name(header: &str) -> (String, &str) {
+    let quoted = |(open, close): (char, char)| {
+        let (before, rest) = header.split_once(open)?;
+        let (name, after) = rest.split_once(close)?;
+        Some((format!("{before} {after}"), name.trim()))
+    };
+    [('"', '"'), ('«', '»'), ('「', '」')].into_iter().find_map(quoted).unwrap_or_else(|| (header.into(), ""))
 }
 
 /// What a line of the copied text is about, and the rest of it.

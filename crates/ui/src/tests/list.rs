@@ -217,3 +217,27 @@ fn a_row_at_the_lower_edge_is_not_hidden_by_its_details() {
     screen.click(&last);
     assert_eq!(screen.texts.iter().filter(|(text, _)| *text == last).count(), 2, "{last} is in the list and in the details");
 }
+
+/// Its price comes from a search, but a stack of it is counted like one of currency.
+#[test]
+fn what_is_sold_only_on_trade_is_a_row_like_any_other() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let text = "Item Class: Map Fragments\nRarity: Normal\nRaven's Reflection\n--------\nStack Size: 3/10\n";
+    assert!(screen.state().add(text));
+    screen.wait();
+    assert!(screen.sees("Raven's Reflection") && screen.sees("Queued"));
+    let id = screen.state().entries[0].id;
+    screen.price(id, 40.0);
+    let price = screen.state().entries[0].price_ex();
+    assert_eq!(price, Some(120.0), "the sellers ask for one");
+    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("3 × 40")), "{:?}", screen.texts);
+    assert!(screen.sees("Sold only on the trade site"));
+    // What the others ask is told for one too.
+    assert!(screen.texts.iter().any(|(text, _)| text.contains("1 seller at 40 ex")), "{:?}", screen.texts);
+    screen.asked();
+    screen.click("Note");
+    assert_eq!(screen.asked(), ["copy ~b/o 40 exalted"]);
+    assert!(screen.state().add(&text.replace("Stack Size: 3/10", "Can be used in a Map Device")));
+    screen.wait();
+    assert!(!screen.sees("No bonuses"));
+}

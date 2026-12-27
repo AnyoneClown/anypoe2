@@ -34,16 +34,17 @@ impl Marks {
 
     fn lay(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item, is_aimed: bool) -> Placed {
         let target = |tab| Layout::of(game, tab).target(point.0, point.1);
+        let without_price = |marks: &mut Self| {
+            if let Target::Cell(container, cell) = target(marks.tab) {
+                marks.put_other(container, cell);
+            }
+            marks.put_other_loose(game, point);
+            Placed::Nowhere
+        };
         let known = match item {
             Item::Known(known) if known.class != Class::Gear => known,
             // What is worn or held has a popup instead.
-            Item::Known(_) | Item::Other => {
-                if let Target::Cell(container, cell) = target(self.tab) {
-                    self.put_other(container, cell);
-                }
-                self.put_other_loose(game, point);
-                return Placed::Nowhere;
-            }
+            Item::Known(_) | Item::Other => return without_price(self),
             Item::Unread => return Placed::Nowhere,
         };
         let spot = Spot { point, game };
@@ -61,6 +62,10 @@ impl Marks {
         // Without a price, an item is only in the shop if that is open already.
         let maybe_shop = known.is_listed || (self.tab.in_shop && self.stash != Stash::Closed);
         if stash.is_none() && (shop.is_none() || !maybe_shop) {
+            // In the stash the price stands beside the cursor.
+            if known.class == Class::Piece {
+                return without_price(self);
+            }
             return if in_stash == Target::Tabs { Placed::WrongTab } else { Placed::Nowhere };
         }
         let copied = Copied::new(spot, known, shop, stash, is_aimed);

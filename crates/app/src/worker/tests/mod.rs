@@ -116,7 +116,7 @@ impl Market for Script {
             instant: true,
             corrupted: false,
             values: (0..5).map(|i| (Measure::Property(i), 90)).collect(),
-            lines: Vec::new(),
+            ..Listing::default()
         };
         call(Ok(ids.iter().map(listing).collect()))
     }

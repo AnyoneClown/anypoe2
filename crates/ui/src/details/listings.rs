@@ -6,26 +6,12 @@ use crate::theme::{regular, semibold, theme};
 use crate::widgets::{icon, note, price, stroke, Icon};
 use app::{plural, Entry, State};
 use eframe::egui::{pos2, vec2, Align2, RichText, ScrollArea, Sense, Ui};
-use item::{Limits, Measure};
+use item::Measure;
 use pricing::{Comparable, PriceResult};
 use trade::{currency_names, unix_now};
 
 /// Where the columns begin; the last one is aligned to the right edge.
 const COLUMNS: [f32; 5] = [158.0, 196.0, 234.0, 272.0, 310.0];
-/// The same for a rare item, whose heads are words.
-const WIDE: [f32; 5] = [158.0, 198.0, 238.0, 278.0, 318.0];
-/// With one column less there is more room for each.
-const WIDER: [f32; 4] = [158.0, 208.0, 258.0, 308.0];
-
-fn columns(measures: &[(Measure, i32)]) -> &'static [f32] {
-    let is_gear = measures.iter().any(|(measure, _)| measure.of_gear().is_some());
-    match measures.len() {
-        _ if !is_gear => &COLUMNS,
-        ..=4 => &WIDER,
-        _ => &WIDE,
-    }
-}
-
 pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State) {
     let t = theme();
     let all = &result.estimate.comparables;
@@ -36,12 +22,7 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
             let text = if result.estimate.unknown_currency > 0 {
                 "All the listings found are priced in currencies without a known exchange rate."
             } else {
-                match entry.item.gear() {
-                    Some(_) => {
-                        "Nobody is selling anything with all of that right now. Choose less or lower a limit above, and search again."
-                    }
-                    None => "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again.",
-                }
+                "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again."
             };
             // Trade counts what the player sells too.
             let has_own = result.estimate.own_listings > 0;
@@ -59,11 +40,9 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
     let y = head.center().y;
     ui.painter().text(pos2(head.left() + 8.0, y), Align2::LEFT_CENTER, "Price", regular(11.5), t.faint);
     ui.painter().text(pos2(head.right() - 12.0, y), Align2::RIGHT_CENTER, "Listed", regular(11.5), t.faint);
-    // Of something with many modifiers only those have a column that the player has chosen.
-    let is_gear = entry.item.gear().is_some();
-    let measures: Limits = if is_gear { result.own.clone() } else { entry.item.measures() };
-    for ((measure, _), x) in measures.iter().zip(columns(&measures)) {
-        let label = ui.painter().text(pos2(head.left() + *x, y), Align2::LEFT_CENTER, format::code(*measure), regular(11.5), t.faint);
+    let measures = entry.item.measures();
+    for ((measure, _), x) in measures.iter().zip(COLUMNS) {
+        let label = ui.painter().text(pos2(head.left() + x, y), Align2::LEFT_CENTER, measure.code(), regular(11.5), t.faint);
         ui.interact(label.expand(4.0), ui.id().with(("head", measure)), Sense::hover()).on_hover_text(measure.label());
     }
     ui.painter().hline(head.x_range(), head.bottom(), stroke(1.0, t.line));
@@ -98,7 +77,7 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], fo
     } else if !matches!(l.currency.as_str(), "exalted" | "divine") {
         cell.text(pos2(drawn.right() + 7.0, y), Align2::LEFT_CENTER, format::value(c.ex, state.rates.as_ref()), regular(11.5), t.faint);
     }
-    for ((measure, own), x) in own.iter().zip(columns(own)) {
+    for ((measure, own), x) in own.iter().zip(COLUMNS) {
         let value = l.value(*measure).filter(|value| *value != 0 || !matches!(measure, Measure::Property(_)));
         // Whatever is not worse than in the item being priced stands out.
         let ink = match value {
@@ -106,12 +85,11 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], fo
             Some(_) if !c.outlier => t.dim,
             _ => t.faint,
         };
-        let place = pos2(rect.left() + *x, y);
+        let place = pos2(rect.left() + x, y);
         match value {
             Some(_) if measure.is_flag() => icon(p, Icon::Check, place + vec2(5.0, 0.0), 4.5, ink),
             Some(value) => {
-                let text = if measure.of_gear().is_some() { format::narrow(value) } else { value.to_string() };
-                p.text(place, Align2::LEFT_CENTER, text.replace('-', "−"), regular(12.5), ink);
+                p.text(place, Align2::LEFT_CENTER, value.to_string().replace('-', "−"), regular(12.5), ink);
             }
             None => drop(p.text(place, Align2::LEFT_CENTER, "–", regular(12.5), ink)),
         }
@@ -135,11 +113,8 @@ fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], fo
         if let Some(days) = unsold {
             note(ui, format!("Nobody has bought it for {}", plural(days as usize, "day")), t.warn);
         }
-        for line in &l.lines {
-            note(ui, line, t.text);
-        }
         // The columns have no room for the names, and a listing may have modifiers this tablet lacks.
-        let is_named = |measure: &Measure| matches!(measure, Measure::Uses | Measure::Modifier(_));
+        let is_named = |measure: &Measure| matches!(measure, Measure::Uses | Measure::Points | Measure::Modifier(_));
         for (measure, value) in l.values.iter().filter(|(measure, _)| is_named(measure)) {
             let known = own.iter().any(|(own, _)| own == measure);
             let value = if measure.is_flag() { String::new() } else { format!("  {}", format::measure(*measure, *value)) };

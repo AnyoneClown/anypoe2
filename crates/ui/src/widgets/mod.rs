@@ -4,10 +4,12 @@
 //! below. The panel takes it from here too, so that a new block changes only its own file.
 
 mod controls;
+mod fields;
 mod icons;
 mod items;
 
 pub(super) use controls::*;
+pub(super) use fields::*;
 pub(super) use icons::*;
 pub(super) use items::*;
 

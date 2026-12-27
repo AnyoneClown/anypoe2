@@ -22,6 +22,18 @@ label	CANNOT_USE_ITEM	You cannot use this item. Its stats will be ignored	Вы �
 label	IMPLICIT_MODIFIER	Implicit Modifier	Собственное свойство	고정 속성 부여	固定詞綴	Impliziter Modifikator	Mod. implícito	Modificateur Implicite	暗黙モッド	Modificador Implícito	ม็อดแฝง
 label	ENCHANT_MODIFIER	Enhancement	Улучшение	향상	附魔	Verstärkung	Mejoría	Amélioration	エンハンス	Melhoria	เอนแชนท์
 label	CORRUPTED_IMPLICIT	Corruption Enhancement	Улучшение от осквернения	타락 향상	汙染附魔	Verderbnis-Verstärkung	Mejoría de corrupción	Amélioration de Corruption	コラプトエンハンス	Melhoria de Corrupção	เอนแชนท์มลทิน
+label	PREFIX_MODIFIER	Prefix Modifier	Префикс	접두어 속성 부여	前綴	Präfix-Modifikator	Mod. de prefijo	Préfixe	プレフィックスモッド	Modificador de Prefixo	ม็อดพรีฟิกซ์
+label	SUFFIX_MODIFIER	Suffix Modifier	Суффикс	접미어 속성 부여	後綴	Suffix-Modifikator	Mod. de sufijo	Suffixe	サフィックスモッド	Modificador de Sufixo	ม็อดซัฟฟิกซ์
+label	FRACTURED_MODIFIER	Fractured	Расколотое	분열된	已破裂	Brüchig	fracturado	Fissuré	フラクチャー	Rompido	แตกร้าว
+label	DESECRATED_MODIFIER	Desecrated	Очернённое	훼손된	已褻瀆	Entweiht	profanado	Profané	冒涜	Profanado	สามานย์
+label	CRAFTED_MODIFIER	Crafted	Ремесленное	제작된	已工藝	Angefertigt	de fabricación	Artisanat	クラフト	Criou	ที่ถูกคราฟท์
+label	REQUIRES	Requires	Требуется	요구 사항	需求	Erfordert	Requiere	Prérequis	装備条件	Requer	ต้องการ
+label	MIRRORED	Mirrored	Отражено	복제	已複製	Gespiegelt	Reflejado	Reflété	ミラー状態	Espelhado	ถูกสะท้อน
+label	SANCTIFIED	Sanctified	Освящено	축성	聖化的	Geheiligt	Santificado	Sanctifié	聖別化	Santificado	พิสุทธิ์
+label	DOUBLE_CORRUPTED	Twice Corrupted	Дважды осквернено	두 번 타락	雙重 Corrupted	Doppelt verderbt	Doblemente corrupto	Double Corruption	ダブルコラプト状態	Corrompido Duas Vezes	มีมลทินคู่
+label	UNMODIFIABLE	Unmodifiable	Неизменяемый	속성 부여 불가	不可調整的	Nicht modifizierbar	No se puede modificar	Non modifiable	変更不可	Não Modificável	ไม่สามารถเปลี่ยนแปลงได้
+label	VEILED_PREFIX	Desecrated Prefix	Очернённый префикс	훼손된 접두어	褻瀆前綴	Entweihtes Präfix	Prefijo profanado	Préfixe profané	冒涜プレフィックス	Prefixo Profanado	ม็อดพรีฟิกซ์สามานย์
+label	VEILED_SUFFIX	Desecrated Suffix	Очернённый суффикс	훼손된 접미어	褻瀆後綴	Entweihtes Suffix	Sufijo profanado	Suffixe profané	冒涜サフィックス	Sufixo Profanado	ม็อดซัฟฟิกซ์สามานย์
 class	accessory.amulet	Amulets	Амулеты	목걸이	項鍊	Amulette	Amuletos	Amulettes	アミュレット	Amuletos	สร้อย
 class	accessory.belt	Belts	Пояса	허리띠	腰帶	Gürtel	Cinturones	Ceintures	ベルト	Cintos	เข็มขัด
 class	accessory.ring	Rings	Кольца	반지	戒指	Ringe	Anillos	Bagues	指輪	Anéis	แหวน

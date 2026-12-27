@@ -1,0 +1,327 @@
+What the price check of Exiled Exchange 2 makes of the items in gear_items.txt, worked out by hand from its code. A row begins with + when it is chosen from the beginning, and stands in brackets when it is hidden. After it: where it is from, its badges, and what a similar item must have when a tenth less is enough. Only these differ on purpose: the least and the most damage are both told, 2.07 is not 2.06, and a time of 0.6 is not raised to 0.61.
+=== Boots, Pseudo
+chips: -Item Level: 81, -Sockets: 1
++ Armour: 418 | Q20 | | >= 418
++ Evasion Rating: 381 | Q20 | | >= 381
++ 71% total Elemental Resistance | pseudo x 2 | 2 | >= 67
+(- 38% total to Fire Resistance) | pseudo | 2 | >= 36
++ 124 total maximum Life | pseudo | | >= 120
++ 30% increased Movement Speed | pseudo | 2 | >= 30
+- 15% increased Rarity of Items found | explicit | 1 | >= 15
+=== BootsWithoutQuality, Pseudo
+chips: -Item Level: 81, -Sockets: 1
++ Armour: 501 | Q20 | | >= 501
++ 71% total Elemental Resistance | pseudo x 2 | 2 | >= 67
+(- 38% total to Fire Resistance) | pseudo | 2 | >= 36
++ 124 total maximum Life | pseudo | | >= 120
++ 30% increased Movement Speed | pseudo | 2 | >= 30
+(- 1 Empty Modifier) | Any, [Prefix] | | >= 1
+=== BootsWithoutQuality, Base
+chips: +Item Level: 81, -Sockets: 1
++ 30% increased Movement Speed | explicit | 2 | >= 30
+- 124 to maximum Life | explicit | | >= 121
++ 38% to Fire Resistance | explicit | 2 | >= 37
+- 33% to Cold Resistance | explicit | | >= 32
++ 1 Empty Modifier | Any, [Prefix] | | >= 1
+=== CorruptedBoots, Pseudo
+chips: -Item Level: 81, +Sockets: 1
++ Armour: 418 | | | >= 418
++ 38% total Elemental Resistance | pseudo | 2 | >= 36
+(- 38% total to Fire Resistance) | pseudo | 2 | >= 36
+=== ArmourHighValueRareItem, Pseudo
+chips: -Item Level: 80, +Sockets: 3
++ Armour: 3075 | Q20 | 1 1 1 2 | >= 2927
+- 32 total to Strength | pseudo | 1 | >= 31
+- 48% reduced Duration of Bleeding on You | explicit | | <= -46
+- Hits against you have 44% reduced Critical Damage Bonus | explicit | 1 | >= 40
+=== NormalShield, Exact
+chips: +Normal, +Item Level: 54, -Sockets: 1
+=== Crossbow, Pseudo
+chips: -Item Level: 82, -Sockets: 2, -Quality: 29
++ Physical DPS: 1507 | Q29 | 1 1 1 | >= 1357
+- Attacks per Second: 2.07 | | 1 | >= 2.03
+- Critical Hit Chance: 5% | | | >= 5
+- Reload Time: 0.6 | | 1 | <= 0.6
+- Grenade Skills Fire an additional Projectile | implicit | | >= 1
+- 175 to Accuracy Rating | explicit | 1 | >= 175
+- 7 to Level of all Projectile Skills | explicit | 1 | >= 7
+- Loads 2 additional bolts | explicit | 1 | >= 2
+(- Adds 54 to 94 Physical Damage) | desecrated | 1 | >= 66
+(- 25% increased Attack Speed) | fractured | 1 | >= 25
+(+ Cannot load or fire Ammunition) | not | |
+=== Crossbow, Base
+chips: +Item Level: 82, -Sockets: 2, -Quality: 29
+- 251% increased Physical Damage | explicit x 2 | 1 1 | >= 245
+- 175 to Accuracy Rating | explicit | 1 | >= 175
+- Adds 54 to 94 Physical Damage | desecrated | 1 | >= 72
++ 25% increased Attack Speed | fractured | 1 | >= 25
+- 7 to Level of all Projectile Skills | explicit | 1 | >= 7
+- Loads 2 additional bolts | explicit | 1 | >= 2
++ Cannot load or fire Ammunition | not | |
+=== RareItem, Pseudo
+chips: -Item Level: 80, -Sockets: 2
++ Total DPS: 173 | Q20 | | >= 155
++ Elemental DPS: 103 | [Any], Fire, Cold, Lightning | | >= 92
+(- Physical DPS: 69) | Q20 | | >= 69
+- Attacks per Second: 1.2 | | | >= 1.2
+- Critical Hit Chance: 5% | | | >= 5
+- 57 to Accuracy Rating | explicit | 1 | >= 51
+- 15% increased Light Radius | explicit | 1 | >= 15
+(- 2 Empty Modifier) | Any, [Suffix] | | >= 2
+=== RareItem, Base
+chips: +Item Level: 80, -Sockets: 2
+- Adds 5 to 82 Lightning Damage | explicit | | >= 42
+- Adds 27 to 36 Fire Damage | explicit | | >= 30
+- Adds 9 to 13 Cold Damage | explicit | | >= 10
++ 57 to Accuracy Rating | explicit | 1 | >= 55
++ 15% increased Light Radius | explicit | 1 | >= 15
++ 2 Empty Modifier | Any, [Suffix] | | >= 2
+=== SpectreIncSpirit, Pseudo
+chips: -Item Level: 79, -Sockets: 1
++ Spirit: 152 | | | >= 151
+- 27 total to Intelligence | pseudo | | >= 25
+- 137 total maximum Mana | pseudo x 2 | | >= 130
+(- Grants Skill: Level 17 Purity of Lightning) | skill | | >= 17
+- Allies in your Presence deal 2 to 34 added Attack Lightning Damage | explicit | | >= 17
+- 18% increased Mana Regeneration Rate | explicit | | >= 16
+- Minions have 28% increased maximum Life | explicit | | >= 26
+=== SpectreIncSpirit, Base
+chips: +Item Level: 79, -Sockets: 1
++ Grants Skill: Level 17 Purity of Lightning | skill | | >= 17
+- 52% increased Spirit | explicit | | >= 51
+- Allies in your Presence deal 2 to 34 added Attack Lightning Damage | explicit | | >= 17
+- 83 to maximum Mana | explicit | | >= 81
+- 18% increased Mana Regeneration Rate | explicit | | >= 17
+- Minions have 28% increased maximum Life | explicit | | >= 27
+- 27 to Intelligence | explicit | | >= 26
+=== MagicItem, Pseudo
+chips: -Item Level: 32, -Sockets: 2
++ Total DPS: 107 | Q20 | | >= 105
++ Elemental DPS: 30 | [Any], Lightning | | >= 28
++ Physical DPS: 77 | Q20 | | >= 77
+- Attacks per Second: 1.2 | | | >= 1.2
+- Critical Hit Chance: 5% | | | >= 5
+- 8 total to Strength | pseudo | | >= 7
+(- Rarity: Magic) | pseudo | |
+=== LightningBow, Pseudo
+chips: -Item Level: 60, -Req. Level: 52, -Sockets: 2
++ Total DPS: 126 | Q20 | | >= 118
++ Elemental DPS: 54 | [Any], Lightning | | >= 49
+(- Physical DPS: 72) | Q20 | | >= 70
+- Attacks per Second: 1.2 | | | >= 1.17
+- Critical Hit Chance: 5% | | | >= 5
+(- 4 Empty Modifier) | [Any], Prefix, Suffix | | >= 4
+=== ItemAllTheModifierTypes, Pseudo
+chips: -Item Level: 80, +Sockets: 2
++ Total DPS: 555 | | 2 | >= 500
++ Elemental DPS: 267 | [Any], Lightning | 2 | >= 240
+(- Physical DPS: 288) | | | >= 268
+- Attacks per Second: 1.89 | | 1 | >= 1.87
+- Critical Hit Chance: 5% | | | >= 5
+- Reload Time: 0.93 | | 1 | <= 0.93
+- 45% increased Elemental Damage with Attacks | enchant | | >= 45
+- Gain 30 Mana per enemy killed | augment | | >= 30
+- Loads an additional bolt | implicit | | >= 1
+(- Grants Skill: Level 18 Cackling Companions) | skill | | >= 18
+- 109% increased Elemental Damage with Attacks | explicit | 2 | >= 100
+- Leeches 7.59% of Physical Damage as Mana | explicit | 1 | >= 7
+- Gain 21 Mana per enemy killed | explicit | | >= 21
+(+ Cannot load or fire Ammunition) | not | |
+=== HighCritWeapon, Pseudo
+chips: -Item Level: 81, -Sockets: 2
+- Physical DPS: 119 | Q20 | | >= 119
+- Attacks per Second: 1.25 | | | >= 1.25
+- Critical Hit Chance: 15.95% | | 1 | >= 15.89
+- 121% increased Elemental Damage with Attacks | explicit | 1 | >= 120
+=== HighCritWeapon, Base
+chips: +Magic, +Item Level: 81, -Sockets: 2
++ 121% increased Elemental Damage with Attacks | explicit | 1 | >= 120
++ 4.95% to Critical Hit Chance | explicit | 1 | >= 4.93
+=== WandRareItem, Pseudo
+chips: -Item Level: 81, -Sockets: 1
++ Grants Skill: Level 20 Chaos Bolt | skill | | >= 20
+- 71% increased Chaos Damage | explicit | | >= 65
+- Gain 28% of Damage as Extra Cold Damage | explicit | 1 | >= 28
+- 22% increased Mana Regeneration Rate | explicit | 1 | >= 19
+- 15% increased Light Radius | explicit | 1 | >= 15
+- 20% reduced Attribute Requirements | explicit | | <= -20
+(- 2 Empty Modifier) | [Any], Prefix, Suffix | | >= 2
+=== WandRareItem, Base
+chips: +Item Level: 81, -Sockets: 1
++ Grants Skill: Level 20 Chaos Bolt | skill | | >= 20
+- 71% increased Chaos Damage | explicit | | >= 69
++ Gain 28% of Damage as Extra Cold Damage | explicit | 1 | >= 28
++ 22% increased Mana Regeneration Rate | explicit | 1 | >= 21
++ 15% increased Light Radius | explicit | 1 | >= 15
+- 20% reduced Attribute Requirements | explicit | | <= -20
++ 2 Empty Modifier | [Any], Prefix, Suffix | | >= 2
+=== Amulet, Pseudo
+chips: -Item Level: 81
++ 17% total Elemental Resistance | pseudo | 1 | >= 15
+(- 17% total to Fire Resistance) | pseudo | 1 | >= 15
++ 17% total to Chaos Resistance | pseudo | 1 | >= 15
+- 90 total maximum Mana | pseudo | | >= 90
+(- Allocates Cooked) | enchant | |
+- 18% increased Rarity of Items found | implicit | | >= 16
+- 30 to Spirit | explicit | | >= 30
+- 29% increased Spell Damage | explicit | 1 | >= 27
+- 3 to Level of all Spell Skills | explicit | 1 | >= 3
+(- 17% to Fire and Chaos Resistances) | desecrated | 1 | >= 15
+(- 1 Empty Modifier) | Any, [Suffix] | | >= 1
+=== Amulet, Base
+chips: +Item Level: 81
++ Allocates Cooked | enchant | |
++ 18% increased Rarity of Items found | implicit | | >= 17
+- 30 to Spirit | explicit | | >= 30
+- 90 to maximum Mana | explicit | | >= 90
++ 29% increased Spell Damage | explicit | 1 | >= 28
++ 3 to Level of all Spell Skills | explicit | 1 | >= 3
+- 17% to Fire and Chaos Resistances | desecrated | 1 | >= 16
++ 1 Empty Modifier | Any, [Suffix] | | >= 1
+=== RareWithImplicit, Pseudo
+chips: -Item Level: 79
+(- 8% total to all Elemental Resistances) | pseudo x 2 | | >= 7
++ 39% total Elemental Resistance | pseudo x 2 | | >= 35
+(- 23% total to Cold Resistance) | pseudo x 2 | | >= 20
+- 12 total to Strength | pseudo | | >= 10
+- 143 to Evasion Rating | explicit | | >= 128
+- 8% increased Mana Regeneration Rate | explicit | | >= 8
+- 5% increased Light Radius | explicit | | >= 5
+(- 2 Empty Modifier) | Any, [Prefix] | | >= 2
+=== RareWithImplicit, Base
+chips: +Item Level: 79
++ 8% to all Elemental Resistances | implicit | | >= 7
+- 143 to Evasion Rating | explicit | | >= 140
+- 12 to Strength | explicit | | >= 11
+- 8% increased Mana Regeneration Rate | explicit | | >= 8
+- 5% increased Light Radius | explicit | | >= 5
+- 15% to Cold Resistance | explicit | | >= 14
++ 2 Empty Modifier | Any, [Prefix] | | >= 2
+=== TwoImplicitItem, Pseudo
+chips: -Item Level: 80
++ 32% total Elemental Resistance | pseudo | | >= 31
+(- 32% total to Fire Resistance) | pseudo | | >= 31
+- 33 total to Strength | pseudo | 2 | >= 31
++ 227 total maximum Life | pseudo x 2 | 1 2 | >= 212
+- 14% reduced Charm Charges used | implicit | | >= 12
+- Has 2 Charm Slots | implicit | | >= 2
+- 11% increased Charm Effect Duration | explicit | | >= 10
+- 94 to Stun Threshold | explicit | | >= 84
+(- 1 Empty Modifier) | Any, [Prefix] | | >= 1
+=== TwoImplicitItem, Base
+chips: +Item Level: 80
++ 14% reduced Charm Charges used | implicit | | >= 13
++ Has 2 Charm Slots | implicit | | >= 2
+- 11% increased Charm Effect Duration | explicit | | >= 10
++ 161 to maximum Life | explicit | 1 | >= 157
+- 32% to Fire Resistance | explicit | | >= 31
++ 33 to Strength | explicit | 2 | >= 32
+- 94 to Stun Threshold | explicit | | >= 92
++ 1 Empty Modifier | Any, [Prefix] | | >= 1
+=== NewExplicitTypeDefinitions, Pseudo
+chips: -Item Level: 81
++ 54% total Elemental Resistance | pseudo x 2 | 1 2 | >= 49
+(- 37% total to Cold Resistance) | pseudo | 2 | >= 36
++ 17% total to Chaos Resistance | pseudo | 1 | >= 15
+- 90 total maximum Mana | pseudo | | >= 90
+(- Allocates Cooked) | enchant | |
+- 18% increased Rarity of Items found | implicit | | >= 16
+- 30 to Spirit | explicit | | >= 30
+- 29% increased Spell Damage | explicit | 1 | >= 27
+- 3 to Level of all Spell Skills | explicit | 1 | >= 3
+(- 37% to Cold Resistance) | fractured | 2 | >= 36
+(- 17% to Fire and Chaos Resistances) | desecrated | 1 | >= 15
+=== NewExplicitTypeDefinitions, Base
+chips: +Item Level: 81
++ Allocates Cooked | enchant | |
+- 30 to Spirit | explicit | | >= 30
+- 90 to maximum Mana | explicit | | >= 90
+- 29% increased Spell Damage | explicit | 1 | >= 28
++ 37% to Cold Resistance | fractured | 2 | >= 36
+- 3 to Level of all Spell Skills | explicit | 1 | >= 3
+- 17% to Fire and Chaos Resistances | desecrated | 1 | >= 16
+=== UnidentifiedTier, Exact
+chips: +Magic, +Item Level: 54, -Unidentified: 4
++ 23% to Cold Resistance | implicit | | >= 22
+=== CharmQuality, Pseudo
+chips: -Item Level: 80, +Quality: 14
+- Used when you are affected by a Slow | implicit | |
+- Recover 106 Life when Used | explicit | | >= 96
+- 51% increased maximum Charges | explicit | | >= 47
+=== CharmQuality, Base
+chips: -Item Level: 80, +Quality: 14
++ Used when you are affected by a Slow | implicit | |
++ Recover 106 Life when Used | explicit | | >= 103
++ 51% increased maximum Charges | explicit | | >= 49
+=== Ring, Pseudo
+chips: -Item Level: 81
+(- 20% total to all Elemental Resistances) | pseudo x 2 | 2 | >= 18
++ 70% total Elemental Resistance | pseudo x 2 | 2 | >= 64
+(- 30% total to Fire Resistance) | pseudo | | >= 28
++ 17% total to Chaos Resistance | pseudo | | >= 16
+- 37 total to Strength | pseudo x 2 | | >= 33
+- 12 total to Dexterity | pseudo | | >= 10
+- 12 total to Intelligence | pseudo | | >= 10
++ 154 total maximum Life | pseudo x 3 | | >= 138
+=== Ring, Base
+chips: +Item Level: 81
+- 30% to Fire Resistance | explicit | | >= 29
++ 20% to Cold and Lightning Resistances | explicit | 2 | >= 19
+- 17% to Chaos Resistance | explicit | | >= 16
+- 25 to Strength | explicit | | >= 24
+- 12 to all Attributes | explicit | | >= 11
+- 80 to maximum Life | explicit | | >= 78
+=== ColdRing, Pseudo
+chips: -Item Level: 81
+(- 20% total to all Elemental Resistances) | pseudo x 3 | 2 | >= 18
++ 100% total Elemental Resistance | pseudo x 3 | 2 | >= 92
+(- 50% total to Cold Resistance) | pseudo x 2 | 2 | >= 46
+- 37 total to Strength | pseudo x 2 | | >= 33
+- 12 total to Dexterity | pseudo | | >= 10
+- 12 total to Intelligence | pseudo | | >= 10
++ 154 total maximum Life | pseudo x 3 | | >= 138
+=== RareJewel, Pseudo
+chips:
+- 12% increased Projectile Damage | explicit | | >= 10
+- 18% increased Critical Damage Bonus for Attack Damage | explicit | | >= 16
+- 9% increased Critical Hit Chance for Attacks | explicit | | >= 8
+(- 1 Empty Modifier) | Any, [Prefix] | | >= 1
+=== RareJewel, Base
+chips:
++ 12% increased Projectile Damage | explicit | | >= 11
++ 18% increased Critical Damage Bonus for Attack Damage | explicit | | >= 17
++ 9% increased Critical Hit Chance for Attacks | explicit | | >= 8
++ 1 Empty Modifier | Any, [Prefix] | | >= 1
+=== MagicJewel, Pseudo
+chips: +Magic
+- 12% increased Projectile Damage | explicit | | >= 10
+- 16% increased Critical Hit Chance for Attacks | explicit | | >= 16
+=== MagicJewel, Base
+chips: +Magic
++ 12% increased Projectile Damage | explicit | | >= 11
++ 16% increased Critical Hit Chance for Attacks | explicit | | >= 16
+=== Flask, Exact
+chips: -Item Level: 82, -Quality: 20
++ 68% increased Amount Recovered | explicit | 1 | >= 66
+- 22% reduced Charges per use | explicit | | <= -21
+=== Relic, Exact
+chips: +Magic, +Item Level: 75
++ 9% increased Honour restored | sanctum | 2p | >= 9
++ 1 Empty Modifier | Any, [Suffix] | | >= 1
+=== Quiver, Pseudo
+chips: -Item Level: 82
++ 22% total Elemental Resistance | pseudo | | >= 21
+(- 22% total to Fire Resistance) | pseudo | | >= 21
+- 9% increased Attack Speed | implicit | | >= 8
+- Adds 12 to 21 Physical Damage to Attacks | explicit | 2 | >= 15
+- 2 to Level of all Projectile Skills | explicit | 1 | >= 2
+- 27% increased Critical Damage Bonus for Attack Damage | explicit | | >= 25
+(- 2 Empty Modifier) | Any, [Prefix] | | >= 2
+=== Quiver, Base
+chips: +Item Level: 82
++ 9% increased Attack Speed | implicit | | >= 8
++ Adds 12 to 21 Physical Damage to Attacks | explicit | 2 | >= 16
++ 2 to Level of all Projectile Skills | explicit | 1 | >= 2
+- 22% to Fire Resistance | explicit | | >= 21
+- 27% increased Critical Damage Bonus for Attack Damage | explicit | | >= 26
++ 2 Empty Modifier | Any, [Prefix] | | >= 2

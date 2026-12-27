@@ -2,6 +2,7 @@
 
 mod chosen;
 mod closest;
+mod pieces;
 mod questions;
 mod reuse;
 mod too_many;

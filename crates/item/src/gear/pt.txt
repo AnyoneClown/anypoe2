@@ -1688,8 +1688,8 @@
 +Intensidade de Atrofia aumentada em #%
 -Intensidade de Atrofia reduzida em #%
 
-+Perda de vida ​​adicional causada por Sangue Corrompido aumentada em #%
--Perda de vida ​​adicional causada por Sangue Corrompido reduzida em #%
++Perda de vida adicional causada por Sangue Corrompido aumentada em #%
+-Perda de vida adicional causada por Sangue Corrompido reduzida em #%
 
 +Quantidade de vida roubada aumentada em #%
 -Quantidade de vida roubada reduzida em #%
@@ -7523,7 +7523,7 @@
 
 =1	Inflige Devastação Abissal ao atingir
 
-+Inflige Anemia ao atingir, aumentando a perda de vida ​​adicional causada por Sangue Corrompido em #%
++Inflige Anemia ao atingir, aumentando a perda de vida adicional causada por Sangue Corrompido em #%
 
 +Causa Exposição ao Frio ao atingir, reduzindo a resistência a dano de frio total em #%
 =10	Causa Exposição ao Frio ao atingir
@@ -8554,7 +8554,6 @@
 
 +Recupera #% de mana máximo ao matar
 -Perde #% de mana máximo ao matar
-
 
 +Recupera #% de mana máximo quando um patuá é usado
 

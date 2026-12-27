@@ -1,49 +1,87 @@
 //! The popup of something to wear or to hold. It takes the whole panel, so that everything the item has is seen at once: the
-//! player chooses what a similar one must have, and below it is what such ones cost.
+//! player chooses what a similar one must have, and then sees what such ones cost. It is built like the price check of
+//! Exiled Exchange 2, in our colours.
 
-use super::card::{about_search, card, card_buttons, is_fresh, state_line, strip, waiting, CARD};
-use super::choice::{chips, lines, Choice, CHIP};
-use super::listings::listings;
-use super::{facts, with_dots, Details};
-use crate::theme::{rarity_color, regular, semibold, theme};
-use crate::widgets::{button, elided, gear_tile, link, pieces, price, put, Icon, Tone};
-use crate::{footer, format, place, Action, SIDE};
+use super::offers::{offers, search_row};
+use super::rows::rows;
+use super::Details;
+use crate::theme::{regular, theme};
+use crate::widgets::{elided, flat, gear_tile, icon, small_switch, stroke, Icon, NumberField, FLAT};
+use crate::{footer, Action, SIDE};
 use app::{Entry, State};
-use eframe::egui::{self, pos2, vec2, Align, Align2, Frame, Layout, Margin, Rect, ScrollArea, Sense, Ui, Vec2};
-use item::gear::{Gear, Own, Trait};
-use item::{Item, Limits, Measure};
-use pricing::{usual_limit, PriceResult};
-use settings::Settings;
-use trade::MOST_COUNTED;
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, Mesh, Rect, ScrollArea, Sense, Shape, StrokeKind, Ui,
+    UiBuilder, Vec2,
+};
+use item::gear::{digits, traits, Check, Chip, Gear, Preset, Row};
+use item::{Item, Limits};
+use net::encode;
+use pricing::{slack_of, Choice, Picked, Terms};
 
-/// Between the parts of the page.
-const SPACE: f32 = 8.0;
-/// The place of the picture. Most things are higher than they are wide.
-const PICTURE: Vec2 = vec2(64.0, 82.0);
-/// However many modifiers there are, the head of the table and four listings are in sight.
-const TABLE: f32 = 120.0;
+/// Space on both sides of the page, and on top of it.
+const EDGE: i8 = 16;
+const TOP: i8 = 12;
+/// Between the chips, and between them and the line with the name.
+const GAP: f32 = 8.0;
+/// How wide the picture is. It is as high as what is beside it.
+const PICTURE: f32 = 46.0;
+/// The line with the button that folds the rows up, and the space below it.
+const FOLD: f32 = 28.0;
+/// The buttons to other sites at the bottom.
+const LINKS: f32 = 30.0;
+/// However many modifiers there are, the head of the table and a few listings are in sight.
+const TABLE: f32 = 150.0;
+/// The scroll bar of the rows, which has its place in the space beside the page.
+const BAR: f32 = 9.0;
 
-/// What the player has chosen on an item and not searched for yet.
+/// What the player has chosen on an item, and may not have searched for yet.
 pub(super) struct Draft {
     /// The conditions of the last search.
-    searched: Limits,
-    chosen: Limits,
-    /// How much of its own values the usual limits asked for.
-    similarity: i32,
+    searched: Option<Limits>,
+    choice: Choice,
+    /// How much less than its own values was good enough when it was begun, in percent.
+    percent: i32,
+}
+
+/// The rows of the check that is open, and what is chosen in them.
+pub(super) struct Parts<'a> {
+    pub(super) rows: &'a [Row],
+    pub(super) picked: &'a mut [Picked],
+    /// How much less than its own values the settings allow.
+    pub(super) percent: i32,
+}
+
+/// How the page is looked at. It says nothing about what is searched for.
+#[derive(Default)]
+pub(super) struct View {
+    /// The item it is about. The next one begins anew.
+    item: Option<u64>,
+    is_folded: bool,
+    /// There was a table below the rows already, and its place stays free.
+    has_table: bool,
+    /// The rows that hardly ever matter are shown instead of the others.
+    with_hidden: bool,
+    /// Whoever points at a row sees its modifiers. This one stays for the next item.
+    with_parts: bool,
+    /// The type of the last item, and what its sellers had to be paid in.
+    last: Option<(String, Terms)>,
 }
 
 impl Draft {
-    /// With the usual limits of today, apart from those the player has moved.
-    fn renewed(mut self, gear: &Gear, similarity: i32) -> Limits {
-        if self.similarity != similarity {
-            for (what, limit) in &mut self.chosen {
-                let own = gear.own.iter().find(|own| own.what == Some(*what));
-                if let Some(own) = own.filter(|own| *limit == usual_limit(*what, own.value, self.similarity)) {
-                    *limit = usual_limit(*what, own.value, similarity);
+    /// What was not touched follows the settings.
+    fn renewed(mut self, gear: &Gear, percent: i32) -> Self {
+        if self.percent != percent {
+            for (check, picks) in gear.checks.iter().zip(&mut self.choice.picks) {
+                for (row, picked) in check.rows.iter().zip(&mut picks.rows) {
+                    let usual = |percent: i32| Picked { is_on: picked.is_on, ..Picked::usual(row, picked.way, percent) };
+                    if *picked == usual(self.percent) {
+                        *picked = usual(percent);
+                    }
                 }
             }
+            self.percent = percent;
         }
-        self.chosen
+        self
     }
 }
 
@@ -55,7 +93,7 @@ impl Details {
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 7));
         let bottom = egui::TopBottomPanel::bottom("popup messages").frame(chrome).show_separator_line(false);
         let line = bottom.show(context, |ui| footer::messages(ui, state, "Esc or × closes this", actions)).inner;
-        let page = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 4 });
+        let page = Frame::new().fill(t.background).inner_margin(Margin { left: EDGE, right: EDGE, top: TOP, bottom: 6 });
         egui::CentralPanel::default().frame(page).show(context, |ui| {
             // Every item keeps its own scroll position, and what is clicked on one says nothing about the next.
             ui.push_id(entry.id, |ui| self.show_gear(ui, entry, gear, state, actions));
@@ -63,156 +101,431 @@ impl Details {
         line
     }
 
-    fn show_gear(&mut self, ui: &mut Ui, entry: &Entry, gear: &Gear, state: &State, actions: &mut Vec<Action>) {
-        let is_new = entry.needs_choice();
-        let searched = entry.custom.clone().unwrap_or_default();
-        let similarity = state.settings.similarity;
-        // What the player has chosen on the last ones of its class is chosen here too.
-        let start = if is_new { remembered(entry, &state.settings) } else { searched.clone() };
-        let mut chosen = match self.choices.remove(&entry.id) {
-            Some(draft) if draft.searched == searched => draft.renewed(gear, similarity),
-            _ => start.clone(),
+    /// What is chosen on this item now: by the player, by the last search, or from the beginning.
+    fn draft(&mut self, entry: &Entry, gear: &Gear, state: &State) -> Draft {
+        let percent = slack_of(&state.settings);
+        if let Some(draft) = self.choices.remove(&entry.id).filter(|draft| draft.searched == entry.custom) {
+            return draft.renewed(gear, percent);
+        }
+        let mut choice = match &entry.custom {
+            Some(limits) => Choice::of(gear, limits, &state.settings),
+            None => Choice::usual(gear, &state.settings),
         };
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let is_minor = |own: &&Own| own.what.and_then(Measure::of_gear).is_some_and(Trait::is_minor);
-        let mut choice = Choice { searched: &searched, chosen: &mut chosen, similarity };
-        header(ui, &entry.item, gear, |ui| chips(ui, gear.own.iter().filter(is_minor), &mut choice));
-        ui.add_space(SPACE);
-        ask(ui, entry, &searched, &mut chosen, actions);
-        ui.add_space(SPACE);
-
-        let mut choice = Choice { searched: &searched, chosen: &mut chosen, similarity };
-        // All of them are there at once, unless the window is very low. Before a search there is no table that needs room.
-        let table = if is_new { 0.0 } else { SPACE + TABLE };
-        let most = (ui.available_height() - SPACE - CARD - table).max(TABLE / 2.0);
-        ScrollArea::vertical().id_salt("modifiers").max_height(most).auto_shrink([false, true]).show(ui, |ui| {
-            lines(ui, gear.own.iter().filter(|own| !is_minor(own)), &mut choice);
-        });
-        ui.add_space(SPACE);
-
-        match &entry.result {
-            Some(result) => {
-                quoted(ui, entry, result, state, actions);
-                ui.add_space(SPACE);
-                listings(ui, entry, result, state);
-            }
-            None if is_new => {
-                // It takes its place already, so nothing moves when the answer comes.
-                let card = card(ui, CARD);
-                let line = |y: f32| pos2(card.left() + 12.0, card.top() + y);
-                ui.painter().text(line(25.0), Align2::LEFT_CENTER, "Not searched yet", semibold(17.0), theme().dim);
-                let hint = if chosen.is_empty() {
-                    "Choose what matters on yours, and see what similar ones cost"
-                } else {
-                    "Click Search to see what similar ones cost"
-                };
-                ui.painter().text(line(53.0), Align2::LEFT_CENTER, hint, regular(12.5), theme().dim);
-            }
-            None => waiting(ui, entry, false, actions),
+        // Whoever looks at one after another of the same type wants to see all of them in the same currency.
+        if let Some((_, terms)) = self.view.last.as_ref().filter(|(base, _)| entry.custom.is_none() && *base == gear.base) {
+            choice.terms.currency = terms.currency;
         }
-        // The player may have taken back everything that was chosen from the beginning.
-        if chosen != start {
-            self.choices.retain(|id, _| state.remembers(*id));
-            self.choices.insert(entry.id, Draft { searched, chosen, similarity });
+        Draft { searched: entry.custom.clone(), choice, percent }
+    }
+
+    fn show_gear(&mut self, ui: &mut Ui, entry: &Entry, gear: &Gear, state: &State, actions: &mut Vec<Action>) {
+        let mut draft = self.draft(entry, gear, state);
+        let view = &mut self.view;
+        if view.item != Some(entry.id) {
+            *view = View { item: Some(entry.id), with_parts: view.with_parts, last: view.last.take(), ..View::default() };
         }
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let page = ui.max_rect();
+        self.typing = false;
+
+        let count = draft.choice.count();
+        self.typing |= head(ui, &entry.item, gear, &mut draft.choice, count, view);
+        let has_rows = has_rows(gear);
+        let is_folded = view.is_folded || !has_rows;
+        let mut is_entered = false;
+        if !is_folded {
+            ui.add_space(4.0);
+            if gear.checks.len() > 1 {
+                tabs(ui, gear, &mut draft.choice);
+            }
+            // All of them are there at once, unless the window is very low.
+            let is_answered = entry.custom.is_some() && Some(draft.choice.limits(gear)) == entry.custom;
+            view.has_table |= is_answered;
+            let below = FOLD + GAP + LINKS + if view.has_table { TABLE } else { FLAT + 16.0 };
+            let most = (page.bottom() - ui.cursor().top() - below).max(64.0);
+            let check = &gear.checks[draft.choice.check];
+            let picks = &mut draft.choice.picks[draft.choice.check];
+            let mut parts = Parts { rows: &check.rows, picked: &mut picks.rows, percent: draft.percent };
+            // A check without hidden rows has no switch for them.
+            let with_hidden = view.with_hidden && check.rows.iter().any(|row| row.hidden.is_some());
+            // The bar of a low window stands beside the fields and not on them.
+            let place = Rect::from_min_max(ui.cursor().min, pos2(page.right() + BAR, page.bottom()));
+            let mut inside = ui.new_child(UiBuilder::new().max_rect(place));
+            let list = ScrollArea::vertical().id_salt(("modifiers", draft.choice.check, with_hidden)).max_height(most);
+            let list = list.auto_shrink([false, true]).show(&mut inside, |ui| {
+                ui.set_max_width(page.width());
+                rows(ui, gear, &mut parts, with_hidden, view.with_parts)
+            });
+            let height = list.inner_rect.height().min(list.content_size.y);
+            ui.advance_cursor_after_rect(Rect::from_min_size(place.min, vec2(page.width(), height)));
+            let done = list.inner;
+            self.typing |= done.has_focus;
+            is_entered = done.is_entered;
+            fold(ui, check, view);
+            ui.add_space(GAP);
+        } else {
+            ui.add_space(4.0);
+        }
+
+        let limits = draft.choice.limits(gear);
+        // Whatever is changed hides the answer: it is no answer to that any more.
+        let is_searched = entry.custom.as_ref() == Some(&limits);
+        let rest = Rect::from_min_max(ui.cursor().min, page.max);
+        // In a very low window what matters more takes their place.
+        let has_links = rest.height() >= LINKS + if is_searched { TABLE - 38.0 } else { FLAT };
+        let rest = if has_links { rest.with_max_y(page.bottom() - LINKS) } else { rest };
+        let terms = draft.choice.terms;
+        if is_searched {
+            offers(ui, rest, entry, gear, &mut draft.choice, state, actions);
+        } else if search_row(ui, rest, &entry.item, &limits, state, actions) || is_entered {
+            // Even while an older search is on its way: nobody waits for its answer any more.
+            draft.searched = Some(limits.clone());
+            actions.push(Action::Search(entry.id, Some(limits.clone())));
+        }
+        // Who sells it and for what is no choice between modifiers, so it is searched for at once.
+        if draft.choice.terms != terms {
+            view_terms(view, gear, draft.choice.terms);
+            draft.searched = Some(draft.choice.limits(gear));
+            actions.push(Action::Search(entry.id, draft.searched.clone()));
+        }
+        if has_links {
+            links(ui, page, &entry.item, gear, actions);
+        }
+
+        self.choices.retain(|id, _| state.remembers(*id));
+        self.choices.insert(entry.id, draft);
     }
 }
 
-/// The picture of the item, and beside it its name, what is said about it, and what every item has.
-fn header(ui: &mut Ui, item: &Item, gear: &Gear, add_chips: impl FnOnce(&mut Ui)) {
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICTURE.y), Sense::hover());
-    gear_tile(ui.painter(), Rect::from_min_size(area.min, PICTURE), gear);
-    let left = area.left() + PICTURE.x + 12.0;
-    let width = area.right() - left;
-    let name = elided(ui.painter(), &item.name, semibold(17.0), rarity_color(item.rarity), width);
-    let parts = facts(item);
-    let line = with_dots(&parts);
-    let about = pieces(ui.painter(), regular(12.5), &line, width);
-    for (galley, y, whole) in [(name, 12.0, item.name.clone()), (about, 35.0, line.iter().map(|(text, _)| *text).collect())] {
-        let is_cut = galley.elided;
-        let rect = put(ui.painter(), pos2(left, area.top() + y), Align2::LEFT_CENTER, galley);
-        if is_cut {
-            ui.interact(rect, ui.id().with(("header", y as i32)), Sense::hover()).on_hover_text(whole);
-        }
-    }
-    let row = vec2(width, CHIP);
-    place(ui, pos2(left, area.bottom() - CHIP), row, Layout::left_to_right(Align::Center), add_chips);
+/// There is something to fold up, on this tab or on the other one.
+fn has_rows(gear: &Gear) -> bool {
+    gear.checks.iter().any(|check| !check.rows.is_empty()) || !gear.unknown.is_empty()
 }
 
-/// The question and the button that answers it. They stand on top, so they are at the same place for every item.
-fn ask(ui: &mut Ui, entry: &Entry, searched: &Limits, chosen: &mut Limits, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(200.0, 28.0), Sense::hover());
-        let text = "What must a similar one have?";
-        ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, text, semibold(13.5), theme().text);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let is_changed = chosen != searched;
-            let is_useful = is_changed || entry.result.is_none() || entry.needs_search();
-            let can_search = !chosen.is_empty() && is_useful && !entry.is_queued();
-            let search = button(ui, Some(Icon::Search), "Search", Tone::Accent, can_search);
-            let search = match () {
-                _ if chosen.is_empty() => search.on_hover_text("Choose something below first"),
-                _ if !is_useful => search.on_hover_text("Nothing has changed since the last search"),
-                _ => search,
-            };
-            if search.clicked() {
-                actions.push(Action::Search(entry.id, Some(chosen.clone())));
-            }
-            if is_changed {
-                if link(ui, if searched.is_empty() { "Choose none" } else { "Reset" }).clicked() {
-                    chosen.clone_from(searched);
-                }
-            } else if let Some(result) = &entry.result {
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| about_search(ui, entry, result));
-            }
-        });
-    });
+fn view_terms(view: &mut View, gear: &Gear, terms: Terms) {
+    view.last = Some((gear.base.clone(), terms));
 }
 
-/// The lines that are chosen from the beginning, with the usual limits.
-fn remembered(entry: &Entry, settings: &Settings) -> Limits {
-    let limit = |(what, value)| (what, usual_limit(what, value, settings.similarity));
-    let mut chosen: Limits = settings.remembered(&entry.item).into_iter().map(limit).collect();
-    chosen.sort_unstable();
-    chosen
+// ---------- the head ----------
+
+/// The line with what is searched for, and the chips below it. The picture stands beside both. Returns whether somebody is
+/// typing in one of the chips.
+fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View) -> bool {
+    let page = ui.max_rect();
+    let top = ui.cursor().top();
+    let left = page.left() + PICTURE + GAP;
+    let bar = Rect::from_min_max(pos2(left, top), pos2(page.right(), top + FLAT));
+    name_bar(ui, bar, gear, choice);
+    let start = pos2(left, bar.bottom() + GAP);
+    let (bottom, typing) = chips(ui, start, page.right(), gear, choice, count, view);
+    let picture = Rect::from_min_max(pos2(page.left(), top), pos2(page.left() + PICTURE, bottom));
+    gear_tile(ui.painter(), picture, gear);
+    let about = if item.name == gear.base { gear.base.clone() } else { format!("{}\n{}", item.name, gear.base) };
+    ui.interact(picture, ui.id().with("picture"), Sense::hover()).on_hover_text(about);
+    ui.allocate_rect(Rect::from_min_max(page.min, pos2(page.right(), bottom + 12.0)), Sense::hover());
+    typing
 }
 
-/// What the cheapest one costs, and how many there are. This is no price for the item itself: only the player knows how
-/// much the rest of it is worth.
-fn quoted(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, actions: &mut Vec<Action>) {
+/// `Category: Boots`, or the type alone when only the same will do. And whether it may be corrupted.
+fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
     let t = theme();
-    let (estimate, rates) = (&result.estimate, state.rates.as_ref());
-    let card = card(ui, CARD);
-    let (left, right) = (card.left() + 12.0, card.right() - 12.0);
-    let line = card.top() + 25.0;
-    match &estimate.price {
-        Some(cheapest) => {
-            let ink = if is_fresh(entry) { t.text } else { t.faint };
-            let from = ui.painter().text(pos2(left, line + 2.0), Align2::LEFT_CENTER, "from", regular(14.0), t.dim);
-            let place = pos2(from.right() + 7.0, line);
-            let main = price(ui.painter(), place, Align2::LEFT_CENTER, 26.0, &cheapest.text(), &cheapest.currency, ink);
-            if !matches!(cheapest.currency.as_str(), "exalted" | "divine") {
-                let same = format!("≈ {}", format::value(cheapest.ex, rates));
-                ui.painter().text(pos2(main.right() + 10.0, line + 2.0), Align2::LEFT_CENTER, same, regular(13.5), t.faint);
-            }
+    ui.painter().rect_filled(bar, 4, t.inset);
+    let facts = &gear.facts;
+    let mut right = bar.right();
+    if !facts.unmodifiable {
+        let is_corrupted = facts.corrupted != choice.other_corruption;
+        let text = match () {
+            _ if !is_corrupted => "Not Corrupted",
+            _ if facts.twice_corrupted && !choice.other_corruption => "Twice Corrupted",
+            _ => "Corrupted",
+        };
+        let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), Color32::PLACEHOLDER);
+        let place = Rect::from_min_max(pos2(right - galley.size().x - 16.0, bar.top()), bar.max);
+        let response = ui.interact(place, ui.id().with("corrupted"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let ink = match (is_corrupted, response.hovered()) {
+            (true, _) => t.bad,
+            (false, true) => t.text,
+            (false, false) => t.faint,
+        };
+        ui.painter().galley_with_override_text_color(place.center() - galley.size() / 2.0, galley, ink);
+        if response.on_hover_text("Click to search for the other ones").clicked() {
+            choice.other_corruption = !choice.other_corruption;
         }
-        None => {
-            ui.painter().text(pos2(left, line), Align2::LEFT_CENTER, "No similar listings", semibold(17.0), t.dim);
+        right = place.left();
+    }
+    // A type that is too new for this version cannot be asked for.
+    let is_exact = choice.picks().is_exact;
+    let category = format!("Category: {}", class_name(gear.class.category));
+    let text = gear.kind.filter(|_| is_exact).map_or(category.as_str(), |_| gear.base.as_str());
+    let galley = elided(ui.painter(), text, regular(14.0), t.text, right - bar.left() - 24.0);
+    let place = Rect::from_min_size(bar.min, vec2(galley.size().x + 18.0, bar.height()));
+    let is_choice = gear.kind.is_some() && !gear.has_only_type();
+    let sense = if is_choice { Sense::CLICK } else { Sense::hover() };
+    let response = ui.interact(place, ui.id().with("type"), sense);
+    if is_exact {
+        ui.painter().rect_stroke(place, 4, stroke(1.0, t.accent), StrokeKind::Inside);
+    } else if response.hovered() && is_choice {
+        ui.painter().rect_stroke(place, 4, stroke(1.0, t.line), StrokeKind::Inside);
+    }
+    ui.painter().galley(pos2(place.left() + 9.0, place.center().y - galley.size().y / 2.0), galley, t.text);
+    if is_choice {
+        let hint = if is_exact { "Click to search for everything of its class" } else { "Click to search for this type only" };
+        if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+            choice.picks_mut().is_exact = !is_exact;
         }
     }
-    card_buttons(ui, card, |ui| {
-        if button(ui, Some(Icon::Open), "Trade", Tone::Plain, true).on_hover_text("Open this search on the trade site").clicked() {
-            actions.push(Action::Open(result.url.clone()));
+}
+
+/// What trade calls the class.
+fn class_name(category: &str) -> &str {
+    match category {
+        "accessory.amulet" => "Amulet",
+        "accessory.belt" => "Belt",
+        "accessory.ring" => "Ring",
+        "armour.chest" => "Body Armour",
+        "armour.boots" => "Boots",
+        "armour.buckler" => "Buckler",
+        "armour.crestshield" => "Crest Shield",
+        "armour.focus" => "Focus",
+        "armour.gloves" => "Gloves",
+        "armour.helmet" => "Helmet",
+        "armour.quiver" => "Quiver",
+        "armour.targe" => "Targe",
+        "armour.towershield" => "Tower Shield",
+        "flask.charm" => "Charm",
+        "flask.life" => "Life Flask",
+        "flask.mana" => "Mana Flask",
+        "jewel" => "Jewel",
+        "sanctum.relic" => "Relic",
+        "weapon.bow" => "Bow",
+        "weapon.claw" => "Claw",
+        "weapon.crossbow" => "Crossbow",
+        "weapon.dagger" => "Dagger",
+        "weapon.flail" => "Flail",
+        "weapon.oneaxe" => "One-Handed Axe",
+        "weapon.onemace" => "One-Handed Mace",
+        "weapon.onesword" => "One-Handed Sword",
+        "weapon.rod" => "Fishing Rod",
+        "weapon.sceptre" => "Sceptre",
+        "weapon.spear" => "Spear",
+        "weapon.staff" => "Staff",
+        "weapon.talisman" => "Talisman",
+        "weapon.trap" => "Trap",
+        "weapon.wand" => "Wand",
+        "weapon.warstaff" => "Quarterstaff",
+        "weapon.twoaxe" => "Two-Handed Axe",
+        "weapon.twomace" => "Two-Handed Mace",
+        "weapon.twosword" => "Two-Handed Sword",
+        other => other,
+    }
+}
+
+/// Puts the chips beside each other, in as many lines as they need. Returns where the last line ends, and whether somebody is
+/// typing in one of them.
+fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View) -> (f32, bool) {
+    let mut at = start;
+    let mut typing = false;
+    let mut place = |width: f32| {
+        if at.x > start.x && at.x + width > right {
+            at = pos2(start.x, at.y + FLAT + GAP);
         }
-    });
-    let count = result.total.map_or(String::new(), |total| match total {
-        MOST_COUNTED.. => format!("More than {MOST_COUNTED} listed"),
-        total => format!("{total} listed"),
-    });
-    let shown = estimate.comparables.len().min(state.settings.sample as usize);
-    let several = estimate.price.iter().filter(|_| shown > 1);
-    let facts: Vec<String> = several.map(|price| format!("the first {shown} ask {}", format::range_of(price, rates))).collect();
-    let why = "What the sellers ask for items with everything you have chosen. The rest of yours may be better or worse.";
-    state_line(ui, (left, right), card.top() + 53.0, entry, (None, &count, why), &facts, actions);
-    strip(ui, Rect::from_min_max(pos2(left, card.bottom() - 21.0), pos2(right, card.bottom() - 7.0)), result, state);
+        let place = Rect::from_min_size(at, vec2(width, FLAT));
+        at.x += width + GAP;
+        place
+    };
+    let check = &gear.checks[choice.check];
+    for (i, chip) in check.chips.iter().enumerate() {
+        let picked = &mut choice.picks_mut().chips[i];
+        let name = chip_name(chip, picked);
+        let words = ui.painter().layout_no_wrap(name.into(), regular(14.0), theme().text);
+        // Room for the number, and always for the one of the item: typing moves nothing.
+        let own = chip.value.map(|value| digits(value).len().max(2));
+        let field = own.map_or(0.0, |letters| (1.2 + letters as f32) * 8.4);
+        let rect = place(words.size().x + 14.0 + field + if own.is_some() { 3.0 } else { 0.0 });
+        typing |= one_chip(ui, rect, (i, chip), picked, words, field);
+    }
+    let total = check.rows.len();
+    if has_rows(gear) {
+        let text = if count > 0 { format!("{count} of {total}, stats") } else { "Stats ignored".to_string() };
+        let words = ui.painter().layout_no_wrap(text, regular(14.0), theme().text);
+        let chevron = if view.is_folded { 18.0 } else { 0.0 };
+        // As wide as it can get, so that a click on a row does not move it to another line.
+        let widest = ui.painter().layout_no_wrap(format!("{total} of {total}, stats"), regular(14.0), theme().text).size().x;
+        let rect = place(widest.max(words.size().x).max(86.0) + 14.0 + chevron);
+        let t = theme();
+        let response = ui.interact(rect, ui.id().with("stats"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let border = if count > 0 { t.accent } else { t.line };
+        ui.painter().rect(rect, 4, t.inset, stroke(1.0, border), StrokeKind::Inside);
+        let middle = rect.center() - vec2(chevron / 2.0, 0.0);
+        ui.painter().galley(middle - words.size() / 2.0, words, t.text);
+        if view.is_folded {
+            icon(ui.painter(), Icon::Unfold, pos2(rect.right() - 13.0, rect.center().y), 4.5, t.dim);
+        }
+        if response.clicked() {
+            view.is_folded = !view.is_folded;
+        }
+    }
+    (at.y + FLAT, typing)
+}
+
+/// One that counts when it is off says the opposite then.
+fn chip_name(chip: &Chip, picked: &Picked) -> &'static str {
+    match chip.name {
+        "Mirrored" if !picked.is_on => "Not Mirrored",
+        "Sanctified" if !picked.is_on => "Not Sanctified",
+        name => name,
+    }
+}
+
+fn one_chip(
+    ui: &mut Ui,
+    rect: Rect,
+    (id, chip): (usize, &Chip),
+    picked: &mut Picked,
+    words: std::sync::Arc<egui::Galley>,
+    field: f32,
+) -> bool {
+    let t = theme();
+    let button = rect.with_max_x(rect.right() - field);
+    let response = ui.interact(button, ui.id().with(("chip", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+    if response.clicked() {
+        picked.is_on = !picked.is_on;
+    }
+    let is_marked = picked.is_on || chip.counts_off;
+    ui.painter().rect(rect, 4, t.inset, stroke(1.0, if is_marked { t.accent } else { t.line }), StrokeKind::Inside);
+    ui.painter().galley(pos2(rect.left() + 7.0, rect.center().y - words.size().y / 2.0), words, t.text);
+    if chip.value.is_none() {
+        return false;
+    }
+    // Of the level somebody needs less is better, and of everything else more.
+    let is_most = traits()[chip.place].lower_is_better;
+    let value = if is_most { &mut picked.most } else { &mut picked.least };
+    let place = Rect::from_min_max(pos2(rect.right() - field - 3.0, rect.top()), pos2(rect.right() - 3.0, rect.bottom()));
+    let number = NumberField {
+        id: ui.id().with(("number", id)),
+        rect: place,
+        value,
+        usual: chip.value,
+        step: 100,
+        hint: "",
+        corners: CornerRadius::same(3),
+        fill: None,
+    };
+    let typed = number.show(ui);
+    if typed.is_touched {
+        picked.is_on = true;
+    }
+    // An empty one asks for nothing.
+    if !typed.has_focus && value_of(picked, is_most).is_none() {
+        picked.is_on = false;
+        *(if is_most { &mut picked.most } else { &mut picked.least }) = chip.value;
+    }
+    typed.has_focus
+}
+
+fn value_of(picked: &Picked, is_most: bool) -> Option<i32> {
+    if is_most {
+        picked.most
+    } else {
+        picked.least
+    }
+}
+
+// ---------- the rows ----------
+
+/// `Pseudo` and `Base item`.
+fn tabs(ui: &mut Ui, gear: &Gear, choice: &mut Choice) {
+    let t = theme();
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), FLAT), Sense::hover());
+    let bottom = line.bottom() - 0.5;
+    let mut x = line.left() + 20.0;
+    ui.painter().hline(line.left()..=x, bottom, stroke(1.0, t.line));
+    for (i, check) in gear.checks.iter().enumerate() {
+        let text = if check.preset == Preset::Base { "Base item" } else { "Pseudo" };
+        let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), t.text);
+        let place = Rect::from_min_max(pos2(x, line.top()), pos2(x + galley.size().x + 18.0, line.bottom()));
+        let response = ui.interact(place, ui.id().with(("tab", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let is_open = choice.check == i;
+        let first = i == 0;
+        let last = i + 1 == gear.checks.len();
+        let corners = CornerRadius { nw: if first { 4 } else { 0 }, ne: if last { 4 } else { 0 }, sw: 0, se: 0 };
+        ui.painter().rect_filled(place, corners, if !is_open && response.hovered() { t.hover } else { t.background });
+        if is_open {
+            // Dark on top, and at the bottom a part of the page.
+            let mut mesh = Mesh::default();
+            let inside = place.shrink(1.0);
+            for (corner, color) in [
+                (inside.left_top(), t.inset),
+                (inside.right_top(), t.inset),
+                (inside.right_bottom(), t.background),
+                (inside.left_bottom(), t.background),
+            ] {
+                mesh.colored_vertex(corner, color);
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            ui.painter().add(Shape::mesh(mesh));
+        }
+        ui.painter().rect_stroke(place, corners, stroke(1.0, t.line), StrokeKind::Inside);
+        if is_open {
+            ui.painter().hline(place.shrink(1.0).x_range(), bottom, stroke(1.5, t.background));
+        }
+        ui.painter().galley(place.center() - galley.size() / 2.0, galley, if is_open || response.hovered() { t.text } else { t.dim });
+        if response.clicked() {
+            choice.check = i;
+        }
+        x = place.right() - 1.0;
+    }
+    ui.painter().hline(x..=line.right(), bottom, stroke(1.0, t.line));
+}
+
+/// The button that folds the rows up, and the switches for what is shown in them.
+fn fold(ui: &mut Ui, check: &Check, view: &mut View) {
+    let t = theme();
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOLD), Sense::hover());
+    let place = Rect::from_min_size(line.min, vec2(130.0, FOLD - 4.0));
+    let response = ui.interact(place, ui.id().with("fold"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let corners = CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 };
+    ui.painter().rect_filled(place, corners, if response.hovered() { t.line } else { t.hover });
+    let ink = if response.hovered() { t.text } else { t.dim };
+    let word = ui.painter().text(place.center() - vec2(8.0, 0.0), Align2::CENTER_CENTER, "Collapse", regular(14.0), ink);
+    icon(ui.painter(), Icon::Fold, pos2(word.right() + 14.0, place.center().y), 4.5, ink);
+    if response.clicked() {
+        view.is_folded = true;
+    }
+    let middle = place.center().y + 2.0;
+    if check.rows.iter().any(|row| row.hidden.is_some()) {
+        let hint = "Shows what hardly ever matters, instead of the others";
+        small_switch(ui, pos2(place.right() + 16.0, middle), false, "Hidden", &mut view.with_hidden, hint);
+    }
+    let hint = "Whoever points at a row sees the modifiers it comes from";
+    small_switch(ui, pos2(line.right(), middle), true, "Mods", &mut view.with_parts, hint);
+}
+
+// ---------- other sites ----------
+
+/// What other sites know about the item. They stand at the bottom, however much there is above them.
+fn links(ui: &mut Ui, page: Rect, item: &Item, gear: &Gear, actions: &mut Vec<Action>) {
+    // Without its English name nobody can find it there.
+    let Some(kind) = gear.kind else { return };
+    let text = encode(&item.identity);
+    let wiki = format!("https://www.poe2wiki.net/wiki/{}", encode(&kind.replace(' ', "_")));
+    let database = format!("https://poe2db.tw/us/{}", encode(&kind.replace(' ', "_").replace('\'', "")));
+    let filter = format!("https://filterblade.xyz/?game=Poe2&importItem={text}");
+    let craft = format!("https://craftofexile.com/?game=poe2&eimport={text}");
+    let all = [
+        ("wiki", wiki, "Opens its type on poe2wiki.net", true),
+        ("poedb", database, "Opens its type on poe2db.tw", true),
+        ("filter", filter, "Opens the item on filterblade.xyz", true),
+        ("CoE", craft, "Opens the item on craftofexile.com", gear.facts.is_open()),
+    ];
+    let shown: Vec<_> = all.into_iter().filter(|(.., is_there)| *is_there).collect();
+    let width = (page.width() - 4.0 * (shown.len() - 1) as f32) / shown.len() as f32;
+    for (i, (word, url, hint, _)) in shown.into_iter().enumerate() {
+        let left = page.left() + i as f32 * (width + 4.0);
+        let place = Rect::from_min_size(pos2(left, page.bottom() - FLAT), vec2(width, FLAT));
+        if flat(ui, place, word, None, true).on_hover_text(hint).clicked() {
+            actions.push(Action::Open(url));
+        }
+    }
 }

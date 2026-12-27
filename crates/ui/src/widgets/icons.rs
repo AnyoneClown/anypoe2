@@ -16,7 +16,6 @@ pub(crate) enum Icon {
     Copy,
     Trash,
     Refresh,
-    Search,
     Paste,
     Plus,
     Minus,
@@ -25,6 +24,12 @@ pub(crate) enum Icon {
     Instant,
     Person,
     Hide,
+    /// An eye that is closed: this is hardly ever needed.
+    Hidden,
+    /// What was hidden comes back.
+    Unfold,
+    Fold,
+    Clock,
     Sort,
     Edit,
 }
@@ -80,15 +85,21 @@ pub(crate) fn icon(painter: &Painter, icon: Icon, c: Pos2, r: f32, color: Color3
             painter.add(Shape::line(arc(c, r * 0.8, 0.02, 0.8), s));
             filled(&[(0.95, -0.85), (0.95, -0.05), (0.2, -0.45)]);
         }
-        Icon::Search => {
-            painter.circle_stroke(c + vec2(-0.2, -0.2) * r, r * 0.68, s);
-            line(&[(0.3, 0.3), (0.95, 0.95)]);
-        }
         Icon::Paste => {
             closed(&[(-0.75, -0.65), (0.75, -0.65), (0.75, 0.95), (-0.75, 0.95)]);
             filled(&[(-0.4, -0.95), (0.4, -0.95), (0.4, -0.35), (-0.4, -0.35)]);
         }
-        Icon::Hide => line(&[(-0.75, -0.3), (0.0, 0.4), (0.75, -0.3)]),
+        Icon::Hide | Icon::Unfold => line(&[(-0.75, -0.3), (0.0, 0.4), (0.75, -0.3)]),
+        Icon::Fold => line(&[(-0.75, 0.3), (0.0, -0.4), (0.75, 0.3)]),
+        Icon::Hidden => {
+            line(&[(-1.1, 0.0), (-0.6, -0.5), (0.0, -0.68), (0.6, -0.5), (1.1, 0.0), (0.6, 0.5), (0.0, 0.68), (-0.6, 0.5), (-1.1, 0.0)]);
+            painter.circle_filled(c, r * 0.28, color);
+            line(&[(-0.85, 0.95), (0.85, -0.95)]);
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, r * 0.9, s);
+            line(&[(0.0, -0.5), (0.0, 0.05), (0.4, 0.3)]);
+        }
         Icon::Sort => {
             for (y, end) in [(-0.65, 0.9), (0.0, 0.35), (0.65, -0.2)] {
                 line(&[(-0.9, y), (end, y)]);

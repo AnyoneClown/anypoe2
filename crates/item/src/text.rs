@@ -21,17 +21,55 @@ pub(super) enum Line {
     },
 }
 
+/// Which end of a range.
+#[derive(Clone, Copy)]
+pub(super) enum End {
+    First,
+    Last,
+}
+
 /// `"Monsters have 18(15-20)% chance… — Unscalable Value"` → `"Monsters have 18% chance…"`.
 pub(super) fn without_ranges(line: &str) -> String {
+    replace_ranges(line, |own, _| own.to_string())
+}
+
+/// The same with one end of every range in place of the value: `"Monsters have 15% chance…"`.
+pub(super) fn with_ranges(line: &str, end: End) -> String {
+    replace_ranges(line, |own, range| {
+        // The first letter may be the sign of the number.
+        let middle = range.char_indices().skip(1).find(|(_, c)| *c == '-').map(|(at, _)| at);
+        let (first, last) = middle.map_or((range, range), |at| (&range[..at], &range[at + 1..]));
+        let chosen = match end {
+            End::First => first,
+            End::Last => last,
+        };
+        let has_sign = |text: &str| text.starts_with(['+', '-']);
+        let sign = if own.starts_with('+') && !has_sign(chosen) { "+" } else { "" };
+        if chosen.contains(|c: char| c.is_ascii_digit()) {
+            format!("{sign}{chosen}")
+        } else {
+            own.to_string()
+        }
+    })
+}
+
+/// `change` gets every number that has a range, with its sign, and the range.
+fn replace_ranges(line: &str, change: impl Fn(&str, &str) -> String) -> String {
     let line = line.split(" — ").next().unwrap_or(line);
     let mut result = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(open) = rest.find('(') {
-        let after_number = rest[..open].ends_with(|c: char| c.is_ascii_digit());
+        let before = &rest[..open];
+        let words = before.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
+        let words = words.strip_suffix(['+', '-']).unwrap_or(words);
         let close = rest[open..].find(')').map(|i| open + i);
         match close {
-            Some(close) if after_number && rest[open + 1..close].chars().all(|c| c.is_ascii_digit() || "-+.".contains(c)) => {
-                result.push_str(&rest[..open]);
+            Some(close)
+                if before.ends_with(|c: char| c.is_ascii_digit())
+                    && rest[open + 1..close].chars().all(|c| c.is_ascii_digit() || "-+.".contains(c)) =>
+            {
+                result += words;
+                result += &change(&before[words.len()..], &rest[open + 1..close]);
                 rest = &rest[close + 1..];
             }
             _ => {
@@ -100,6 +138,11 @@ mod tests {
         assert_eq!(mod_template("Monsters have 18% chance to Poison on Hit"), "Monsters have #% chance to Poison on Hit");
         assert_eq!(mod_template("+1.5% to (hidden) 20"), "+#% to (hidden) #");
         assert_eq!(without_ranges("Players have -12(-10--15)% to X (Y) 3(2.5-4)"), "Players have -12% to X (Y) 3");
+        let ends = |line| [End::First, End::Last].map(|end| with_ranges(line, end));
+        assert_eq!(ends("+38(36-40)% to X"), ["+36% to X", "+40% to X"]);
+        assert_eq!(ends("have -12(-10--15)% to X (Y) 3(2.5-4), 7(7)"), ["have -10% to X (Y) 2.5, 7", "have -15% to X (Y) 4, 7"]);
+        assert_eq!(ends("Adds 54(37-55) to 94(63-94) Y — Unscalable Value"), ["Adds 37 to 63 Y", "Adds 55 to 94 Y"]);
+        assert_eq!(ends("5% increased Light Radius"), ["5% increased Light Radius"; 2]);
     }
 
     #[test]

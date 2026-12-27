@@ -255,10 +255,14 @@ fn a_rare_item_waits_for_the_choice_of_the_player() {
     s.remove(1);
     s.undo();
     s.search_again(1, None);
-    s.search_again(1, Some(Vec::new()));
     assert!(is_waiting(&s) && !s.entries[0].is_queued());
+    // They may look for the type alone.
+    s.search_again(1, Some(Vec::new()));
+    assert!(s.entries[0].is_queued() && !s.entries[0].needs_choice());
+    s.search_again(1, None);
+    assert!(is_waiting(&s));
 
-    let life = s.entries[0].item.measures().into_iter().find(|(measure, _)| measure.key() == "explicit.stat_3299347043").unwrap();
+    let life = s.entries[0].item.measures().into_iter().find(|(measure, _)| measure.key() == "pseudo.pseudo_total_life").unwrap();
     s.search_again(1, Some(vec![life]));
     assert!(s.entries[0].is_queued() && !s.entries[0].needs_choice());
     // In another league the same is searched for.

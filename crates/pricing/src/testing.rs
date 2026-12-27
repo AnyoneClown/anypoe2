@@ -23,16 +23,7 @@ pub fn rates() -> Rates {
 }
 
 pub fn listing(seller: &str, amount: f64, currency: &str) -> Listing {
-    Listing {
-        seller: seller.into(),
-        amount,
-        currency: currency.into(),
-        indexed: None,
-        instant: true,
-        corrupted: false,
-        values: Vec::new(),
-        lines: Vec::new(),
-    }
+    Listing { seller: seller.into(), amount, currency: currency.into(), indexed: None, instant: true, ..Listing::default() }
 }
 
 /// The answer to a search for this item a moment ago: one listing at this price, or none at all.
@@ -78,11 +69,12 @@ pub fn found(
         spec: steps[stage.min(steps.len() - 1)].clone(),
         url: String::new(),
         total: Some(listings.len() as u64),
-        estimate: estimate(&listings, &own, rates, settings, stage, unix_now()),
+        estimate: estimate(&listings, &own, rates, settings, stage, unix_now()).times(item.count()),
         own,
         stage,
         listings,
         stack: None,
+        count: item.count(),
         found_at: unix_now(),
     };
     (result, Conditions::new(item, None, settings))

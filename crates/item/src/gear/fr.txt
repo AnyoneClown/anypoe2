@@ -8575,7 +8575,6 @@
 +Vous Récupérez #% de Mana en Tuant
 -Vous perdez #% de Mana en Tuant
 
-
 +Vous récupérez # % de votre maximum de mana quand un charme est utilisé.
 
 +Vous Récupérez #% de votre Mana maximal lorsque vous consommez une Charge de pouvoir

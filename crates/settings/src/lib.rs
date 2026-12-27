@@ -195,8 +195,10 @@ impl Settings {
             Measure::Modifier(_) => {
                 !has(&self.ignored_mods, measure) && (has(&self.wanted_mods, measure) || item.role(measure) != Role::Idle)
             }
+            // With fewer it would be another thing.
+            Measure::Points => true,
             // The player has chosen these one by one.
-            Measure::Trait(_) => true,
+            Measure::Trait(_) | Measure::Far(_) | Measure::Present(_) => true,
         }
     }
 

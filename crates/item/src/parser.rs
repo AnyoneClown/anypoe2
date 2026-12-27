@@ -128,7 +128,7 @@ pub fn parse(text: &str) -> Option<Item> {
 
     let rarity = header.iter().find_map(|l| labelled(l, &RARITY_LABELS)).and_then(rarity_of)?;
     match kind {
-        Kind::Good(_) => {}
+        Kind::Good(_) | Kind::Piece(_) => {}
         _ if rarity == Rarity::Currency => return None,
         // It is found by its name, and nobody knows the names yet.
         Kind::Gear(_) if rarity == Rarity::Unique => return None,
@@ -155,7 +155,7 @@ pub fn parse(text: &str) -> Option<Item> {
         read_section(&mut item, section);
     }
     if let Kind::Gear(gear) = &mut item.kind {
-        gear.finish(item.corrupted);
+        gear.finish(item.rarity, item.corrupted, item.unidentified);
     }
     Some(item)
 }
@@ -166,8 +166,11 @@ fn read_section(item: &mut Item, section: &[&str]) {
     while let [line, after @ ..] = rest {
         rest = after;
         if line.starts_with('{') {
-            inside = if IMPLICIT_HEADERS.iter().any(|h| line.contains(h)) { Inside::Implicit } else { Inside::Modifier };
-            if MOD_HEADERS.iter().any(|h| line.contains(h)) {
+            // The French client writes both `Préfixe` and `Modificateur de préfixe`.
+            let header = line.to_lowercase();
+            let is_one_of = |known: &[&str]| known.iter().any(|known| header.contains(&known.to_lowercase()));
+            inside = if is_one_of(&IMPLICIT_HEADERS) { Inside::Implicit } else { Inside::Modifier };
+            if is_one_of(&MOD_HEADERS) {
                 item.mods = Some(item.mods.unwrap_or(0) + 1);
             }
             item.kind.rules_mut().header(line);
@@ -210,7 +213,7 @@ fn rarity_of(name: &str) -> Option<Rarity> {
 }
 
 /// The line may also carry the tier: `Unidentified (Tier 3)`.
-fn is_unidentified(line: &str) -> bool {
+pub(super) fn is_unidentified(line: &str) -> bool {
     let word = line.split(['(', '（']).next().unwrap_or(line).trim_end();
     UNIDENTIFIED.contains(&word)
 }

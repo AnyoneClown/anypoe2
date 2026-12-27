@@ -1,4 +1,4 @@
-//! What is priced: waystones, tablets, and everything that is exchanged.
+//! What is priced: waystones, tablets, what is worn, everything that is exchanged, and the few things sold only on trade.
 //!
 //! What differs from one kind of items to another is behind `Rules`. A new kind is a struct with its
 //! rules, one more variant of [`Kind`] and of [`Class`], a line in `Kind::recognise` and one in
@@ -15,6 +15,7 @@ pub mod gear;
 pub mod good;
 mod measure;
 mod parser;
+pub mod piece;
 pub mod table;
 mod tablet;
 #[cfg(any(test, feature = "testing"))]
@@ -28,6 +29,7 @@ pub use gear::Gear;
 pub use good::Good;
 pub use measure::{Limits, Measure};
 pub use parser::parse;
+pub use piece::Piece;
 pub use tablet::Tablet;
 pub use waystone::{PropDef, Values, Waystone, PROPS, PROP_COUNT};
 pub use worth::Role;
@@ -68,6 +70,7 @@ pub enum Kind {
     Tablet(Tablet),
     Good(Good),
     Gear(Gear),
+    Piece(Piece),
 }
 
 /// The kinds without anything that belongs to one item.
@@ -78,6 +81,8 @@ pub enum Class {
     Good,
     /// What is worn or held. The player chooses what a similar one must have.
     Gear,
+    /// The keys of some bosses and trials, wombgifts and the like: they are sold only on trade.
+    Piece,
 }
 
 impl Class {
@@ -90,7 +95,7 @@ impl Class {
             Self::Waystone => "waystone",
             Self::Tablet => "tablet",
             Self::Good => "currency item",
-            Self::Gear => "item",
+            Self::Gear | Self::Piece => "item",
         }
     }
 }
@@ -129,7 +134,9 @@ impl Kind {
     /// What the line with the type of the item says.
     fn recognise(line: &str) -> Option<Self> {
         let tablet = || Tablet::recognise(line).map(Self::Tablet);
-        Waystone::recognise(line).map(Self::Waystone).or_else(tablet).or_else(|| Good::recognise(line).map(Self::Good))
+        let piece = || Piece::recognise(line).map(Self::Piece);
+        let good = || Good::recognise(line).map(Self::Good);
+        Waystone::recognise(line).map(Self::Waystone).or_else(tablet).or_else(good).or_else(piece)
     }
 
     fn rules(&self) -> &dyn Rules {
@@ -138,6 +145,7 @@ impl Kind {
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
             Self::Gear(gear) => gear,
+            Self::Piece(piece) => piece,
         }
     }
 
@@ -147,6 +155,7 @@ impl Kind {
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
             Self::Gear(gear) => gear,
+            Self::Piece(piece) => piece,
         }
     }
 }
@@ -156,6 +165,9 @@ pub fn listed(item: &Value) -> Limits {
     if let Some(tablet) = Tablet::listed(item) {
         return tablet;
     }
+    if let Some(piece) = Piece::listed(item) {
+        return piece;
+    }
     if is_gear(item) {
         Gear::listed(item)
     } else {
@@ -163,19 +175,15 @@ pub fn listed(item: &Value) -> Limits {
     }
 }
 
-/// The modifiers of something to wear or to hold that was found on trade, one in every line. Others have none here.
-pub fn listed_lines(item: &Value) -> Vec<String> {
-    if is_gear(item) {
-        Gear::lines(item)
-    } else {
-        Vec::new()
-    }
+/// What to look at on something to wear or to hold that was found on trade. Others have nothing here.
+pub fn look_of(item: &Value) -> Option<gear::Look> {
+    is_gear(item).then(|| gear::Look::of(item))
 }
 
-/// It is neither a waystone nor a tablet. Nothing else is searched for.
+/// It is nothing else that is searched for.
 fn is_gear(item: &Value) -> bool {
     let base = item["baseType"].as_str().or(item["typeLine"].as_str());
-    base.is_some_and(|base| Waystone::recognise(base).is_none() && table::type_named(base).is_none())
+    base.is_some_and(|base| Waystone::recognise(base).is_none() && table::type_named(base).is_none() && !piece::is_piece(base))
 }
 
 /// How trade tells the items of one kind from all others. The names are English, because trade knows
@@ -245,7 +253,24 @@ impl Item {
         match &self.kind {
             Kind::Good(good) => Some(good.what().trade),
             Kind::Gear(gear) => gear.picture,
+            Kind::Piece(piece) => Some(piece.what.picture).filter(|picture| !picture.is_empty()),
             Kind::Waystone(_) | Kind::Tablet(_) => None,
+        }
+    }
+
+    /// How many of the same thing lie in the stack.
+    pub fn count(&self) -> u32 {
+        match &self.kind {
+            Kind::Good(good) => good.count,
+            Kind::Piece(piece) => piece.count,
+            _ => 1,
+        }
+    }
+
+    pub fn piece(&self) -> Option<&Piece> {
+        match &self.kind {
+            Kind::Piece(piece) => Some(piece),
+            _ => None,
         }
     }
 

@@ -22,7 +22,7 @@ fn listing(i: usize) -> Listing {
         instant: true,
         corrupted: false,
         values: (0..5).map(|p| (Measure::Property(p), 90)).collect(),
-        lines: Vec::new(),
+        ..Listing::default()
     }
 }
 

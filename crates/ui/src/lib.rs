@@ -83,6 +83,8 @@ pub struct App {
     waiting: Vec<egui::Event>,
     /// Where the messages are.
     line: Rect,
+    /// The panel has the keyboard because of a field in the popup, and whether Windows has given it already.
+    typing: Option<bool>,
 }
 
 /// A click that has changed what the next one does.
@@ -122,6 +124,7 @@ impl App {
             guarded: None,
             waiting: Vec::new(),
             line: Rect::NOTHING,
+            typing: None,
         }
     }
 
@@ -267,8 +270,34 @@ impl App {
         if has_list && context.input(|i| i.pointer.any_click()) {
             self.guard_second_click(context, SAME_PLACE);
         }
+        self.follow_typing(context);
         for action in actions {
             self.apply(context, action);
+        }
+    }
+
+    /// The game has the keyboard all the time, apart from while somebody types a number into the popup.
+    fn follow_typing(&mut self, context: &egui::Context) {
+        if !self.details.typing {
+            if self.typing.take().is_some() {
+                self.desktop().set_editing(false);
+            }
+            return;
+        }
+        let is_active = context.input(|input| input.focused);
+        match self.typing {
+            None => {
+                self.typing = Some(false);
+                self.desktop().set_editing(true);
+            }
+            Some(false) => self.typing = Some(is_active),
+            // Whoever has clicked into the game goes on there.
+            Some(true) if !is_active => context.memory_mut(|memory| {
+                if let Some(field) = memory.focused() {
+                    memory.surrender_focus(field);
+                }
+            }),
+            Some(true) => {}
         }
     }
 
@@ -281,6 +310,7 @@ impl App {
             self.page = Page::List;
         }
         let popup = state.in_popup();
+        self.details.typing = false;
         let page = match self.page {
             _ if self.settings.is_some() => Page::Settings,
             _ if has_form => Page::RegexForm,

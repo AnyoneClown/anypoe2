@@ -2,12 +2,13 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `gear`, `gear-found`, `settings-1` … `settings-5`, `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`,
-//! `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
+//! `problems`, `gear`, `gear-bow`, `gear-boots`, `gear-amulet`, `gear-found`, `settings-1` … `settings-5`,
+//! `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`, `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
 //! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as
-//! `s125`, `n2` to select the second item, `closed` to show it without its details, and `orbs` for
-//! the real pictures, or `orbs=folder` for those saved as `chaos.png`, `Breach_Tablet.png` and so on.
+//! `s125`, `n2` to select the second item, `closed` to show it without its details, `at=200,300` for a
+//! click at this place, `over=200,300` to leave the mouse there, and `orbs` for the real pictures, or
+//! `orbs=folder` for those saved as `chaos.png`, `Breach_Tablet.png` and so on.
 //!
 //! `live picture.png stone.txt tablet.txt` prices real items from text files first.
 
@@ -42,6 +43,8 @@ struct Preview {
     frame: u32,
     /// Where to click, frame by frame.
     clicks: Vec<Pos2>,
+    /// Where the mouse rests after that, until its hint is there.
+    rest: Option<Pos2>,
 }
 
 /// Whatever the player copies here is not really on the clipboard.
@@ -57,7 +60,10 @@ impl eframe::App for Preview {
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
         // Every click takes three frames: move, press, release.
         let step = self.frame.saturating_sub(4);
-        let Some(&pos) = self.clicks.get(step as usize / 3) else { return };
+        let Some(&pos) = self.clicks.get(step as usize / 3) else {
+            input.events.extend(self.rest.map(Event::PointerMoved).filter(|_| step as usize == 3 * self.clicks.len()));
+            return;
+        };
         match step % 3 {
             0 => input.events.push(Event::PointerMoved(pos)),
             n => input.events.push(Event::PointerButton {
@@ -75,7 +81,7 @@ impl eframe::App for Preview {
             return;
         }
         self.frame += 1;
-        if self.frame == 24 {
+        if self.frame == if self.rest.is_some() { 90 } else { 24.max(3 * self.clicks.len() as u32 + 12) } {
             context.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         let shot = context
@@ -195,7 +201,7 @@ fn main() -> eframe::Result {
         if mode.starts_with("currency") {
             fill_stacks(&shared, &rates);
         } else if mode.starts_with("gear") {
-            fill_gear(&shared, &rates, mode == "gear-found");
+            fill_gear(&shared, &rates, &mode);
             if !settings.details_open {
                 shared.lock().popup = None;
             }
@@ -239,14 +245,13 @@ fn main() -> eframe::Result {
             };
         }
     }
-    if mode == "gear" && settings.details_open {
-        // The damage and the speed, and for the speed a lower limit.
-        clicks = vec![Pos2::new(150.0, 184.0), Pos2::new(150.0, 375.0), Pos2::new(331.0, 375.0)];
-    }
     if mode == "regexes" {
         // The first one is copied, and then the mouse is away.
         clicks = vec![Pos2::new(200.0, 110.0), Pos2::new(200.0, height - 90.0)];
     }
+    let place = |text: &str| text.split_once(',').and_then(|(x, y)| Some(Pos2::new(x.parse().ok()?, y.parse().ok()?)));
+    clicks.extend(options.iter().filter_map(|o| place(o.strip_prefix("at=")?)));
+    let rest = options.iter().find_map(|o| place(o.strip_prefix("over=")?));
     let viewport =
         egui::ViewportBuilder::default().with_inner_size([PANEL_WIDTH * scale, height * scale]).with_decorations(false).with_active(false);
     let native = eframe::NativeOptions { viewport, ..Default::default() };
@@ -274,7 +279,7 @@ fn main() -> eframe::Result {
         if let Some(tab) = mode.strip_prefix("settings-").and_then(|n| n.parse::<usize>().ok()) {
             app.open_settings(tab - 1);
         }
-        Ok(Box::new(Preview { shared, app, mode, output, frame: 0, clicks }) as Box<dyn eframe::App>)
+        Ok(Box::new(Preview { shared, app, mode, output, frame: 0, clicks, rest }) as Box<dyn eframe::App>)
     };
     eframe::run_native("preview", native, Box::new(create))
 }

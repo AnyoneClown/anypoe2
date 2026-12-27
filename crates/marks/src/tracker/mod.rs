@@ -144,7 +144,9 @@ impl Marks {
     pub fn inventory(&self) -> Vec<u64> {
         let taken = self.taken.map(|(cell, _)| cell);
         let is_there = |m: &&Mark| m.place == Place::Inventory && !m.removed && Some(m.cell) != taken;
-        self.board.marks.iter().filter(is_there).filter(|m| m.item.class != Class::Good).map(|m| m.item.id).collect()
+        // The card that adds them up has a line for each of these two.
+        let is_added = |m: &&Mark| Class::WITH_TAB.contains(&m.item.class);
+        self.board.marks.iter().filter(is_there).filter(is_added).map(|m| m.item.id).collect()
     }
 
     pub fn set_hidden(&mut self, hidden: bool) {

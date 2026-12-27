@@ -9507,7 +9507,6 @@
 
 +Recover #% of maximum Mana on Kill
 -Lose #% of maximum Mana on Kill
-
 +Recover #% of maximum Mana on Kill (Jewel)
 
 +Recover #% of maximum Mana when a Charm is used

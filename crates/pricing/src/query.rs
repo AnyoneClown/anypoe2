@@ -1,6 +1,8 @@
 //! What to search for.
 
-use item::gear::{digits, Source};
+use super::choice::{Choice, Terms};
+use item::gear::{digits, traits, Gear, Preset, Source};
+use item::piece::level_of;
 use item::{Item, Limits, Measure, Rarity, Role, Target, PROPS};
 use serde_json::{json, Map, Value};
 use settings::{ListedWithin, ListingStatus, Settings};
@@ -40,6 +42,41 @@ pub struct QuerySpec {
     /// tablets are the ones without what everybody wants.
     pub extras: Vec<Measure>,
     pub missing: usize,
+    /// Also from sellers who have to be there.
+    in_person: bool,
+    /// Only for something to wear or to hold.
+    wanted: Option<Box<Wanted>>,
+}
+
+/// What the player wants of something to wear or to hold, as trade has to be asked.
+#[derive(Clone, Debug, Default, Eq)]
+struct Wanted {
+    /// Everything the item has, in the order in which the player sees it.
+    all: Vec<Condition>,
+    /// What none of them may be: `mirrored`.
+    never: Vec<&'static str>,
+    status: Option<&'static str>,
+    listed: Option<&'static str>,
+    currency: Option<&'static str>,
+}
+
+/// Two of them are the same if trade gives the same answer, and that does not depend on what is switched off.
+impl PartialEq for Wanted {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |wanted: &Self| (wanted.status, wanted.listed, wanted.currency);
+        let chosen = |wanted: &'_ Self| wanted.all.iter().filter(|condition| condition.is_on).copied().collect::<Vec<_>>();
+        of(self) == of(other) && self.never == other.never && chosen(self) == chosen(other)
+    }
+}
+
+/// One of the things it has. Those that were not chosen are told to the site too: whoever opens it there finds them switched
+/// off, and only has to click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Condition {
+    place: usize,
+    least: Option<i32>,
+    most: Option<i32>,
+    is_on: bool,
 }
 
 impl QuerySpec {
@@ -50,6 +87,12 @@ impl QuerySpec {
         let own = compared(item, settings);
         let strict = Self::with_limits(item, own.clone(), settings);
         let mut steps = Vec::new();
+        if item.piece().is_some() {
+            // One is like another, so there are no weaker ones. But some of them cannot be bought right away from anybody.
+            let is_instant = settings.listing_status == ListingStatus::Securable;
+            let in_person = is_instant.then(|| Self { in_person: true, ..strict.clone() });
+            return std::iter::once(strict).chain(in_person).collect();
+        }
         if settings.widen_search {
             let has_extras = own.iter().any(|(measure, _)| is_extra(item, *measure));
             let weaker = if has_extras { WIDEN_EXTRAS } else { WIDEN_STEPS };
@@ -69,16 +112,71 @@ impl QuerySpec {
 
     /// The same search with limits chosen by hand.
     pub fn with_limits(item: &Item, limits: Limits, settings: &Settings) -> Self {
+        if let Some(gear) = item.gear() {
+            return Self::of_gear(item, gear, limits, settings);
+        }
         let mut target = item.target();
         target.eight_mods &= settings.match_eight_mods;
         Self {
             target,
             // Without this, cheap unidentified items would be compared with ordinary ones.
-            identified: (item.rarity != Rarity::Normal).then_some(!item.unidentified),
+            identified: (item.rarity != Rarity::Normal && item.piece().is_none()).then_some(!item.unidentified),
             corrupted: settings.match_corrupted.then_some(item.corrupted),
             limits: in_order(limits),
             extras: Vec::new(),
             missing: 0,
+            in_person: false,
+            wanted: None,
+        }
+    }
+
+    /// The rules for what is not a modifier are those of Exiled Exchange 2 (MIT, see NOTICE.txt).
+    fn of_gear(item: &Item, gear: &Gear, limits: Limits, settings: &Settings) -> Self {
+        let (choice, facts) = (Choice::of(gear, &limits, settings), &gear.facts);
+        let has = |id: &str| limits.iter().any(|(measure, _)| measure.id() == id);
+        let (check, picks) = (&gear.checks[choice.check], choice.picks());
+        let rows = check.rows.iter().zip(&picks.rows).map(|(row, picked)| Condition {
+            place: row.ways[picked.way].place,
+            least: picked.least,
+            most: picked.most,
+            is_on: picked.is_on,
+        });
+        let mut all: Vec<Condition> = rows.collect();
+        // An older version may have asked for something that is told in another way now.
+        let is_told = |place: usize| check.rows.iter().any(|row| row.ways.iter().any(|way| way.place == place));
+        let others = limits.iter().filter_map(|(measure, _)| if let Measure::Trait(place) = measure { Some(*place) } else { None });
+        for place in others.filter(|place| !matches!(traits()[*place].source, Source::Property | Source::Choice) && !is_told(*place)) {
+            let (least, most) = ends(&limits, place);
+            all.push(Condition { place, least, most, is_on: true });
+        }
+
+        let is_corrupted = facts.corrupted != choice.other_corruption;
+        // What is done to a magic jewel cannot be done to a corrupted one, so there it matters both ways.
+        let is_told_apart = item.rarity == Rarity::Magic && gear.class.category == "jewel";
+        let is_sanctified = facts.sanctified && !has("not_sanctified");
+        let is_open = !facts.unmodifiable && !is_sanctified;
+        let never = [
+            ("twice_corrupted", is_corrupted && !facts.twice_corrupted && is_open),
+            ("fractured_item", check.preset != Preset::Pseudo && gear.modifiers.iter().all(|m| m.source != Source::Fractured)),
+            ("mirrored", !facts.mirrored || has("not_mirrored")),
+            ("sanctified", if facts.sanctified || is_corrupted && !is_told_apart { has("not_sanctified") } else { true }),
+        ];
+        let rarity = match () {
+            _ if has("only_magic") => "magic",
+            _ if has("only_normal") => "normal",
+            _ => "nonunique",
+        };
+        let Terms { status, listed, currency } = choice.terms;
+        let never = never.into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect();
+        Self {
+            target: Target { base: gear.kind.filter(|_| has("exact_type")), rarity, ..item.target() },
+            identified: has("unidentified").then_some(false),
+            corrupted: (is_open && (!is_corrupted || is_told_apart)).then_some(is_corrupted),
+            limits: in_order(limits),
+            extras: Vec::new(),
+            missing: 0,
+            in_person: false,
+            wanted: Some(Box::new(Wanted { all, never, status, listed, currency })),
         }
     }
 
@@ -100,12 +198,14 @@ impl QuerySpec {
             limits: in_order(limits.into_iter().map(|(measure, value)| (measure, loosen(measure, value, percent))).collect()),
             extras: if may_lack { extras.iter().map(|(measure, _)| *measure).collect() } else { Vec::new() },
             missing: if may_lack { missing } else { 0 },
+            in_person: self.in_person,
+            wanted: None,
         }
     }
 
     /// The player has chosen every condition, and nothing here knows more about them than trade does.
     pub fn is_chosen(&self) -> bool {
-        self.limits.iter().any(|(measure, _)| measure.of_gear().is_some())
+        self.wanted.is_some()
     }
 
     /// Whether every listing that fits `other` also fits this wider search.
@@ -113,8 +213,8 @@ impl QuerySpec {
         if self.is_chosen() || other.is_chosen() {
             return self == other;
         }
-        let Self { target, identified, corrupted, limits, extras, missing } = self;
-        if (target, identified, corrupted) != (&other.target, &other.identified, &other.corrupted) {
+        let Self { target, identified, corrupted, limits, extras, missing, in_person, wanted: _ } = self;
+        if (target, identified, corrupted, in_person) != (&other.target, &other.identified, &other.corrupted, &other.in_person) {
             return false;
         }
         // What the listings may lack here: for sure, and only if they lack it there too.
@@ -147,8 +247,10 @@ impl QuerySpec {
         lacking <= self.missing
     }
 
-    pub(super) fn is_unfiltered(&self) -> bool {
-        self.limits.is_empty()
+    /// Whether it finds everything there is, so that nothing more can be found.
+    pub(super) fn is_unfiltered(&self, settings: &Settings) -> bool {
+        let is_piece = self.target.category.is_empty();
+        self.limits.is_empty() && !(is_piece && settings.listing_status == ListingStatus::Securable)
     }
 
     pub fn limit(&self, measure: Measure) -> Option<i32> {
@@ -160,8 +262,16 @@ impl QuerySpec {
         self.limits.iter().filter(|(measure, _)| measure.is_modifier()).count() - self.missing
     }
 
+    /// Whether trade shows prices in one currency only.
+    pub(super) fn has_currency(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|wanted| wanted.currency.is_some())
+    }
+
     /// The groups of modifiers a listing must have.
     fn stats(&self) -> Value {
+        if let Some(wanted) = &self.wanted {
+            return self.stats_of_gear(wanted);
+        }
         let mut all = Vec::new();
         let mut groups = Vec::new();
         if self.target.eight_mods {
@@ -170,21 +280,10 @@ impl QuerySpec {
         let at_least = |count: usize, filters: Vec<Value>| json!({"type": "count", "value": {"min": count}, "filters": filters});
         let mut some = Vec::new();
         for (measure, limit) in &self.limits {
-            if let Some(known) = measure.of_gear().filter(|known| known.source != Source::Property) {
-                let filter = |id: &String| match known.has_value {
-                    true => json!({"id": id, "value": at_limit(*measure, *limit)}),
-                    false => json!({"id": id}),
-                };
-                let filters: Vec<Value> = known.ids.iter().map(filter).collect();
-                if filters.len() > 1 {
-                    groups.push(at_least(1, filters));
-                } else {
-                    all.extend(filters);
-                }
-                continue;
-            }
             let stat = match measure {
-                Measure::Property(_) | Measure::Trait(_) => None, // `to_json` asks for these
+                // `to_json` asks for the first ones, and the others are never here.
+                Measure::Property(_) | Measure::Points => None,
+                Measure::Trait(_) | Measure::Far(_) | Measure::Present(_) => None,
                 Measure::Uses => {
                     all.push(json!({"id": "pseudo.pseudo_number_of_uses_remaining", "value": {"min": limit}}));
                     None
@@ -215,6 +314,72 @@ impl QuerySpec {
         Value::Array(groups)
     }
 
+    fn stats_of_gear(&self, wanted: &Wanted) -> Value {
+        let (mut all, mut groups, mut unwanted) = (Vec::new(), Vec::new(), Vec::new());
+        // Only what is off has to be told.
+        let switched = |mut value: Value, is_on: bool| {
+            if !is_on {
+                value["disabled"] = json!(true);
+            }
+            value
+        };
+        for condition in &wanted.all {
+            let (known, is_on) = (&traits()[condition.place], condition.is_on);
+            let range = range(condition.least, condition.most);
+            let filter = |id: &String| switched(json!({"id": id, "value": range}), is_on);
+            let filters: Vec<Value> = known.ids.iter().map(filter).collect();
+            match (known.source, known.ids[0].as_str()) {
+                (Source::Choice, "no_cannon") if is_on => unwanted.push(json!({"id": CANNON})),
+                // Exactly one of these three is true, and it has a number.
+                (Source::Choice, id) if id.starts_with("pseudo.") => {
+                    let one = json!({"min": 1, "max": 1});
+                    groups.push(switched(json!({"type": "count", "value": one, "filters": filters}), is_on));
+                }
+                // They have filters of their own.
+                (Source::Property | Source::Choice, _) => {}
+                _ if filters.len() > 1 => {
+                    groups.push(switched(json!({"type": "count", "value": {"min": 1}, "filters": filters}), is_on));
+                }
+                _ => all.extend(filters),
+            }
+        }
+        let unrevealed = self.limits.iter().find(|(measure, _)| measure.id() == UNREVEALED);
+        all.extend(unrevealed.map(|(_, count)| json!({"id": UNREVEALED, "value": range(Some(*count), None)})));
+        // Whoever looks for one element does not want the others in it.
+        if let Some(element) = ELEMENTS.iter().find(|(way, _)| self.limits.iter().any(|(measure, _)| measure.id() == *way)) {
+            let others = ELEMENTS.iter().filter(|other| *other != element);
+            let ids = others.flat_map(|(_, number)| ADDED_BY.map(|source| json!({"id": format!("{source}.stat_{number}")})));
+            groups.push(json!({"type": "not", "filters": ids.collect::<Vec<_>>()}));
+        }
+        if !unwanted.is_empty() {
+            groups.push(json!({"type": "not", "filters": unwanted}));
+        }
+        groups.insert(0, json!({"type": "and", "filters": all}));
+        Value::Array(groups)
+    }
+
+    /// The filters of trade for the numbers of something to wear or to hold: the group and the name of each.
+    fn numbers_of_gear(&self) -> Vec<(&'static str, &'static str, Value)> {
+        let mut all: Vec<(&'static str, &'static str, Value)> = Vec::new();
+        for (measure, _) in &self.limits {
+            let (Measure::Trait(place) | Measure::Far(place) | Measure::Present(place)) = *measure else { continue };
+            let known = &traits()[place];
+            let (group, name) = match (known.source, known.ids[0].as_str()) {
+                (Source::Property, id @ ("ilvl" | "quality")) => ("type_filters", id),
+                (Source::Property, id) => ("equipment_filters", id),
+                (Source::Choice, "lvl") => ("req_filters", "lvl"),
+                (Source::Choice, "unidentified_tier") => ("misc_filters", "unidentified_tier"),
+                (Source::Choice, id) if id.starts_with("edps_") => ("equipment_filters", "edps"),
+                _ => continue,
+            };
+            if all.iter().all(|(_, other, _)| *other != name) {
+                let (least, most) = ends(&self.limits, place);
+                all.push((group, name, range(least, most)));
+            }
+        }
+        all
+    }
+
     pub fn to_json(&self, settings: &Settings, shown: Shown) -> Value {
         let option = |value: &str| json!({"option": value});
         let mut misc = Map::new();
@@ -224,6 +389,13 @@ impl QuerySpec {
         if let Some(corrupted) = self.corrupted {
             misc.insert("corrupted".into(), option(if corrupted { "true" } else { "false" }));
         }
+        let wanted = self.wanted.as_deref();
+        for name in wanted.iter().flat_map(|wanted| &wanted.never) {
+            misc.insert(name.to_string(), option("false"));
+        }
+        if self.limits.iter().any(|(measure, _)| measure.id() == UNREVEALED) {
+            misc.insert("veiled".into(), option("true"));
+        }
         let mut trade = Map::new();
         if shown.one_per_seller {
             trade.insert("collapse".into(), option("true"));
@@ -231,8 +403,12 @@ impl QuerySpec {
         if let Some(most) = shown.up_to {
             trade.insert("price".into(), json!({"max": most}));
         }
-        if settings.listed_within != ListedWithin::Any {
-            trade.insert("indexed".into(), option(settings.listed_within.id()));
+        if let Some(currency) = wanted.and_then(|wanted| wanted.currency) {
+            trade.insert("price".into(), option(currency));
+        }
+        let listed = wanted.and_then(|wanted| wanted.listed).unwrap_or(settings.listed_within.id());
+        if listed != ListedWithin::Any.id() {
+            trade.insert("indexed".into(), option(listed));
         }
 
         let mut map = Map::new();
@@ -240,27 +416,49 @@ impl QuerySpec {
             map.insert("map_tier".into(), json!({"min": tier, "max": tier}));
         }
         let (mut equipment, mut kind) = (Map::new(), Map::new());
-        kind.insert("category".into(), option(self.target.category));
+        // The type says it already.
+        if !self.target.category.is_empty() && (wanted.is_none() || self.target.base.is_none()) {
+            kind.insert("category".into(), option(self.target.category));
+        }
         kind.insert("rarity".into(), option(self.target.rarity));
         for (measure, limit) in &self.limits {
-            if let Measure::Property(i) = measure {
-                map.insert(PROPS[*i].trade_filter.into(), json!({"min": limit}));
+            match measure {
+                Measure::Property(i) => drop(map.insert(PROPS[*i].trade_filter.into(), json!({"min": limit}))),
+                Measure::Points => {
+                    let level = self.target.base.and_then(|name| level_of(name, *limit));
+                    misc.extend(level.map(|level| ("area_level".to_string(), json!({"min": level}))));
+                }
+                _ => {}
             }
-            if let Some(known) = measure.of_gear().filter(|known| known.source == Source::Property) {
-                let id = known.ids[0].as_str();
-                let group = if matches!(id, "ilvl" | "quality") { &mut kind } else { &mut equipment };
-                group.insert(id.into(), at_limit(*measure, *limit));
-            }
+        }
+        let mut needed = Map::new();
+        for (group, name, range) in self.numbers_of_gear() {
+            let group = match group {
+                "type_filters" => &mut kind,
+                "misc_filters" => &mut misc,
+                "req_filters" => &mut needed,
+                _ => &mut equipment,
+            };
+            group.insert(name.into(), range);
         }
 
         let mut filters = json!({"type_filters": {"filters": kind}});
-        for (name, group) in [("equipment_filters", equipment), ("map_filters", map), ("misc_filters", misc), ("trade_filters", trade)] {
+        let groups = [
+            ("equipment_filters", equipment),
+            ("req_filters", needed),
+            ("map_filters", map),
+            ("misc_filters", misc),
+            ("trade_filters", trade),
+        ];
+        for (name, group) in groups {
             if !group.is_empty() {
                 filters[name] = json!({"filters": group});
             }
         }
+        let status = if self.in_person { ListingStatus::Available } else { settings.listing_status };
+        let status = wanted.and_then(|wanted| wanted.status).unwrap_or(status.id());
         let mut query = json!({
-            "status": {"option": settings.listing_status.id()},
+            "status": {"option": status},
             "stats": self.stats(),
             "filters": filters,
         });
@@ -273,15 +471,30 @@ impl QuerySpec {
     }
 }
 
-/// The least that is still good enough, or the most, in the numbers of trade.
-fn at_limit(measure: Measure, limit: i32) -> Value {
-    // Written like this no number gets longer than it is.
-    let number: Value = digits(limit).parse::<serde_json::Number>().map_or(Value::Null, Value::Number);
-    if measure.lower_is_better() {
-        json!({"max": number})
+const CANNON: &str = "implicit.stat_3663551379";
+const UNREVEALED: &str = "pseudo.pseudo_number_of_unrevealed_mods";
+/// The ways to look for the damage of one element, and the number of the modifiers that add it.
+const ELEMENTS: [(&str, u32); 3] = [("edps_fire", 709508406), ("edps_cold", 1037193709), ("edps_lightning", 3336890334)];
+/// Whatever an item can have such a modifier from.
+const ADDED_BY: [&str; 6] = ["explicit", "fractured", "enchant", "rune", "desecrated", "crafted"];
+
+/// The least and the most of something that these conditions allow.
+fn ends(limits: &[(Measure, i32)], place: usize) -> (Option<i32>, Option<i32>) {
+    let limit = |measure: Measure| limits.iter().find(|(known, _)| *known == measure).map(|(_, limit)| *limit);
+    let (usual, far) = (limit(Measure::Trait(place)), limit(Measure::Far(place)));
+    if Measure::Trait(place).lower_is_better() {
+        (far, usual)
     } else {
-        json!({"min": number})
+        (usual, far)
     }
+}
+
+/// The same in the numbers of trade.
+fn range(least: Option<i32>, most: Option<i32>) -> Value {
+    // Written like this no number gets longer than it is.
+    let number = |limit: i32| digits(limit).parse::<serde_json::Number>().map_or(Value::Null, Value::Number);
+    let ends = [("min", least), ("max", most)];
+    Value::Object(ends.into_iter().filter_map(|(name, limit)| Some((name.to_string(), number(limit?)))).collect())
 }
 
 /// What counts, with the item's own values.
@@ -318,23 +531,13 @@ fn loosen(measure: Measure, value: i32, percent: i32) -> i32 {
     }
     let slack = value.abs() as f64 * (100 - percent) as f64 / 100.0;
     let limit = if measure.lower_is_better() { value as f64 + slack } else { value as f64 - slack };
-    // What is whole stays whole: nobody has 136.8 Life. And of what there is much, nobody looks for a part of one.
-    let is_whole = measure.of_gear().is_some() && (value % 100 == 0 || value.abs() >= 2_000);
-    let step = if is_whole { 100.0 } else { 1.0 };
-    let limit = ((limit / step).round() * step) as i32;
+    let limit = limit.round() as i32;
     // The item itself always fits.
     if measure.lower_is_better() {
         limit.max(value)
     } else {
         limit.min(value)
     }
-}
-
-/// What a similar item has to have of something this one has so much of, unless the player wants it otherwise. `similarity`
-/// is the one of the settings.
-pub fn usual_limit(measure: Measure, value: i32, similarity: i32) -> i32 {
-    let is_threshold = measure.of_gear().is_some_and(|known| known.is_threshold());
-    loosen(measure, value, if is_threshold { 100 } else { similarity })
 }
 
 /// Everything that decides which listings an item is compared with. While this stays the same, the

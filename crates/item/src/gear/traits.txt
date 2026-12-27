@@ -1,11 +1,12 @@
 # Written by examples/gear_data.rs from the data of Exiled Exchange 2 (MIT, see NOTICE.txt) and of trade.
-# The numbers on trade and the letters of the groups that have them, - if less is better, the English text. How the
-# game writes it is in the file of the language: the texts of the first one here come before its first empty line.
+# The numbers on trade and the letters of the groups that have them, some marks, the English text. The marks: - less is better,
+# . a part of one counts, ! a passive skill players pay for. How the game writes it is in the file of the language: the texts
+# of the first one here come before its first empty line.
 554899692:efr		# Charm Slot
 1133453872:e		# Dexterity Requirement
 2153364323:eir		# Intelligence Requirement
-3325883026:defir		# Life Regeneration per second
-332337290:e		# Life Regeneration per second per Socket filled
+3325883026:defir	.	# Life Regeneration per second
+332337290:e	.	# Life Regeneration per second per Socket filled
 762600725:n		# Life gained when you Block
 2122183138:dne		# Mana gained when you Block
 3441651621:er	-	# Physical Damage taken from Attack Hits
@@ -17,12 +18,12 @@
 2833226514:e		# Strength Requirement
 718638445:cefir		# Suffix Modifier allowed
 243380454:de		# additional Rare Monsters are spawned from Abysses
-1040593638:x 258119672:defr		# metre to Dodge Roll distance
-3350232544:e		# metre to Dodge Roll distance if you haven't Dodge Rolled Recently
-57896763:e		# metre to Dodge Roll distance if you've Dodge Rolled Recently
-2264295449:i		# metre to Melee Strike Range
-3273962791:e		# metres to Melee Strike Range while Unarmed
-2340699696:de		# metres to Melee Strike Range with Daggers
+1040593638:x 258119672:defr	.	# metre to Dodge Roll distance
+3350232544:e	.	# metre to Dodge Roll distance if you haven't Dodge Rolled Recently
+57896763:e	.	# metre to Dodge Roll distance if you've Dodge Rolled Recently
+2264295449:i	.	# metre to Melee Strike Range
+3273962791:e	.	# metres to Melee Strike Range while Unarmed
+2340699696:de	.	# metres to Melee Strike Range with Daggers
 4186798932:e		# to # Added Attack Fire Damage per 25 Strength
 1515531208:e		# to # Cold Thorns damage
 1993950627:e		# to # Fire Thorns damage
@@ -788,9 +789,9 @@
 321970274:de		#% of Physical damage taken as Lightning damage while Blocking
 2503377690:e		#% of Recovery applied Instantly
 2480498143:cdefir		#% of Skill Mana Costs Converted to Life Costs
-782941180:e		#% of Spell Damage Leeched as Life
+782941180:e	.	#% of Spell Damage Leeched as Life
 3544050945:dei		#% of Spell Mana Cost Converted to Life Cost
-1753977518:e		#% of Thorns Damage Leeched as Life
+1753977518:e	.	#% of Thorns Damage Leeched as Life
 3190121041:e		#% of Volatility Physical Damage Taken as Cold Damage
 2285766967:e		#% of damage taken from enemies with an Open Weakness Recouped as Life
 4287671144:e		#% of your Base Life Regeneration is granted to Allies in your Presence
@@ -821,10 +822,10 @@
 4277795662:ei		#% to Cold and Lightning Resistances
 2381897042:e		#% to Cold and Lightning Resistances per Equipped Item with a Fire Resistance Modifier
 2694482655:dnefir		#% to Critical Damage Bonus
-518292764:cdefr		#% to Critical Hit Chance
+518292764:cdefr	.	#% to Critical Hit Chance
 3372524247:cdnefir		#% to Fire Resistance
 38301299:e		#% to Fire Resistance while on Low Life
-3399401168:cdef		#% to Fire Spell Critical Hit Chance
+3399401168:cdef	.	#% to Fire Spell Critical Hit Chance
 378817135:def		#% to Fire and Chaos Resistances
 2915988346:ei		#% to Fire and Cold Resistances
 4032948616:e		#% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier
@@ -840,9 +841,9 @@
 1011760251:cdnefr		#% to Maximum Lightning Resistance
 2039822488:cefi		#% to Maximum Quality
 3655769732:der		#% to Quality of all Skills
-791835907:e		#% to Spell Critical Hit Chance
-2715190555:der		#% to Thorns Critical Hit Chance
-3613173483:e		#% to Unarmed Melee Attack Critical Hit Chance
+791835907:e	.	#% to Spell Critical Hit Chance
+2715190555:der	.	#% to Thorns Critical Hit Chance
+3613173483:e	.	#% to Unarmed Melee Attack Critical Hit Chance
 2901986750:dnefir		#% to all Elemental Resistances
 2593644209:e		#% to all Elemental Resistances per Power Charge
 2136270435:e		#% to all Elemental Resistances per Rune in your Equipment
@@ -1228,7 +1229,7 @@
 1910743684:er		All damage with this Weapon causes Electrocution buildup
 4258251165:e		Allies in your Presence Gain #% of Damage as Extra Chaos Damage
 2173791158:e		Allies in your Presence Gain #% of Damage as Extra Fire Damage
-4010677958:defr		Allies in your Presence Regenerate # Life per second
+4010677958:defr	.	Allies in your Presence Regenerate # Life per second
 678416802:ef		Allies in your Presence Regenerate # Rage per second if you have gained Rage Recently
 3081479811:e		Allies in your Presence Regenerate #% of their Maximum Life per second
 1911097163:r		Allies in your Presence Regenerate #% of your Maximum Life per second
@@ -1257,7 +1258,7 @@
 2954116742|7338:cnef		Allocates Abasement
 2954116742|43082:cnef		Allocates Acceleration
 2954116742|12822:cnef		Allocates Adaptable Assault
-2954116742|43250:cnef		Allocates Adaptive Skin
+2954116742|43250:cnef	!	Allocates Adaptive Skin
 2954116742|35876:cnef		Allocates Admonisher
 2954116742|17340:cnef		Allocates Adrenaline Rush
 2954116742|43829:cnef		Allocates Advanced Munitions
@@ -1268,8 +1269,8 @@
 2954116742|6655:cnef		Allocates Aggravation
 2954116742|8896:cnef		Allocates Agile Sprinter
 2954116742|56493:cnef		Allocates Agile Succession
-2954116742|43088:cnef		Allocates Agonising Calamity
-2954116742|55817:cne		Allocates Alchemical Oil
+2954116742|43088:cnef	!	Allocates Agonising Calamity
+2954116742|55817:cne	!	Allocates Alchemical Oil
 2954116742|43854:cne		Allocates All For One
 2954116742|58016:cnef		Allocates All Natural
 2954116742|48974:cne		Allocates Altered Brain Chemistry
@@ -1287,19 +1288,19 @@
 2954116742|14324:cnef		Allocates Arcane Blossom
 2954116742|19044:cnef		Allocates Arcane Intensity
 2954116742|46972:cnef		Allocates Arcane Mixtures
-2954116742|16940:cnef		Allocates Arcane Nature
+2954116742|16940:cnef	!	Allocates Arcane Nature
 2954116742|46124:cnef		Allocates Arcane Remnants
-2954116742|26926:cne		Allocates Archon of Undeath
-2954116742|42045:cnef		Allocates Archon of the Blizzard
-2954116742|27434:cnef		Allocates Archon of the Storm
+2954116742|26926:cne	!	Allocates Archon of Undeath
+2954116742|42045:cnef	!	Allocates Archon of the Blizzard
+2954116742|27434:cnef	!	Allocates Archon of the Storm
 2954116742|49088:cnef		Allocates Armed Force
 2954116742|51820:cnef		Allocates Arohongui's Crescent
-2954116742|12245:cne		Allocates Arsonist
+2954116742|12245:cne	!	Allocates Arsonist
 2954116742|58817:cne		Allocates Artillery Strike
-2954116742|12661:cnef		Allocates Asceticism
+2954116742|12661:cnef	!	Allocates Asceticism
 2954116742|27388:cnef		Allocates Aspiring Genius
 2954116742|35560:cnef		Allocates At your Command
-2954116742|17696:cnef		Allocates Augmented Flesh
+2954116742|17696:cnef	!	Allocates Augmented Flesh
 2954116742|20397:cnef		Allocates Authority
 2954116742|28272:cne		Allocates Autumn Forest
 2954116742|31356:cne		Allocates Avalanche
@@ -1311,17 +1312,17 @@
 2954116742|22817:cnef		Allocates Barbed Head
 2954116742|50062:cnef		Allocates Barrier of Venarius
 2954116742|8916:cne		Allocates Bashing Beast
-2954116742|37846:cne		Allocates Bastion of Light
+2954116742|37846:cne	!	Allocates Bastion of Light
 2954116742|3608:cne		Allocates Battle Dance
-2954116742|64240:cnef		Allocates Battle Fever
-2954116742|37276:cnef		Allocates Battle Trance
+2954116742|64240:cnef	!	Allocates Battle Fever
+2954116742|37276:cnef	!	Allocates Battle Trance
 2954116742|41620:cne		Allocates Bear's Roar
 2954116742|59720:cnef		Allocates Beastial Skin
 2954116742|25482:cnef		Allocates Beef
-2954116742|5642:cnef		Allocates Behemoth
+2954116742|5642:cnef	!	Allocates Behemoth
 2954116742|10873:cnef		Allocates Bestial Rage
-2954116742|15825:cne		Allocates Bhatair's Storm
-2954116742|38329:cne		Allocates Biting Frost
+2954116742|15825:cne	!	Allocates Bhatair's Storm
+2954116742|38329:cne	!	Allocates Biting Frost
 2954116742|143:cne		Allocates Blackfire Brew
 2954116742|21816:n		Allocates Blade Capacitor
 2954116742|17029:cnef		Allocates Blade Catcher
@@ -1338,19 +1339,19 @@
 2954116742|52684:cne		Allocates Blistering Sandstorm
 2954116742|39083:cnef		Allocates Blood Rush
 2954116742|48524:cnef		Allocates Blood Transfusion
-2954116742|35792:cnef		Allocates Blood of Rage
-2954116742|49214:cne		Allocates Blood of the Wolf
+2954116742|35792:cnef	!	Allocates Blood of Rage
+2954116742|49214:cne	!	Allocates Blood of the Wolf
 2954116742|54990:cnef		Allocates Bloodletting
 2954116742|10772:cne		Allocates Bloodthirsty
 2954116742|42177:cnef		Allocates Blurred Motion
 2954116742|26070:cnef		Allocates Bolstering Yell
-2954116742|712:cne		Allocates Bond of the Ape
+2954116742|712:cne	!	Allocates Bond of the Ape
 2954116742|1448:cnef		Allocates Bond of the Cat
 2954116742|47853:cnef		Allocates Bond of the Mamba
 2954116742|52568:cnef		Allocates Bond of the Owl
 2954116742|34478:cne		Allocates Bond of the Viper
 2954116742|5191:cnef		Allocates Bond of the Wolf
-2954116742|33229:cnef		Allocates Bone Armour
+2954116742|33229:cnef	!	Allocates Bone Armour
 2954116742|26563:cne		Allocates Bone Spike
 2954116742|52618:cnef		Allocates Boon of the Beast
 2954116742|15114:cnef		Allocates Boundless Growth
@@ -1362,51 +1363,51 @@
 2954116742|21453:cnef		Allocates Breakage
 2954116742|39347:cnef		Allocates Breaking Blows
 2954116742|7777:cnef		Allocates Breaking Point
-2954116742|24655:cnef		Allocates Breath of Fire
+2954116742|24655:cnef	!	Allocates Breath of Fire
 2954116742|18086:cnef		Allocates Breath of Ice
-2954116742|61338:cnef		Allocates Breath of Lightning
+2954116742|61338:cnef	!	Allocates Breath of Lightning
 2954116742|9535:cnef		Allocates Brinerot Ferocity
 2954116742|48565:cnef		Allocates Bringer of Order
 2954116742|53935:cnef		Allocates Briny Carapace
 2954116742|17600:cne		Allocates Brother in Arms
 2954116742|63541:cne		Allocates Brush Off
-2954116742|50392:cnef		Allocates Brute Strength
-2954116742|15986:cnef		Allocates Building Toxins
+2954116742|50392:cnef	!	Allocates Brute Strength
+2954116742|15986:cnef	!	Allocates Building Toxins
 2954116742|53294:cnef		Allocates Burn Away
-2954116742|8554:cnef		Allocates Burning Nature
-2954116742|6544:cnef		Allocates Burning Strikes
-2954116742|35324:cne		Allocates Burnout
-2954116742|6514:cne		Allocates Cacophony
-2954116742|32799:cne		Allocates Captivating Companionship
+2954116742|8554:cnef	!	Allocates Burning Nature
+2954116742|6544:cnef	!	Allocates Burning Strikes
+2954116742|35324:cne	!	Allocates Burnout
+2954116742|6514:cne	!	Allocates Cacophony
+2954116742|32799:cne	!	Allocates Captivating Companionship
 2954116742|50795:cnef		Allocates Careful Aim
 2954116742|17955:cnef		Allocates Careful Consideration
 2954116742|47994:cne		Allocates Careful Planning
-2954116742|44005:cnef		Allocates Casting Cascade
-2954116742|54603:cne		Allocates Cataclysm
-2954116742|31433:cnef		Allocates Catalysis
+2954116742|44005:cnef	!	Allocates Casting Cascade
+2954116742|54603:cne	!	Allocates Cataclysm
+2954116742|31433:cnef	!	Allocates Catalysis
 2954116742|29726:n		Allocates Catalytic Trigger
 2954116742|9472:cnef		Allocates Catapult
 2954116742|54425:cne		Allocates Celestial Concoction
 2954116742|32664:cnef		Allocates Chakra of Breathing
 2954116742|63400:cnef		Allocates Chakra of Elements
 2954116742|25362:cnef		Allocates Chakra of Impact
-2954116742|35031:cnef		Allocates Chakra of Life
+2954116742|35031:cnef	!	Allocates Chakra of Life
 2954116742|28963:cnef		Allocates Chakra of Rhythm
 2954116742|42347:cnef		Allocates Chakra of Sight
 2954116742|42760:cne		Allocates Chakra of Stability
 2954116742|29306:cnef		Allocates Chakra of Thought
-2954116742|43370:cne		Allocates Champion of Sarn
-2954116742|23537:cne		Allocates Champion of Theopolis
+2954116742|43370:cne	!	Allocates Champion of Sarn
+2954116742|23537:cne	!	Allocates Champion of Theopolis
 2954116742|5410:cnef		Allocates Channelled Heritage
 2954116742|23427:cnef		Allocates Chilled to the Bone
 2954116742|5686:cnef		Allocates Chillproof
 2954116742|39990:cnef		Allocates Chronomancy
-2954116742|21213:cnef		Allocates Cirel of Tarth's Light
+2954116742|21213:cnef	!	Allocates Cirel of Tarth's Light
 2954116742|1466:cne		Allocates Clawed Hammer
-2954116742|63659:cnef		Allocates Clever Construction
-2954116742|4627:cnef		Allocates Climate Change
+2954116742|63659:cnef	!	Allocates Clever Construction
+2954116742|4627:cnef	!	Allocates Climate Change
 2954116742|38479:cnef		Allocates Close Confines
-2954116742|29514:cnef		Allocates Cluster Bombs
+2954116742|29514:cnef	!	Allocates Cluster Bombs
 2954116742|9290:cne		Allocates Coagulation
 2954116742|44330:cnef		Allocates Coated Arms
 2954116742|35618:cnef		Allocates Cold Coat
@@ -1414,11 +1415,11 @@
 2954116742|45751:cnef		Allocates Colossal Shield
 2954116742|47363:cnef		Allocates Colossal Weapon
 2954116742|24753:cnef		Allocates Combat Prowess
-2954116742|28044:cnef		Allocates Coming Calamity
+2954116742|28044:cnef	!	Allocates Coming Calamity
 2954116742|42660:cnef		Allocates Commanding Rage
 2954116742|34617:cne		Allocates Conall the Hunted
 2954116742|36931:cnef		Allocates Concussive Attack
-2954116742|52257:cne		Allocates Conductive Embrace
+2954116742|52257:cne	!	Allocates Conductive Embrace
 2954116742|32094:n		Allocates Congelation
 2954116742|35356:cne		Allocates Conjurer's Catalyst
 2954116742|15740:cne		Allocates Conjurer's Cocktail
@@ -1433,95 +1434,95 @@
 2954116742|63451:cne		Allocates Cranial Impact
 2954116742|9323:cnef		Allocates Craving Slaughter
 2954116742|20511:cne		Allocates Cremating Cries
-2954116742|19715:cnef		Allocates Cremation
-2954116742|43677:cnef		Allocates Crippling Toxins
+2954116742|19715:cnef	!	Allocates Cremation
+2954116742|43677:cnef	!	Allocates Crippling Toxins
 2954116742|45488:cnef		Allocates Cross Strike
 2954116742|42981:cnef		Allocates Cruel Methods
 2954116742|7668:cnef		Allocates Crushing Fear
-2954116742|35739:cnef		Allocates Crushing Judgement
+2954116742|35739:cnef	!	Allocates Crushing Judgement
 2954116742|18505:cnef		Allocates Crushing Verdict
 2954116742|7706:cne		Allocates Crypt Acolyte
-2954116742|4810:cnef		Allocates Crypt Keeper
+2954116742|4810:cnef	!	Allocates Crypt Keeper
 2954116742|38895:cnef		Allocates Crystal Elixir
 2954116742|61026:cnef		Allocates Crystalline Flesh
-2954116742|32151:cnef		Allocates Crystalline Resistance
-2954116742|5332:cnef		Allocates Crystallised Immunities
+2954116742|32151:cnef	!	Allocates Crystalline Resistance
+2954116742|5332:cnef	!	Allocates Crystallised Immunities
 2954116742|36341:cnef		Allocates Cull the Hordes
 2954116742|13708:cne		Allocates Curved Weapon
-2954116742|32507:cnef		Allocates Cut to the Bone
+2954116742|32507:cnef	!	Allocates Cut to the Bone
 2954116742|64326:cne		Allocates Danger Close
-2954116742|7128:cnef		Allocates Dangerous Blossom
-2954116742|63074:cnef		Allocates Dark Entries
-2954116742|20495:cne		Allocates Dark Entropy
+2954116742|7128:cnef	!	Allocates Dangerous Blossom
+2954116742|63074:cnef	!	Allocates Dark Entries
+2954116742|20495:cne	!	Allocates Dark Entropy
 2954116742|30523:cnef		Allocates Dead can Dance
 2954116742|49618:cnef		Allocates Deadly Flourish
-2954116742|29288:cnef		Allocates Deadly Invocations
+2954116742|29288:cnef	!	Allocates Deadly Invocations
 2954116742|38053:cnef		Allocates Deafening Cries
-2954116742|8904:cnef		Allocates Death from Afar
-2954116742|19206:n		Allocates Deceptive Coin
+2954116742|8904:cnef	!	Allocates Death from Afar
+2954116742|19206:n	!	Allocates Deceptive Coin
 2954116742|17664:cnef		Allocates Decisive Retreat
-2954116742|5594:cne		Allocates Decrepifying Curse
+2954116742|5594:cne	!	Allocates Decrepifying Curse
 2954116742|4914:cne		Allocates Deep Chalice
-2954116742|16142:cne		Allocates Deep Freeze
+2954116742|16142:cne	!	Allocates Deep Freeze
 2954116742|40166:cnef		Allocates Deep Trance
 2954116742|45612:cnef		Allocates Defensive Reflexes
-2954116742|10681:cnef		Allocates Defensive Stance
+2954116742|10681:cnef	!	Allocates Defensive Stance
 2954116742|32354:cnef		Allocates Defiance
 2954116742|24387:cne		Allocates Dekhara Swiftness
 2954116742|45329:cne		Allocates Delayed Danger
 2954116742|38570:cnef		Allocates Demolitionist
 2954116742|4931:cnef		Allocates Dependable Ward
 2954116742|28267:cnef		Allocates Desensitisation
-2954116742|37967:cne		Allocates Desert's Scorn
+2954116742|37967:cne	!	Allocates Desert's Scorn
 2954116742|56616:cnef		Allocates Desperate Times
 2954116742|40926:n		Allocates Despoliation
-2954116742|14343:cnef		Allocates Deterioration
-2954116742|37688:ne		Allocates Devastating Devices
+2954116742|14343:cnef	!	Allocates Deterioration
+2954116742|37688:ne	!	Allocates Devastating Devices
 2954116742|1155:n 2954116742|48006:cnef		Allocates Devastation
-2954116742|2344:cnef		Allocates Dimensional Weakspot
+2954116742|2344:cnef	!	Allocates Dimensional Weakspot
 2954116742|24483:cnef		Allocates Direct Approach
 2954116742|44573:cne		Allocates Disciplined Training
 2954116742|38459:cnef		Allocates Disorientation
 2954116742|58939:cnef		Allocates Dispatch Foes
-2954116742|5207:cne		Allocates Dissimulation
+2954116742|5207:cne	!	Allocates Dissimulation
 2954116742|52245:cnef		Allocates Distant Dreamer
 2954116742|4544:cne		Allocates Distilled Power
 2954116742|32721:cnef		Allocates Distracted Target
 2954116742|47514:cnef		Allocates Dizzying Hits
 2954116742|1420:cne		Allocates Dizzying Sweep
-2954116742|26214:cnef		Allocates Dominion
+2954116742|26214:cnef	!	Allocates Dominion
 2954116742|58894:cne		Allocates Dominus' Providence
 2954116742|57190:cnef		Allocates Doomsayer
 2954116742|1502:cne		Allocates Draiocht Cleansing
 2954116742|32858:cne		Allocates Dread Engineer's Concoction
 2954116742|11838:cnef		Allocates Dreamcatcher
-2954116742|40073:cnef		Allocates Drenched
-2954116742|3688:cnef		Allocates Dynamism
-2954116742|10315:cnef		Allocates Easy Going
+2954116742|40073:cnef	!	Allocates Drenched
+2954116742|3688:cnef	!	Allocates Dynamism
+2954116742|10315:cnef	!	Allocates Easy Going
 2954116742|64525:cne		Allocates Easy Target
 2954116742|60692:cnef		Allocates Echoing Flames
 2954116742|5257:cnef		Allocates Echoing Frost
 2954116742|7302:cnef		Allocates Echoing Pulse
 2954116742|5703:cnef		Allocates Echoing Thunder
-2954116742|33093:cnef		Allocates Effervescent
+2954116742|33093:cnef	!	Allocates Effervescent
 2954116742|46692:cnef		Allocates Efficient Alchemy
 2954116742|16790:cnef		Allocates Efficient Casting
 2954116742|30408:cnef		Allocates Efficient Contraptions
-2954116742|42245:cnef		Allocates Efficient Inscriptions
+2954116742|42245:cnef	!	Allocates Efficient Inscriptions
 2954116742|94:cnef		Allocates Efficient Killing
-2954116742|53683:cne		Allocates Efficient Loading
-2954116742|3894:cnef		Allocates Eldritch Will
-2954116742|55708:cnef		Allocates Electric Amplification
-2954116742|56988:cne		Allocates Electric Blood
+2954116742|53683:cne	!	Allocates Efficient Loading
+2954116742|3894:cnef	!	Allocates Eldritch Will
+2954116742|55708:cnef	!	Allocates Electric Amplification
+2954116742|56988:cne	!	Allocates Electric Blood
 2954116742|30546:cnef		Allocates Electrified Claw
-2954116742|56767:cne		Allocates Electrifying Daze
+2954116742|56767:cne	!	Allocates Electrifying Daze
 2954116742|26291:cnef		Allocates Electrifying Nature
 2954116742|7275:cnef		Allocates Electrocuting Exposure
 2954116742|36364:cnef		Allocates Electrocution
 2954116742|43090:cnef		Allocates Electrotherapy
 2954116742|59781:cne		Allocates Embodiment of Death
-2954116742|10612:cnef		Allocates Embodiment of Frost
-2954116742|15991:cnef		Allocates Embodiment of Lightning
+2954116742|10612:cnef	!	Allocates Embodiment of Frost
+2954116742|15991:cnef	!	Allocates Embodiment of Lightning
 2954116742|43423:cnef		Allocates Emboldened Avatar
 2954116742|10727:cne		Allocates Emboldening Casts
 2954116742|34553:cne		Allocates Emboldening Lead
@@ -1531,90 +1532,90 @@
 2954116742|8397:cnef		Allocates Empowering Remains
 2954116742|40985:cnef		Allocates Empowering Remnants
 2954116742|7542:cne		Allocates Encompassing Domain
-2954116742|19955:cnef		Allocates Endless Blizzard
-2954116742|8273:cnef		Allocates Endless Circuit
+2954116742|19955:cnef	!	Allocates Endless Blizzard
+2954116742|8273:cnef	!	Allocates Endless Circuit
 2954116742|62210:cne		Allocates Endless Dance
-2954116742|5663:cnef		Allocates Endurance
+2954116742|5663:cnef	!	Allocates Endurance
 2954116742|15443:cnef		Allocates Endured Suffering
-2954116742|59070:cnef		Allocates Enduring Archon
+2954116742|59070:cnef	!	Allocates Enduring Archon
 2954116742|42103:cne		Allocates Enduring Deflection
-2954116742|40399:cnef		Allocates Energise
-2954116742|43633:cnef		Allocates Energising Archon
+2954116742|40399:cnef	!	Allocates Energise
+2954116742|43633:cnef	!	Allocates Energising Archon
 2954116742|34541:cne		Allocates Energising Deflection
-2954116742|2814:cnef		Allocates Engineered Blaze
+2954116742|2814:cnef	!	Allocates Engineered Blaze
 2954116742|53287:cne		Allocates Engineering Enigma
-2954116742|44299:cnef		Allocates Enhanced Barrier
+2954116742|44299:cnef	!	Allocates Enhanced Barrier
 2954116742|51707:cnef		Allocates Enhanced Reflexes
 2954116742|56237:cne		Allocates Enhancing Attacks
 2954116742|30720:cnef		Allocates Entropic Incarnation
 2954116742|65243:cnef		Allocates Enveloping Presence
 2954116742|61404:cnef		Allocates Equilibrium
 2954116742|20032:cnef		Allocates Erraticism
-2954116742|42032:cne		Allocates Escalating Mayhem
-2954116742|38628:cnef		Allocates Escalating Toxins
-2954116742|9187:cne		Allocates Escalation
+2954116742|42032:cne	!	Allocates Escalating Mayhem
+2954116742|38628:cnef	!	Allocates Escalating Toxins
+2954116742|9187:cne	!	Allocates Escalation
 2954116742|5227:cnef		Allocates Escape Strategy
 2954116742|17854:cnef		Allocates Escape Velocity
 2954116742|42077:cnef		Allocates Essence Infusion
 2954116742|2967:cne		Allocates Eternal Agony
 2954116742|16256:cnef		Allocates Ether Flow
-2954116742|52191:cnef		Allocates Event Horizon
+2954116742|52191:cnef	!	Allocates Event Horizon
 2954116742|13524:cne		Allocates Everlasting Glory
 2954116742|24087:cnef		Allocates Everlasting Infusions
 2954116742|41753:cnef		Allocates Evocational Practitioner
 2954116742|52977:cne		Allocates Excruciation
-2954116742|47420:cnef		Allocates Expendable Army
-2954116742|39050:cnef		Allocates Exploit
-2954116742|48581:cnef		Allocates Exploit the Elements
+2954116742|47420:cnef	!	Allocates Expendable Army
+2954116742|39050:cnef	!	Allocates Exploit
+2954116742|48581:cnef	!	Allocates Exploit the Elements
 2954116742|36333:cnef		Allocates Explosive Empowerment
 2954116742|21206:cnef		Allocates Explosive Impact
-2954116742|27417:cne		Allocates Explosives Expert
-2954116742|55835:cne		Allocates Exposed to the Cosmos
-2954116742|10423:cnef		Allocates Exposed to the Inferno
-2954116742|40990:cnef		Allocates Exposed to the Storm
+2954116742|27417:cne	!	Allocates Explosives Expert
+2954116742|55835:cne	!	Allocates Exposed to the Cosmos
+2954116742|10423:cnef	!	Allocates Exposed to the Inferno
+2954116742|40990:cnef	!	Allocates Exposed to the Storm
 2954116742|56112:cnef		Allocates Extinguishing Exhalation
 2954116742|44914:cne		Allocates Eye for Trouble
 2954116742|31172:cnef		Allocates Falcon Technique
 2954116742|60464:cnef		Allocates Fan the Flames
 2954116742|35477:cnef		Allocates Far Sighted
-2954116742|55:cnef		Allocates Fast Acting Toxins
+2954116742|55:cnef	!	Allocates Fast Acting Toxins
 2954116742|3921:cnef		Allocates Fate Finding
-2954116742|59214:cnef		Allocates Fated End
+2954116742|59214:cnef	!	Allocates Fated End
 2954116742|19546:cnef		Allocates Favourable Odds
 2954116742|22532:cne		Allocates Fearful Paralysis
-2954116742|60764:cnef		Allocates Feathered Fletching
+2954116742|60764:cnef	!	Allocates Feathered Fletching
 2954116742|9968:cnef		Allocates Feel the Earth
-2954116742|21537:cnef		Allocates Fervour
+2954116742|21537:cnef	!	Allocates Fervour
 2954116742|41601:n		Allocates Festering Wounds
-2954116742|2999:cnef		Allocates Final Barrage
-2954116742|51867:cnef		Allocates Finality
+2954116742|2999:cnef	!	Allocates Final Barrage
+2954116742|51867:cnef	!	Allocates Finality
 2954116742|38969:cnef		Allocates Finesse
 2954116742|29899:cnef		Allocates Finish Them
 2954116742|61601:cnef		Allocates Finish the Job
-2954116742|54911:cnef		Allocates Firestarter
+2954116742|54911:cnef	!	Allocates Firestarter
 2954116742|29527:cnef		Allocates First Approach
 2954116742|49356:cnef		Allocates First Principle of the Hollow
 2954116742|59657:cne		Allocates First Teachings of the Keeper
 2954116742|52669:cne		Allocates Flamekeeper
 2954116742|62963:cnef		Allocates Flamewalker
 2954116742|43584:cne		Allocates Flare
-2954116742|12337:cnef		Allocates Flash Storm
+2954116742|12337:cnef	!	Allocates Flash Storm
 2954116742|64851:cnef		Allocates Flashy Parrying
-2954116742|21164:cnef		Allocates Fleshcrafting
+2954116742|21164:cnef	!	Allocates Fleshcrafting
 2954116742|4985:cne		Allocates Flip the Script
 2954116742|59438:cne		Allocates Flow of Life
 2954116742|32128:cne		Allocates Flow of Time
 2954116742|33852:cnef		Allocates Flurry
 2954116742|33730:cne		Allocates Focused Channel
 2954116742|9227:cnef		Allocates Focused Thrust
-2954116742|44424:cnef		Allocates For Battle
-2954116742|47490:cne		Allocates For Honour
+2954116742|44424:cnef	!	Allocates For Battle
+2954116742|47490:cne	!	Allocates For Honour
 2954116742|16981:cne		Allocates For Justice
 2954116742|5780:cne		Allocates Forager
-2954116742|3985:cnef		Allocates Forces of Nature
+2954116742|3985:cnef	!	Allocates Forces of Nature
 2954116742|48103:cnef		Allocates Forcewave
 2954116742|55568:cne		Allocates Forthcoming
-2954116742|23940:cnef		Allocates Fortified Aegis
+2954116742|23940:cnef	!	Allocates Fortified Aegis
 2954116742|29875:cnef		Allocates Fortified Flask
 2954116742|53607:cne		Allocates Fortified Location
 2954116742|35855:cnef		Allocates Fortifying Blood
@@ -1630,28 +1631,28 @@
 2954116742|14383:cnef		Allocates Fuel the Fight
 2954116742|20827:cne		Allocates Full Counter
 2954116742|37543:cnef		Allocates Full Recovery
-2954116742|33887:cnef		Allocates Full Salvo
+2954116742|33887:cnef	!	Allocates Full Salvo
 2954116742|24630:cnef		Allocates Fulmination
 2954116742|17725:cnef		Allocates Gelid Fangs
-2954116742|32976:cnef		Allocates Gem Enthusiast
-2954116742|27875:cnef		Allocates General Electric
+2954116742|32976:cnef	!	Allocates Gem Enthusiast
+2954116742|27875:cnef	!	Allocates General Electric
 2954116742|17150:cnef		Allocates General's Bindings
 2954116742|26278:cne		Allocates Giants Bellow
-2954116742|9020:cnef		Allocates Giantslayer
-2954116742|46365:cnef		Allocates Gigantic Following
+2954116742|9020:cnef	!	Allocates Giantslayer
+2954116742|46365:cnef	!	Allocates Gigantic Following
 2954116742|11645:cne		Allocates Glaciated
-2954116742|41972:cnef		Allocates Glaciation
+2954116742|41972:cnef	!	Allocates Glaciation
 2954116742|56488:cnef		Allocates Glancing Deflection
-2954116742|23939:cnef		Allocates Glazed Flesh
+2954116742|23939:cnef	!	Allocates Glazed Flesh
 2954116742|63031:cne		Allocates Glorious Anticipation
-2954116742|47316:cnef		Allocates Goring
+2954116742|47316:cnef	!	Allocates Goring
 2954116742|27704:cnef		Allocates Grace of the Ancestors
 2954116742|14865:cne		Allocates Grandstanding
 2954116742|41905:cnef		Allocates Gravedigger
 2954116742|27687:cne		Allocates Greatest Defence
 2954116742|10048:cne		Allocates Greatsword
-2954116742|58714:cnef		Allocates Grenadier
-2954116742|31175:cnef		Allocates Grip of Evil
+2954116742|58714:cnef	!	Allocates Grenadier
+2954116742|31175:cnef	!	Allocates Grip of Evil
 2954116742|20416:cnef		Allocates Grit
 2954116742|56959:n		Allocates Groundbreaking
 2954116742|19195:cne		Allocates Grounded Chalice
@@ -1666,18 +1667,18 @@
 2954116742|34531:cnef		Allocates Hallowed
 2954116742|40480:cnef		Allocates Harmonic Generator
 2954116742|16395:n		Allocates Harmony of Elements
-2954116742|12611:cnef		Allocates Harness the Elements
+2954116742|12611:cnef	!	Allocates Harness the Elements
 2954116742|26331:cne		Allocates Harsh Winter
 2954116742|44293:cnef		Allocates Hastening Barrier
 2954116742|48215:cnef		Allocates Headshot
 2954116742|35966:cnef		Allocates Heart Tissue
 2954116742|16820:cne		Allocates Heart of the Brave
-2954116742|9896:cne		Allocates Heartstopping Presence
+2954116742|9896:cne	!	Allocates Heartstopping Presence
 2954116742|372:cnef		Allocates Heatproof
 2954116742|11826:cnef		Allocates Heavy Ammunition
 2954116742|59589:cne		Allocates Heavy Armour
-2954116742|27290:cnef		Allocates Heavy Blade
-2954116742|27491:cnef		Allocates Heavy Buffer
+2954116742|27290:cnef	!	Allocates Heavy Blade
+2954116742|27491:cnef	!	Allocates Heavy Buffer
 2954116742|56997:cnef		Allocates Heavy Contact
 2954116742|15617:cnef		Allocates Heavy Drinker
 2954116742|4959:cnef		Allocates Heavy Frost
@@ -1688,7 +1689,7 @@
 2954116742|30456:cnef		Allocates High Alert
 2954116742|54805:cne		Allocates Hindered Capabilities
 2954116742|60273:cne		Allocates Hindering Obstacles
-2954116742|23935:cne		Allocates Hinekora's Fury
+2954116742|23935:cne	!	Allocates Hinekora's Fury
 2954116742|5660:n		Allocates Hinekora's Protection
 2954116742|28329:cnef		Allocates Hoarfrost
 2954116742|23078:cne		Allocates Holy Protector
@@ -1699,7 +1700,7 @@
 2954116742|48617:cnef		Allocates Hunter
 2954116742|33099:cne		Allocates Hunter's Talisman
 2954116742|32655:cne		Allocates Hunting Companion
-2954116742|23907:cne		Allocates Ice Storm
+2954116742|23907:cne	!	Allocates Ice Storm
 2954116742|55847:cnef		Allocates Ice Walls
 2954116742|4031:cnef		Allocates Icebreaker
 2954116742|32932:cnef		Allocates Ichlotl's Inferno
@@ -1714,23 +1715,23 @@
 2954116742|16626:cnef		Allocates Impact Area
 2954116742|64443:cnef		Allocates Impact Force
 2954116742|46696:cnef		Allocates Impair
-2954116742|21748:cnef		Allocates Impending Doom
+2954116742|21748:cnef	!	Allocates Impending Doom
 2954116742|65023:cnef		Allocates Impenetrable Shell
 2954116742|57379:cnef		Allocates In Your Face
 2954116742|35028:cnef		Allocates In the Thick of It
-2954116742|62310:cnef		Allocates Incendiary
-2954116742|47270:cnef		Allocates Inescapable Cold
+2954116742|62310:cnef	!	Allocates Incendiary
+2954116742|47270:cnef	!	Allocates Inescapable Cold
 2954116742|61354:cnef		Allocates Infernal Limit
 2954116742|64037:cne		Allocates Infinite Incantation
 2954116742|36085:cnef		Allocates Infused Edge
 2954116742|57110:cne		Allocates Infused Flesh
-2954116742|38965:cnef		Allocates Infused Limits
+2954116742|38965:cnef	!	Allocates Infused Limits
 2954116742|24764:cnef		Allocates Infusing Power
 2954116742|59387:cnef		Allocates Infusion of Power
-2954116742|39567:cnef		Allocates Ingenuity
+2954116742|39567:cnef	!	Allocates Ingenuity
 2954116742|46683:cne		Allocates Inherited Strength 
 2954116742|23227:cnef		Allocates Initiative
-2954116742|30562:cnef		Allocates Inner Faith
+2954116742|30562:cnef	!	Allocates Inner Faith
 2954116742|116:cnef		Allocates Insightfulness
 2954116742|16150:cnef		Allocates Inspiring Ally
 2954116742|4661:cnef		Allocates Inspiring Leader
@@ -1740,73 +1741,73 @@
 2954116742|46182:cne		Allocates Intense Dose
 2954116742|65016:cnef		Allocates Intense Flames
 2954116742|35369:cnef		Allocates Investing Energies
-2954116742|41394:cnef		Allocates Invigorating Archon
+2954116742|41394:cnef	!	Allocates Invigorating Archon
 2954116742|28408:cne		Allocates Invigorating Hate
-2954116742|24491:cnef		Allocates Invocated Echoes
-2954116742|51934:cnef		Allocates Invocated Efficiency
-2954116742|338:cne		Allocates Invocated Limit
-2954116742|31724:cne		Allocates Iron Slippers
+2954116742|24491:cnef	!	Allocates Invocated Echoes
+2954116742|51934:cnef	!	Allocates Invocated Efficiency
+2954116742|338:cne	!	Allocates Invocated Limit
+2954116742|31724:cne	!	Allocates Iron Slippers
 2954116742|22626:cnef		Allocates Irreparable
 2954116742|16618:cnef		Allocates Jack of all Trades
 2954116742|10265:cnef		Allocates Javelin
-2954116742|3663:cne		Allocates Kaom's Blessing
+2954116742|3663:cne	!	Allocates Kaom's Blessing
 2954116742|60955:cne		Allocates Kaom's Roar
 2954116742|37302:cnef		Allocates Kept at Bay
 2954116742|56453:cnef		Allocates Killer Instinct
 2954116742|5580:cne		Allocates Kitava's Voracity
-2954116742|26107:cnef		Allocates Kite Runner
-2954116742|24736:cne		Allocates Knight of Chitus
-2954116742|9863:cnef		Allocates Knight of Izaro
-2954116742|1861:cnef		Allocates Knight of Tarcus
+2954116742|26107:cnef	!	Allocates Kite Runner
+2954116742|24736:cne	!	Allocates Knight of Chitus
+2954116742|9863:cnef	!	Allocates Knight of Izaro
+2954116742|1861:cnef	!	Allocates Knight of Tarcus
 2954116742|2397:cnef		Allocates Last Stand
 2954116742|63365:n		Allocates Lasting Anguish
-2954116742|64659:cne		Allocates Lasting Boons
-2954116742|58096:cnef		Allocates Lasting Incantations
-2954116742|61741:cnef		Allocates Lasting Toxins
+2954116742|64659:cne	!	Allocates Lasting Boons
+2954116742|58096:cnef	!	Allocates Lasting Incantations
+2954116742|61741:cnef	!	Allocates Lasting Toxins
 2954116742|18496:cnef		Allocates Lasting Trauma
-2954116742|8607:cnef		Allocates Lavianga's Brew
+2954116742|8607:cnef	!	Allocates Lavianga's Brew
 2954116742|45599:cnef		Allocates Lay Siege
 2954116742|40687:cnef		Allocates Lead by Example
 2954116742|51446:cne		Allocates Leather Bound Gauntlets
 2954116742|63431:cnef		Allocates Leeching Toxins
-2954116742|19644:cnef		Allocates Left Hand of Darkness
+2954116742|19644:cnef	!	Allocates Left Hand of Darkness
 2954116742|4091:cnef		Allocates Left Ventricle
 2954116742|55375:cnef		Allocates Licking Wounds
 2954116742|31129:cnef		Allocates Lifelong Friend
-2954116742|55131:cnef		Allocates Light on your Feet
-2954116742|13738:cnef		Allocates Lightning Quick
-2954116742|44566:cnef		Allocates Lightning Rod
-2954116742|60878:cne		Allocates Lightning Storm
-2954116742|56063:cnef		Allocates Lingering Horror
-2954116742|16499:cnef		Allocates Lingering Whispers
+2954116742|55131:cnef	!	Allocates Light on your Feet
+2954116742|13738:cnef	!	Allocates Lightning Quick
+2954116742|44566:cnef	!	Allocates Lightning Rod
+2954116742|60878:cne	!	Allocates Lightning Storm
+2954116742|56063:cnef	!	Allocates Lingering Horror
+2954116742|16499:cnef	!	Allocates Lingering Whispers
 2954116742|62887:cnef		Allocates Living Death
 2954116742|31745:cnef		Allocates Lockdown
 2954116742|56999:cnef		Allocates Locked On
 2954116742|12964:cne		Allocates Lone Warrior
 2954116742|31826:cnef		Allocates Long Distance Relationship
 2954116742|13542:cnef		Allocates Loose Flesh
-2954116742|33240:cnef		Allocates Lord of Horrors
-2954116742|27779:cne		Allocates Lord of the Squall
-2954116742|42959:cnef		Allocates Low Tolerance
+2954116742|33240:cnef	!	Allocates Lord of Horrors
+2954116742|27779:cne	!	Allocates Lord of the Squall
+2954116742|42959:cnef	!	Allocates Low Tolerance
 2954116742|51891:cnef		Allocates Lucidity
-2954116742|59303:cnef		Allocates Lucky Rabbit Foot
+2954116742|59303:cnef	!	Allocates Lucky Rabbit Foot
 2954116742|53835:cne		Allocates Lunaris' Despair
-2954116742|1104:cnef		Allocates Lust for Power
+2954116742|1104:cnef	!	Allocates Lust for Power
 2954116742|27009:cnef		Allocates Lust for Sacrifice
 2954116742|44952:cnef		Allocates Made to Last
 2954116742|23738:cnef		Allocates Madness in the Bones
-2954116742|39568:cnef		Allocates Magnum Opus
-2954116742|41580:cnef		Allocates Maiming Strike
+2954116742|39568:cnef	!	Allocates Magnum Opus
+2954116742|41580:cnef	!	Allocates Maiming Strike
 2954116742|64050:cnef		Allocates Marathon Runner
 2954116742|44756:cnef		Allocates Marked Agility
-2954116742|36976:cnef		Allocates Marked for Death
-2954116742|63830:cnef		Allocates Marked for Sickness
-2954116742|2113:cnef		Allocates Martial Artistry
+2954116742|36976:cnef	!	Allocates Marked for Death
+2954116742|63830:cnef	!	Allocates Marked for Sickness
+2954116742|2113:cnef	!	Allocates Martial Artistry
 2954116742|27108:cnef		Allocates Mass Hysteria
 2954116742|34340:cne		Allocates Mass Rejuvenation
 2954116742|30341:cnef		Allocates Master Fletching
 2954116742|40345:cne		Allocates Master of Hexes
-2954116742|27513:cnef		Allocates Material Solidification
+2954116742|27513:cnef	!	Allocates Material Solidification
 2954116742|11886:cne		Allocates Mauling Stuns
 2954116742|25620:cne		Allocates Meat Recycling
 2954116742|1403:n		Allocates Mechanical Genius
@@ -1819,79 +1820,79 @@
 2954116742|15287:cne		Allocates Might of the Ossuary
 2954116742|10500:cne		Allocates Mighty Tower
 2954116742|45632:cnef		Allocates Mind Eraser
-2954116742|11392:cnef		Allocates Molten Being
+2954116742|11392:cnef	!	Allocates Molten Being
 2954116742|51868:cne		Allocates Molten Carapace
 2954116742|36100:cne		Allocates Molten Claw
 2954116742|17548:cnef		Allocates Moment of Truth
 2954116742|44765:cnef		Allocates Momentum
 2954116742|64770:cne		Allocates Morgana, the Storm Seer
-2954116742|47560:cnef		Allocates Multi Shot
+2954116742|47560:cnef	!	Allocates Multi Shot
 2954116742|8810:cnef		Allocates Multitasking
 2954116742|50239:cne		Allocates Mutewind Agility
-2954116742|35046:cne		Allocates Mystic Avalanche
-2954116742|52764:cnef		Allocates Mystical Rage
+2954116742|35046:cne	!	Allocates Mystic Avalanche
+2954116742|52764:cnef	!	Allocates Mystical Rage
 2954116742|934:cnef		Allocates Natural Immunity
 2954116742|53265:cnef		Allocates Nature's Bite
 2954116742|4709:cnef		Allocates Near Sighted
-2954116742|35581:cnef		Allocates Near at Hand
+2954116742|35581:cnef	!	Allocates Near at Hand
 2954116742|14799:cne		Allocates Necrolyte
 2954116742|10499:cne		Allocates Necromantic Ward
 2954116742|55982:cne		Allocates Necrosectomy
 2954116742|11376:cnef		Allocates Necrotic Touch
 2954116742|59541:cnef		Allocates Necrotised Flesh
 2954116742|24438:cnef		Allocates Ngamahu's Scorching
-2954116742|40292:cnef		Allocates Nimble Strength
+2954116742|40292:cnef	!	Allocates Nimble Strength
 2954116742|36630:cnef		Allocates Non Lethal
 2954116742|37266:cnef		Allocates Nourishing Ally
 2954116742|60992:cnef		Allocates Nurturing Guardian
 2954116742|20677:cnef		Allocates Oath of the Brotherhood
 2954116742|42036:cnef		Allocates Off-Balancing Retort
 2954116742|35918:cne		Allocates One For All
-2954116742|44753:cne		Allocates One With Flame
-2954116742|34316:cnef		Allocates One with the River
-2954116742|9444:cnef		Allocates One with the Storm
-2954116742|58183:cnef		Allocates Ossification
-2954116742|52199:cnef		Allocates Overexposure
-2954116742|65204:cnef		Allocates Overflowing Power
+2954116742|44753:cne	!	Allocates One With Flame
+2954116742|34316:cnef	!	Allocates One with the River
+2954116742|9444:cnef	!	Allocates One with the Storm
+2954116742|58183:cnef	!	Allocates Ossification
+2954116742|52199:cnef	!	Allocates Overexposure
+2954116742|65204:cnef	!	Allocates Overflowing Power
 2954116742|42390:cne		Allocates Overheating Blow
-2954116742|47635:cnef		Allocates Overload
+2954116742|47635:cnef	!	Allocates Overload
 2954116742|25513:cnef		Allocates Overwhelm
 2954116742|57388:cnef		Allocates Overwhelming Strike
-2954116742|10295:cnef		Allocates Overzealous
-2954116742|21784:cne		Allocates Pack Encouragement
-2954116742|20686:cnef		Allocates Paragon
+2954116742|10295:cnef	!	Allocates Overzealous
+2954116742|21784:cne	!	Allocates Pack Encouragement
+2954116742|20686:cnef	!	Allocates Paragon
 2954116742|24766:cne		Allocates Paranoia
-2954116742|56016:cnef		Allocates Passthrough Rounds
-2954116742|62230:cnef		Allocates Patient Barrier
+2954116742|56016:cnef	!	Allocates Passthrough Rounds
+2954116742|62230:cnef	!	Allocates Patient Barrier
 2954116742|65256:cne		Allocates Pefected Priming
 2954116742|56366:cne		Allocates Perandus Heirloom
 2954116742|60404:cnef		Allocates Perfect Opportunity
-2954116742|49661:cnef		Allocates Perfectly Placed Knife
+2954116742|49661:cnef	!	Allocates Perfectly Placed Knife
 2954116742|17330:cnef		Allocates Perforation
-2954116742|2863:cnef		Allocates Perpetual Freeze
+2954116742|2863:cnef	!	Allocates Perpetual Freeze
 2954116742|15435:cne		Allocates Perpetual Motion
 2954116742|34308:cnef		Allocates Personal Touch
-2954116742|7651:cnef		Allocates Pierce the Heart
+2954116742|7651:cnef	!	Allocates Pierce the Heart
 2954116742|17260:cnef		Allocates Piercing Claw
-2954116742|9421:cnef		Allocates Piercing Ice
+2954116742|9421:cnef	!	Allocates Piercing Ice
 2954116742|4534:cne		Allocates Piercing Shot
-2954116742|51129:cne		Allocates Pile On
+2954116742|51129:cne	!	Allocates Pile On
 2954116742|60083:cnef		Allocates Pin and Run
 2954116742|4447:cne		Allocates Pin their Motivation
 2954116742|8531:cnef		Allocates Planned Departure
-2954116742|38111:cnef		Allocates Pliable Flesh
+2954116742|38111:cnef	!	Allocates Pliable Flesh
 2954116742|58426:cnef		Allocates Pocket Sand
 2954116742|27950:cne		Allocates Polished Iron
-2954116742|57047:cnef		Allocates Polymathy
+2954116742|57047:cnef	!	Allocates Polymathy
 2954116742|19125:cnef		Allocates Potent Incantation
 2954116742|28195:cne		Allocates Potent Port
 2954116742|15083:cnef		Allocates Power Conduction
-2954116742|6178:cnef		Allocates Power Shots
+2954116742|6178:cnef	!	Allocates Power Shots
 2954116742|42714:cne		Allocates Practised Hunter
 2954116742|13895:cnef		Allocates Precise Point
 2954116742|19337:cnef		Allocates Precision Salvo
 2954116742|21380:cnef		Allocates Preemptive Strike
-2954116742|37872:cnef		Allocates Presence Present
+2954116742|37872:cnef	!	Allocates Presence Present
 2954116742|32951:cnef		Allocates Preservation
 2954116742|45013:cnef		Allocates Press the Advantage
 2954116742|9908:cnef		Allocates Price of Freedom
@@ -1901,62 +1902,62 @@
 2954116742|50884:cnef		Allocates Primal Sundering
 2954116742|26356:cnef		Allocates Primed to Explode
 2954116742|62034:cnef		Allocates Prism Guard
-2954116742|54814:cnef		Allocates Profane Commander
+2954116742|54814:cnef	!	Allocates Profane Commander
 2954116742|58397:cnef		Allocates Proficiency
 2954116742|19236:cnef		Allocates Projectile Bulwark
 2954116742|45874:cne		Allocates Proliferating Weeds
 2954116742|19442:cnef		Allocates Prolonged Assault
 2954116742|49550:cnef		Allocates Prolonged Fury
-2954116742|14559:cne		Allocates Prospero's Due
+2954116742|14559:cne	!	Allocates Prospero's Due
 2954116742|9609:n		Allocates Prospero's Pact
 2954116742|54998:cne		Allocates Protraction
-2954116742|38614:cnef		Allocates Psychic Fragmentation
+2954116742|38614:cnef	!	Allocates Psychic Fragmentation
 2954116742|13482:cnef		Allocates Punctured Lung
-2954116742|55149:cnef		Allocates Pure Chaos
+2954116742|55149:cnef	!	Allocates Pure Chaos
 2954116742|28975:cnef		Allocates Pure Power
 2954116742|14265:cne		Allocates Pyromancer
 2954116742|33542:cne		Allocates Quick Fingers
 2954116742|48240:cnef		Allocates Quick Recovery
 2954116742|42354:cnef		Allocates Quick Sand
-2954116742|55450:cne		Allocates Rallying Form
+2954116742|55450:cne	!	Allocates Rallying Form
 2954116742|43791:cnef		Allocates Rallying Icon
 2954116742|62609:cnef		Allocates Ramako's Solstice
 2954116742|64119:cnef		Allocates Rapid Reload
 2954116742|7604:cnef		Allocates Rapid Strike
 2954116742|6229:cnef		Allocates Rapier
 2954116742|62185:cnef		Allocates Rattled
-2954116742|3567:cnef		Allocates Raw Mana
-2954116742|17372:cnef		Allocates Reaching Strike
-2954116742|8827:cnef		Allocates Readied Recovery
+2954116742|3567:cnef	!	Allocates Raw Mana
+2954116742|17372:cnef	!	Allocates Reaching Strike
+2954116742|8827:cnef	!	Allocates Readied Recovery
 2954116742|52308:cne		Allocates Ready to Strike
 2954116742|10602:cnef		Allocates Reaving
 2954116742|61309:cne		Allocates Redblade Discipline
-2954116742|45244:cnef		Allocates Refills
+2954116742|45244:cnef	!	Allocates Refills
 2954116742|26447:cne		Allocates Refocus
 2954116742|20388:cnef		Allocates Regenerative Flesh
-2954116742|56388:cne		Allocates Reinforced Rallying
+2954116742|56388:cne	!	Allocates Reinforced Rallying
 2954116742|35809:cnef		Allocates Reinvigoration
-2954116742|55180:cnef		Allocates Relentless Fallen
-2954116742|1506:cnef		Allocates Remnant Attraction
-2954116742|65468:cnef		Allocates Repeating Explosives
-2954116742|21251:cnef		Allocates Replenishing Horde
+2954116742|55180:cnef	!	Allocates Relentless Fallen
+2954116742|1506:cnef	!	Allocates Remnant Attraction
+2954116742|65468:cnef	!	Allocates Repeating Explosives
+2954116742|21251:cnef	!	Allocates Replenishing Horde
 2954116742|20414:cnef		Allocates Reprisal
 2954116742|10029:cnef		Allocates Repulsion
 2954116742|25361:cne		Allocates Resolute Reach
 2954116742|56860:cne		Allocates Resolute Reprisal
 2954116742|40325:cnef		Allocates Resolution
 2954116742|38972:cnef		Allocates Restless Dead
-2954116742|31773:cnef		Allocates Resurging Archon
+2954116742|31773:cnef	!	Allocates Resurging Archon
 2954116742|7395:cnef		Allocates Retaliation
 2954116742|9009:cne		Allocates Return to Nature
-2954116742|7062:cnef		Allocates Reusable Ammunition
-2954116742|3188:cnef		Allocates Revenge
+2954116742|7062:cnef	!	Allocates Reusable Ammunition
+2954116742|3188:cnef	!	Allocates Revenge
 2954116742|33400:cne		Allocates Reverberating Parry
 2954116742|8660:cnef		Allocates Reverberation
 2954116742|37619:cne		Allocates Rhythm of Fire
 2954116742|13693:cnef		Allocates Rhythm of Ice
-2954116742|8957:cnef		Allocates Right Hand of Darkness
-2954116742|59263:ne		Allocates Ripping Blade
+2954116742|8957:cnef	!	Allocates Right Hand of Darkness
+2954116742|59263:ne	!	Allocates Ripping Blade
 2954116742|665:cne		Allocates Rivers of Blood
 2954116742|28613:cnef		Allocates Roaring Cries
 2954116742|60269:cnef		Allocates Roil
@@ -1964,19 +1965,19 @@
 2954116742|25823:n		Allocates Rongokurai's Grace
 2954116742|8483:cne		Allocates Ruin
 2954116742|35220:n		Allocates Ruination
-2954116742|18959:cne		Allocates Ruinic Helm
+2954116742|18959:cne	!	Allocates Ruinic Helm
 2954116742|53566:cnef		Allocates Run and Gun
 2954116742|14294:cnef		Allocates Sacrificial Blood
 2954116742|25619:cnef		Allocates Sand in the Eyes
-2954116742|58215:cnef		Allocates Sanguimantic Rituals
+2954116742|58215:cnef	!	Allocates Sanguimantic Rituals
 2954116742|61197:cne		Allocates Sanguine Rite
-2954116742|55958:n		Allocates Sanguinic Corruption
-2954116742|42070:cne		Allocates Saqawal's Guidance
+2954116742|55958:n	!	Allocates Sanguinic Corruption
+2954116742|42070:cne	!	Allocates Saqawal's Guidance
 2954116742|35743:cne		Allocates Saqawal's Hide
 2954116742|62237:cne		Allocates Saqawal's Talon
 2954116742|63255:cnef		Allocates Savagery
 2954116742|18397:cnef		Allocates Savoured Blood
-2954116742|45713:cnef		Allocates Savouring
+2954116742|45713:cnef	!	Allocates Savouring
 2954116742|60619:cne		Allocates Scales of the Wyvern
 2954116742|39884:cne		Allocates Searing Heat
 2954116742|52229:cne		Allocates Secrets of the Orb
@@ -1986,13 +1987,13 @@
 2954116742|13457:cnef		Allocates Shadow Dancing
 2954116742|57617:cne		Allocates Shapeshifted Damage
 2954116742|61703:cnef		Allocates Sharpened Claw
-2954116742|62001:nef		Allocates Sharpened Storm
+2954116742|62001:nef	!	Allocates Sharpened Storm
 2954116742|41811:cnef		Allocates Shatter Palm
 2954116742|49740:cne		Allocates Shattered Crystal
 2954116742|48658:cnef		Allocates Shattering
 2954116742|53527:cne		Allocates Shattering Blow
 2954116742|30395:cne		Allocates Shattering Claws
-2954116742|64415:cnef		Allocates Shattering Daze
+2954116742|64415:cnef	!	Allocates Shattering Daze
 2954116742|15644:cnef		Allocates Shedding Skin
 2954116742|37244:cne		Allocates Shield Expertise
 2954116742|53941:cnef		Allocates Shimmering
@@ -2003,7 +2004,7 @@
 2954116742|46296:cnef		Allocates Short Shot
 2954116742|10201:cne		Allocates Short Temper
 2954116742|55060:cnef		Allocates Shrapnel
-2954116742|5284:cnef		Allocates Shredding Force
+2954116742|5284:cnef	!	Allocates Shredding Force
 2954116742|37742:cnef		Allocates Shuriken 
 2954116742|47088:cnef		Allocates Sic 'Em
 2954116742|63037:cnef		Allocates Sigil of Fire
@@ -2014,63 +2015,63 @@
 2954116742|52392:cnef		Allocates Singular Purpose
 2954116742|15829:cnef		Allocates Siphon
 2954116742|12906:cnef		Allocates Sitting Duck
-2954116742|2645:cnef		Allocates Skullcrusher
+2954116742|2645:cnef	!	Allocates Skullcrusher
 2954116742|33216:cnef		Allocates Slicing Stance
 2954116742|55308:cne		Allocates Sling Shots
 2954116742|23362:cnef		Allocates Slippery Ice
 2954116742|31326:cnef		Allocates Slow Burn
-2954116742|54148:cne		Allocates Smoke Inhalation
-2954116742|11526:cnef		Allocates Sniper
+2954116742|54148:cne	!	Allocates Smoke Inhalation
+2954116742|11526:cnef	!	Allocates Sniper
 2954116742|29530:cne		Allocates Solaris' Wrath
-2954116742|51169:cnef		Allocates Soul Bloom
-2954116742|34473:cnef		Allocates Spaghettification
+2954116742|51169:cnef	!	Allocates Soul Bloom
+2954116742|34473:cnef	!	Allocates Spaghettification
 2954116742|14602:cne		Allocates Specialised Shots
 2954116742|55114:cne		Allocates Specialty Sapper
 2954116742|34324:cnef		Allocates Spectral Ward
-2954116742|17254:cnef		Allocates Spell Haste
+2954116742|17254:cnef	!	Allocates Spell Haste
 2954116742|49984:cnef		Allocates Spellblade
-2954116742|3698:cne		Allocates Spike Pit
+2954116742|3698:cne	!	Allocates Spike Pit
 2954116742|40117:cnef		Allocates Spiked Armour
 2954116742|36808:cnef		Allocates Spiked Shield
 2954116742|1546:cnef		Allocates Spiral into Depression
-2954116742|2138:cnef		Allocates Spiral into Insanity
+2954116742|2138:cnef	!	Allocates Spiral into Insanity
 2954116742|14934:cnef		Allocates Spiral into Mania
-2954116742|46565:cne		Allocates Spirit of Daresso
+2954116742|46565:cne	!	Allocates Spirit of Daresso
 2954116742|9328:cne		Allocates Spirit of the Bear
 2954116742|3348:cne		Allocates Spirit of the Wolf
 2954116742|26104:cne		Allocates Spirit of the Wyvern
 2954116742|7449:cne		Allocates Splinters
 2954116742|42302:cnef		Allocates Split Shot
-2954116742|13980:cnef		Allocates Split the Earth
-2954116742|20251:cnef		Allocates Splitting Ground
+2954116742|13980:cnef	!	Allocates Split the Earth
+2954116742|20251:cnef	!	Allocates Splitting Ground
 2954116742|23736:cnef		Allocates Spray and Pray
 2954116742|11578:cnef		Allocates Spreading Shocks
 2954116742|1594:cne		Allocates Spring Forest
 2954116742|50362:cne		Allocates Spring Well
-2954116742|63759:cnef		Allocates Stacking Toxins
-2954116742|39881:cnef		Allocates Staggering Palm
+2954116742|63759:cnef	!	Allocates Stacking Toxins
+2954116742|39881:cnef	!	Allocates Staggering Palm
 2954116742|61104:cne		Allocates Staggering Wounds
 2954116742|6304:cne		Allocates Stand Ground
-2954116742|5802:cnef		Allocates Stand and Deliver
+2954116742|5802:cnef	!	Allocates Stand and Deliver
 2954116742|34908:cne		Allocates Staunch Deflection
 2954116742|37408:cne		Allocates Staunching
-2954116742|26479:cnef		Allocates Steadfast Resolve
+2954116742|26479:cnef	!	Allocates Steadfast Resolve
 2954116742|47441:cne		Allocates Stigmata
 2954116742|7163:cnef		Allocates Stimulants
 2954116742|64321:cne		Allocates Stomped
 2954116742|55449:cne		Allocates Stopping Power
-2954116742|1603:cnef		Allocates Storm Driven
-2954116742|61921:cnef		Allocates Storm Surge
+2954116742|1603:cnef	!	Allocates Storm Driven
+2954116742|61921:cnef	!	Allocates Storm Surge
 2954116742|336:cnef		Allocates Storm Swell
 2954116742|22726:cne		Allocates Storm's Rebuke
-2954116742|43139:cnef		Allocates Stormbreaker
+2954116742|43139:cnef	!	Allocates Stormbreaker
 2954116742|38535:cnef		Allocates Stormcharged
 2954116742|47387:cne		Allocates Stormkeeper
 2954116742|13515:cnef		Allocates Stormwalker
-2954116742|45777:cne		Allocates Straight Shot
+2954116742|45777:cne	!	Allocates Straight Shot
 2954116742|63086:cne		Allocates Strike Fast
 2954116742|19183:cne 2954116742|45177:cne		Allocates Strike True
-2954116742|33922:cne		Allocates Stripped Defences
+2954116742|33922:cne	!	Allocates Stripped Defences
 2954116742|29274:n		Allocates Strong Brew
 2954116742|10998:cnef		Allocates Strong Chin
 2954116742|38342:cnef		Allocates Stupefy
@@ -2080,10 +2081,10 @@
 2954116742|55193:cnef		Allocates Subterfuge Mask
 2954116742|30392:cnef		Allocates Succour
 2954116742|10398:cnef		Allocates Sudden Escalation
-2954116742|29372:cnef		Allocates Sudden Infuriation
+2954116742|29372:cnef	!	Allocates Sudden Infuriation
 2954116742|2511:cnef		Allocates Sundering
 2954116742|29881:cne		Allocates Surging Beast
-2954116742|42065:cnef		Allocates Surging Currents
+2954116742|42065:cnef	!	Allocates Surging Currents
 2954116742|19391:cne		Allocates Sweeping Flame
 2954116742|56806:cnef		Allocates Swift Blocking
 2954116742|32353:cnef		Allocates Swift Claw
@@ -2096,13 +2097,13 @@
 2954116742|40213:cnef		Allocates Taste for Blood
 2954116742|48774:cne		Allocates Taut Flesh
 2954116742|18419:cne		Allocates Tawhoa's Cultivation
-2954116742|23557:cne		Allocates Tawhoa's Overgrowth
+2954116742|23557:cne	!	Allocates Tawhoa's Overgrowth
 2954116742|56156:cne		Allocates Tempered Chalice
 2954116742|18157:cne		Allocates Tempered Defences
-2954116742|8831:cnef		Allocates Tempered Mind
+2954116742|8831:cnef	!	Allocates Tempered Mind
 2954116742|12412:cnef		Allocates Temporal Mastery
 2954116742|25971:cnef		Allocates Tenfold Attacks
-2954116742|56666:cnef		Allocates Thaumaturgic Generator
+2954116742|56666:cnef	!	Allocates Thaumaturgic Generator
 2954116742|7847:cnef		Allocates The Fabled Stag
 2954116742|34543:cnef		Allocates The Frenzied Bear
 2954116742|54031:cnef		Allocates The Great Boar
@@ -2110,10 +2111,10 @@
 2954116742|28542:cnef		Allocates The Molten One's Gift
 2954116742|2745:cnef		Allocates The Noble Wolf
 2954116742|27176:cnef		Allocates The Power Within
-2954116742|21349:cnef		Allocates The Quick Fox
+2954116742|21349:cnef	!	Allocates The Quick Fox
 2954116742|45370:cne		Allocates The Raging Ox
 2954116742|52971:cnef		Allocates The Soul Meridian
-2954116742|11774:cnef		Allocates The Spring Hare
+2954116742|11774:cnef	!	Allocates The Spring Hare
 2954116742|22811:cnef		Allocates The Wild Cat
 2954116742|53185:cnef		Allocates The Winter Owl
 2954116742|35849:cnef		Allocates Thickened Arteries
@@ -2124,57 +2125,57 @@
 2954116742|43711:cne		Allocates Thornhide
 2954116742|25711:cnef		Allocates Thrill of Battle
 2954116742|15606:cne		Allocates Thrill of the Fight
-2954116742|60034:cnef		Allocates Thrill of the Hunt
-2954116742|56265:cnef		Allocates Throatseeker
+2954116742|60034:cnef	!	Allocates Thrill of the Hunt
+2954116742|56265:cnef	!	Allocates Throatseeker
 2954116742|53600:cne		Allocates Throne of Blades
 2954116742|63585:cnef		Allocates Thunderstruck
 2954116742|42813:cnef		Allocates Tides of Change
 2954116742|24240:cnef		Allocates Time Manipulation
 2954116742|65160:cnef		Allocates Titanic
-2954116742|2843:cne		Allocates Tolerant Equipment
-2954116742|18357:cne		Allocates Torturer's Thrill
-2954116742|28482:cnef		Allocates Total Incineration
+2954116742|2843:cne	!	Allocates Tolerant Equipment
+2954116742|18357:cne	!	Allocates Torturer's Thrill
+2954116742|28482:cnef	!	Allocates Total Incineration
 2954116742|7782:cne		Allocates Touch of the Grave
-2954116742|27626:cnef		Allocates Touch the Arcane
+2954116742|27626:cnef	!	Allocates Touch the Arcane
 2954116742|53823:cnef		Allocates Towering Shield
 2954116742|261:cne		Allocates Toxic Sludge
-2954116742|2134:cnef		Allocates Toxic Tolerance
+2954116742|2134:cnef	!	Allocates Toxic Tolerance
 2954116742|52180:cnef		Allocates Trained Deflection
 2954116742|57785:cnef		Allocates Trained Turrets
-2954116742|750:cnef		Allocates Tribal Fury
-2954116742|23221:cnef		Allocates Trick Shot
-2954116742|53131:cne		Allocates Tukohama's Brew
+2954116742|750:cnef	!	Allocates Tribal Fury
+2954116742|23221:cnef	!	Allocates Trick Shot
+2954116742|53131:cne	!	Allocates Tukohama's Brew
 2954116742|52348:cne		Allocates Tukohama's Fury
 2954116742|35564:cnef		Allocates Turn the Clock Back
 2954116742|2335:cnef		Allocates Turn the Clock Forward
 2954116742|1352:cnef		Allocates Unbending
-2954116742|4579:cnef		Allocates Unbothering Cold
+2954116742|4579:cnef	!	Allocates Unbothering Cold
 2954116742|64543:cnef		Allocates Unbound Forces
-2954116742|13489:cnef		Allocates Unbreakable
+2954116742|13489:cnef	!	Allocates Unbreakable
 2954116742|38888:cnef		Allocates Unerring Impact
-2954116742|31189:cnef		Allocates Unexpected Finesse
-2954116742|10169:cne		Allocates Unfettered
-2954116742|8881:cnef		Allocates Unforgiving
+2954116742|31189:cnef	!	Allocates Unexpected Finesse
+2954116742|10169:cne	!	Allocates Unfettered
+2954116742|8881:cnef	!	Allocates Unforgiving
 2954116742|32543:cne		Allocates Unhindered
-2954116742|51394:cnef		Allocates Unimpeded
+2954116742|51394:cnef	!	Allocates Unimpeded
 2954116742|20008:cne		Allocates Unleash Fire
-2954116742|4547:cnef		Allocates Unnatural Resilience
+2954116742|4547:cnef	!	Allocates Unnatural Resilience
 2954116742|51602:cnef		Allocates Unsight
 2954116742|33585:cne		Allocates Unspoken Bond
 2954116742|33978:cnef		Allocates Unstoppable Barrier
 2954116742|10774:cne		Allocates Unyielding
-2954116742|1169:cnef		Allocates Urgent Call
+2954116742|1169:cnef	!	Allocates Urgent Call
 2954116742|17303:cnef		Allocates Utility Ordnance
 2954116742|41033:cnef		Allocates Utmost Offering
-2954116742|19249:cnef		Allocates Valako's Tempest
+2954116742|19249:cnef	!	Allocates Valako's Tempest
 2954116742|12750:cnef		Allocates Vale Shelter
 2954116742|49467:cne		Allocates Vampiric Embrace
-2954116742|52880:cne		Allocates Vampiric Transfusion
+2954116742|52880:cne	!	Allocates Vampiric Transfusion
 2954116742|40904:cne		Allocates Vastiri Storm
-2954116742|36776:cne		Allocates Veil Beyond Death
+2954116742|36776:cne	!	Allocates Veil Beyond Death
 2954116742|17762:cnef		Allocates Vengeance
 2954116742|54937:cnef		Allocates Vengeful Fury
-2954116742|4238:cnef		Allocates Versatile Arms
+2954116742|4238:cnef	!	Allocates Versatile Arms
 2954116742|6475:n		Allocates Vial of Blood
 2954116742|65193:cnef		Allocates Viciousness
 2954116742|22967:cnef		Allocates Vigilance
@@ -2182,12 +2183,12 @@
 2954116742|36507:cnef		Allocates Vile Mending
 2954116742|24344:cne		Allocates Viridi's Will
 2954116742|31755:cne		Allocates Vivisection
-2954116742|31373:cnef		Allocates Vocal Empowerment
-2954116742|3492:cnef		Allocates Void
+2954116742|31373:cnef	!	Allocates Vocal Empowerment
+2954116742|3492:cnef	!	Allocates Void
 2954116742|17882:cnef		Allocates Volatile Grenades
-2954116742|11366:cnef		Allocates Volcanic Skin
-2954116742|31955:cne		Allocates Voll's Protection
-2954116742|46060:cnef		Allocates Voracious
+2954116742|11366:cnef	!	Allocates Volcanic Skin
+2954116742|31955:cne	!	Allocates Voll's Protection
+2954116742|46060:cnef	!	Allocates Voracious
 2954116742|27303:cnef		Allocates Vulgar Methods
 2954116742|25211:cnef		Allocates Waning Hindrances
 2954116742|31925:cne		Allocates Warding Fetish
@@ -2203,16 +2204,16 @@
 2954116742|58198:cnef		Allocates Well of Power
 2954116742|2021:cnef		Allocates Wellspring
 2954116742|37514:cnef		Allocates Whirling Assault
-2954116742|21877:cne		Allocates Whispers from the Dark
-2954116742|46384:cnef		Allocates Wide Barrier
-2954116742|7809:cnef		Allocates Wild Storm
-2954116742|44373:cne		Allocates Wither Away
+2954116742|21877:cne	!	Allocates Whispers from the Dark
+2954116742|46384:cnef	!	Allocates Wide Barrier
+2954116742|7809:cnef	!	Allocates Wild Storm
+2954116742|44373:cne	!	Allocates Wither Away
 2954116742|57921:cne		Allocates Wolf's Claw
-2954116742|62803:cnef		Allocates Woodland Aspect
+2954116742|62803:cnef	!	Allocates Woodland Aspect
 2954116742|30132:cnef		Allocates Wrapped Quiver
 2954116742|35417:cne		Allocates Wyvern's Breath
-2954116742|11184:cnef		Allocates Zarokh's Gift
-2954116742|50485:cne		Allocates Zone of Control
+2954116742|11184:cnef	!	Allocates Zarokh's Gift
+2954116742|50485:cne	!	Allocates Zone of Control
 2676834156:e		Also grants # Guard
 3686924792:e		Alternating every 5 seconds:\n#% increased Armour\n#% increased Evasion Rating
 258955603:er		Alternating every 5 seconds:\nTake #% more Damage from Hits\nTake #% more Damage over time
@@ -2312,7 +2313,7 @@
 2720982137:def		Banner Skills have #% increased Duration
 119336587:r		Banners also grant #% of Life Regenerated per second to affected targets
 4149302743:e		Banners gain # Glory per second
-2635559734:er		Base Critical Hit Chance for Attacks with Weapons is #%
+2635559734:er	.	Base Critical Hit Chance for Attacks with Weapons is #%
 4287372938:e		Bear Skills Convert #% of Physical Damage to Fire Damage
 335885735:cef		Bears the Mark of the Abyssal Lord
 3776010149:i		Bejewelled
@@ -2568,7 +2569,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 696675164:e		Bow Attacks that Sacrifice a Minion Gain #% of Damage as Extra Physical Damage
 2070767599:e		Bow Attacks that Sacrifice a Minion are Pinning
 625824234:i		Bow Rain Skills fire #% increased number of Projectiles
-1217651243:e		Breaches expand to at least # metre in radius\nBreaches remain open while there are alive Breach Monsters
+1217651243:e	.	Breaches expand to at least # metre in radius\nBreaches remain open while there are alive Breach Monsters
 1210760818:e		Breaches have #% increased Monster density
 2224050171:e		Breaches in Area contain # additional Clasped Hand
 1090596078:e		Breaches in Area spawn #% increased Magic Monsters
@@ -2651,7 +2652,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 992803088:e		Chaos Resistance of Enemies in your Presence is 0
 3480095574:dei		Charms applied to you have #% increased Effect
 4223521575:e		Charms cannot be Used
-185580205:dner		Charms gain # charge per Second
+185580205:dner	.	Charms gain # charge per Second
 2620375641:e		Charms use no Charges
 727004782:ei		Cold Damage also Contributes to Bleeding Magnitude
 1261612903:e		Cold Damage from Hits Contributes to Flammability and Ignite Magnitudes instead of Chill Magnitude or Freeze Buildup
@@ -2700,7 +2701,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 4274637468:e		Convert #% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%
 2896801635:e		Convert 100% of maximum Energy Shield to maximum Divinity
 3351912431:e		Convert All Armour to Evasion Rating
-885925163:e		Copy a random Modifier from each enemy in your Presence when\nyou Shapeshift to an Animal form\nModifiers gained this way are lost after # seconds or when you next Shapeshift
+885925163:e	.	Copy a random Modifier from each enemy in your Presence when\nyou Shapeshift to an Animal form\nModifiers gained this way are lost after # seconds or when you next Shapeshift
 1658498488:dnef		Corrupted Blood cannot be inflicted on you
 2139847597:r		Corrupting will always result in change
 891466814:e		Create a Fragment of Divinity in your Presence every 4 seconds
@@ -2859,7 +2860,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 1963589548:r		Every 4 seconds, gain Guard equal to #% of maximum Runic Ward for 2 seconds
 1895552497:er		Every 5 Rage also grants #% of Damage taken Recouped as Life
 1861029758:e		Every Rage also Grants #% increased Freeze Buildup
-990861711:er		Every Rage also grants # Life Regeneration per second
+990861711:er	.	Every Rage also grants # Life Regeneration per second
 2604813697:e		Every Rage also grants # Life gained per enemy killed
 2760493352:e		Every Rage also grants # to # Added Physical Damage to Melee Attacks
 2995914769:er		Every Rage also grants #% increased Armour
@@ -2879,7 +2880,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 1540359657:i		Extracts an additional Impale on Hit
 2515915065:i		Fangs of Agnar inflicts Bleeding
 28208665:e		Favours Deferred at Ritual Altars in Area reappear #% sooner
-937291386:e		Favours Rerolled at Ritual Altars in Area have #% chance to cost no Tribute
+937291386:e	.	Favours Rerolled at Ritual Altars in Area have #% chance to cost no Tribute
 1228222525:e		Favours at Ritual Altars in Area costs #% increased Tribute
 3004635554:e		Feral
 2880620593:ei		Final Strikes can be performed twice in succession
@@ -2890,7 +2891,7 @@ forgemarked|14:ef		Bloodmarked by Sevira (Jewellery)
 1540254896:er		Flammability Magnitude is doubled
 3983164891:e		Flammability cannot be inflicted on you
 265717301:e		Flasks do not recover Life
-731781020:cdefir		Flasks gain # charges per Second
+731781020:cdefir	.	Flasks gain # charges per Second
 forgemarked|4:ef		Forgemark (Armour)
 forgemarked|10:ef		Forgemark (Jewel)
 forgemarked|7:ef		Forgemark (Jewellery)
@@ -2915,7 +2916,7 @@ forgemarked|1:ef		Forgemark (Weapons)
 1368271171:dnefir		Gain # Mana per enemy killed
 2258007247:e		Gain # Rage on Hit
 2709367754:cdefr		Gain # Rage on Melee Hit
-630587372:e		Gain # Rage per second while Sprinting
+630587372:e	.	Gain # Rage per second while Sprinting
 1466716929:er		Gain # Rage when Critically Hit by an Enemy
 3292710273:defr		Gain # Rage when Hit by an Enemy
 555311715:e		Gain # Rage when Hit by an Enemy during effect
@@ -2949,7 +2950,7 @@ forgemarked|1:ef		Forgemark (Weapons)
 457920946:ce		Gain #% of Damage as Extra Lightning Damage while you are missing Runic Ward
 323800555:cdef		Gain #% of Damage as Extra Lightning Damage with Spells
 4019237939:cdef		Gain #% of Damage as Extra Physical Damage
-1693515857:r		Gain #% of Damage as Extra Physical Damage per ten percent missing Mana
+1693515857:r	.	Gain #% of Damage as Extra Physical Damage per ten percent missing Mana
 1158842087:cef		Gain #% of Elemental Damage as Extra Cold Damage
 701564564:e		Gain #% of Elemental Damage as Extra Fire Damage
 3550887155:e		Gain #% of Elemental Damage as Extra Lightning Damage
@@ -2998,7 +2999,7 @@ forgemarked|1:ef		Forgemark (Weapons)
 3605616594:e		Gain Onslaught for 4 seconds when a Minion Dies
 2148576938:e		Gain Overencumbrance for 4 seconds when you Dodge Roll
 2163764037:e		Gain Physical Thorns damage equal to #% - #% of maximum Life
-1793740180:de		Gain Physical Thorns damage equal to #% of Item Armour on Equipped Body Armour
+1793740180:de	.	Gain Physical Thorns damage equal to #% of Item Armour on Equipped Body Armour
 2949855061:e		Gain Redblade Ferocity for # second when your Warcry counts at least # Power
 1637915465:e		Gain Sand-Ingrained after inflicting a total of # Wind Blades
 2601181360:e		Gain Sand-Ingrained after using a Skill from Ready Stance
@@ -3011,7 +3012,7 @@ forgemarked|1:ef		Forgemark (Weapons)
 1428343098:e		Gain additional maximum Life equal to #% of the Item Energy Shield on Equipped Body Armour
 1995345015:r		Gain maximum Runic Ward equal to #% of this Weapon's maximum damage
 4187571952:e		Gain no inherent bonus from Intelligence
-1873752457:e		Gains # Charges per Second
+1873752457:e	.	Gains # Charges per Second
 3213228749:e		Gains # Charges when you use a skill per 1% of maximum Life in that Skill's Upfront Cost
 3397399321:i		Gains # to # Added Chaos damage per Rage
 1847989409:i		Generate # Glory when Hit by an Enemy
@@ -3370,7 +3371,7 @@ forgemarked|2:ef		Greater Forgemark (Weapons)
 538981065:der		Grenades have #% chance to activate a second time
 sanctum_effect_0:x		Has 
 1416292992:ei 2582079000:e		Has # Charm Slot
-1955786041:e		Has # to # Physical damage, # to # per Boss's Face Broken
+1955786041:e	.	Has # to # Physical damage, # to # per Boss's Face Broken
 4077843608:i		Has 1 Socket
 sanctum_effect_59406:x		Has Adrenaline Vial
 sanctum_effect_47837:x		Has Ahkeli's Guard
@@ -3559,7 +3560,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 4272554393:ef		Inflicts Corrupted Blood equal to #% of Physical Hit Damage
 359380213:e		Inflicts Elemental Exposure when this Weapon Fully Breaks Armour
 1095321948:e		Inflicts Molten Gold on Hit if you have Heavy Stunned a target in the past 10 seconds
-774222208:e		Inflicts Runefather's Challenge on enemies # metres in front of you when Raised, no more than once every 2 seconds
+774222208:e	.	Inflicts Runefather's Challenge on enemies # metres in front of you when Raised, no more than once every 2 seconds
 2918129907:e		Inflicts a random Curse on you when your Totems die, ignoring Curse limit
 3987691524:def		Inherent Rage loss starts 1 second later
 1526933524:e		Instant Recovery
@@ -3575,11 +3576,11 @@ sanctum_effect_30473:x		Has Worn Sandals
 281311123:e		Iron Will
 281201999:e		Knockback direction is reversed
 3739186583:e		Knocks Back Enemies on Hit
-2557965901:dnef 55876295:defir		Leech #% of Physical Attack Damage as Life
-1527117256:e		Leech #% of Physical Attack Damage as Life against Ignited Enemies
+2557965901:dnef 55876295:defir	.	Leech #% of Physical Attack Damage as Life
+1527117256:e	.	Leech #% of Physical Attack Damage as Life against Ignited Enemies
 1570501432:def		Leech Life #% faster
 3389184522:e		Leech from Critical Hits is instant
-669069897:defir 707457662:dnef		Leeches #% of Physical Damage as Mana
+669069897:defir 707457662:dnef	.	Leeches #% of Physical Damage as Mana
 335699483:e		Leeches #% of maximum Life when you Cast a Spell
 3605721598:e		Leeching Life from your Hits causes Allies in your Presence to\nalso Leech the same amount of Life
 2437476305:e		Left ring slot: Projectiles from Spells Fork
@@ -3598,7 +3599,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 264262054|12:ef		Legacy of Stibnite
 264262054|13:ef		Legacy of Sulphur
 264262054|14:ef		Legacy of Topaz
-1102738251:dne		Life Flasks gain # charges per Second
+1102738251:dne	.	Life Flasks gain # charges per Second
 1200347828:e		Life Flasks used while on Low Life apply Recovery Instantly
 2714890129:e		Life Leech can Overflow maximum Life
 4224337800:e		Life Leech effects are not removed when Unreserved Life is Filled
@@ -3645,7 +3646,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 3471964705:ef		Lunar Blessing remains active in Bear and Wyvern Forms
 2895144208:er		Maim on Critical Hit
 955611304:i		Maintain Ready Stance when you Parry
-2200293569:dne		Mana Flasks gain # charges per Second
+2200293569:dne	.	Mana Flasks gain # charges per Second
 1839832419:e		Mana Flasks used while on Low Mana apply Recovery Instantly
 3809218322:e		Mana Leech recovers based on Lightning Damage as well as Physical Damage
 4100842845:e		Mana Recovery from Flasks can Overflow maximum Mana during Effect
@@ -3662,7 +3663,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 3960211755:e		Maximum Physical Damage Reduction is 50%
 275498888:eir		Maximum Quality is #%
 1338406168:e		Maximum amount of Guard is based on maximum Energy Shield instead
-1853099731:e		Maximum base Critical Hit Chance for Spells is 15%
+1853099731:e	.	Maximum base Critical Hit Chance for Spells is 15%
 2889807051:e		Melee Hits count as Rampage Kills\nRampage
 113503923:e		Melee Skills have #% increased Detonation Time
 4236566306:dnefr		Meta Skills gain #% increased Energy
@@ -3883,7 +3884,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 2606784727:e		On Freezing Enemies create Chilled Ground
 2616640048:r		On Hitting an enemy, gains maximum added Cold damage equal to the enemy's Power for 20 seconds, up to a total of #
 3538915253:er		On Hitting an enemy, gains maximum added Lightning damage equal to\nthe enemy's Power for 20 seconds, up to a total of #
-517280174:e		On Killing a Rare monster, a random Linked Minion gains its Modifiers for # seconds
+517280174:e	.	On Killing a Rare monster, a random Linked Minion gains its Modifiers for # seconds
 259470957:e		On-Kill Effects happen twice
 1480688478:r		One of your Persistent Minions revives when an Offering expires
 326412910:e		Only Runes can be Socketed in this item
@@ -3897,7 +3898,7 @@ sanctum_effect_30473:x		Has Worn Sandals
 3642528642|7:e		Only affects Passives in Very Large Ring
 3642528642|1:e		Only affects Passives in Very Small Ring
 1520059289:e		Onslaught
-2352969338:ef		Opening Blows Leech #% of Physical Attack Damage as Life
+2352969338:ef	.	Opening Blows Leech #% of Physical Attack Damage as Life
 3177172878:r		Other Idols socketed in this item gain the benefits of their Bonded modifiers
 4174155542:e		Packleader
 3831171903|7:e 98977150:er		Pain Attunement
@@ -4041,12 +4042,11 @@ forgemarked|3:ef		Perfect Forgemark (Weapons)
 2023107756:cdefr		Recover #% of maximum Life on Kill
 1781372024:de		Recover #% of maximum Life on Killing a Poisoned Enemy
 1914815166:r		Recover #% of maximum Life over 2 Seconds when you use a Command Skill
-2535713562:e		Recover #% of maximum Life per Poison affecting Enemies you Kill
+2535713562:e	.	Recover #% of maximum Life per Poison affecting Enemies you Kill
 207478342:e		Recover #% of maximum Life per maximum Rage over 4 seconds when you Warcry while at maximum Rage
 2442647190:e		Recover #% of maximum Life when you Block
 1040141381:def		Recover #% of maximum Life when you use a Warcry
-1030153674:er		Recover #% of maximum Mana on Kill
-1604736568:cdef		Recover #% of maximum Mana on Kill (Jewel)
+1030153674:er 1604736568:cdef		Recover #% of maximum Mana on Kill
 4121454694:de		Recover #% of maximum Mana when a Charm is used
 346374719:e		Recover #% of maximum Mana when you consume a Power Charge
 3515226849:r		Recover #% of maximum Runic Ward when one of your Reviving Minions is Killed
@@ -4058,11 +4058,11 @@ forgemarked|3:ef		Perfect Forgemark (Weapons)
 3891350097:e		Recover Mana equal to #% of Life Flask's Recovery Amount when used
 1002973905:e		Recover all Mana when Used
 746505085:e		Reflects opposite Ring
-1312381104:e		Regenerate # Life per second for every 10 Intelligence
-2577026752:e		Regenerate # Life per second if you have cast a Spell Recently
-453218056:e		Regenerate # Life per second per 10 Corrupted Blood removed by your Hits Recently
-3276271783:e		Regenerate # Life per second per Maximum Energy Shield
-2853314994:e		Regenerate # Rage per second
+1312381104:e	.	Regenerate # Life per second for every 10 Intelligence
+2577026752:e	.	Regenerate # Life per second if you have cast a Spell Recently
+453218056:e	.	Regenerate # Life per second per 10 Corrupted Blood removed by your Hits Recently
+3276271783:e	.	Regenerate # Life per second per Maximum Energy Shield
+2853314994:e	.	Regenerate # Rage per second
 445996047:r		Regenerate #% of maximum Life per Second if you have used a Command Skill Recently
 3161573445:de		Regenerate #% of maximum Life per Second if you've used a Life Flask in the past 10 seconds
 836936635:neir		Regenerate #% of maximum Life per second
@@ -4308,8 +4308,8 @@ forgemarked|3:ef		Perfect Forgemark (Weapons)
 2091914619:e		Surprise enemies in your Presence when you break Stealth
 1161309333:e		Sword Skills Convert #% of Physical Damage to Chaos Damage
 1669696904:de		Sword Skills used from Ready Stance have #% chance to be Echoed
-2684397842:e		Take # Chaos Damage per second per Entropic Wasting while not on Low Life
-3164544692:e		Take # Chaos damage per second per Endurance Charge
+2684397842:e	.	Take # Chaos Damage per second per Entropic Wasting while not on Low Life
+3164544692:e	.	Take # Chaos damage per second per Endurance Charge
 2518598473:e		Take # Fire Damage when you Ignite an Enemy
 3181887481:e		Take #% of Mana Costs you pay for Skills as Physical Damage
 2353271269:e		Take Physical Damage equal to #% of your maximum Life plus maximum Energy Shield when you Raise a Zombie
@@ -4335,7 +4335,7 @@ forgemarked|3:ef		Perfect Forgemark (Weapons)
 3595175826:ef		The final bolt of Crossbow Attacks inflicts Bleeding on Hit
 2079437353:e		The next # Fire Spell you cast after gaining a Fire Infusion is Ancestrally Boosted
 2980117882:e		This Flask cannot be Used but applies its Effect constantly
-3384885789:e		This Weapon's Critical Hit Chance is #%
+3384885789:e	.	This Weapon's Critical Hit Chance is #%
 2733960806:ei		This item gains bonuses from Socketed Items as though it was Boots
 1856590738:ei		This item gains bonuses from Socketed Items as though it was Gloves
 1087787187:e		This item gains bonuses from Socketed Items as though it was a Body Armour

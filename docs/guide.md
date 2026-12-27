@@ -8,6 +8,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
 - [Rare items](#rare-items)
 - [Currency, omens and runes](#currency-omens-and-runes)
+- [Boss keys, trials and wombgifts](#boss-keys-trials-and-wombgifts)
 - [My shop](#my-shop)
 - [Regex for the stash](#regex-for-the-stash)
 - [My maps](#my-maps): [the clock](#the-clock)
@@ -29,7 +30,7 @@ When there is a newer version, the panel says so at the bottom. A click on **Upd
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings. When a league ends while the program is open, it goes on in the current one within an hour.
-3. Open your inventory or stash, point at a waystone, a tablet or a [stack of currency](#currency-omens-and-runes) and press **Ctrl+Q**. On a [rare item](#rare-items) you first choose what matters. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+3. Open your inventory or stash, point at a waystone, a tablet, a [stack of currency](#currency-omens-and-runes) or a [boss key](#boss-keys-trials-and-wombgifts) and press **Ctrl+Q**. On a [rare item](#rare-items) you first see what is searched for, and click **Search**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others: press **Ctrl+Q** on each, or [hold it](#many-items-at-once) and move the cursor over them. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
@@ -84,7 +85,7 @@ Where there are no cells to write over, the price appears beside the cursor for 
 
 Press **Ctrl+Shift+E** anywhere in the game, and a card beside the cursor adds up your inventory: what all of it is worth, how much of that the waystones make up and how much the tablets, and whether some of them still wait for a price, have none or have only a guess. If some prices are still on their way, the sum grows as they come. The card goes away by itself.
 
-It counts what you have priced there with **Ctrl+Q**, because the program [cannot look into the inventory](#limitations) by itself. So go over the items first, with a press for each or with the key [held](#many-items-at-once), and there is no need to wait for the prices. An item does not count any more when you have clicked it while its price was shown, to sell it or to put it away, and stacks of currency never do. The key only adds up the prices that are known and takes no searches; **Reprice** in the panel looks for newer ones. After a restart of the program or the game press **Ctrl+Q** on the items again: those whose prices are still fresh have them at once.
+It counts what you have priced there with **Ctrl+Q**, because the program [cannot look into the inventory](#limitations) by itself. So go over the items first, with a press for each or with the key [held](#many-items-at-once), and there is no need to wait for the prices. An item does not count any more when you have clicked it while its price was shown, to sell it or to put it away, and stacks of currency and boss keys never do. The key only adds up the prices that are known and takes no searches; **Reprice** in the panel looks for newer ones. After a restart of the program or the game press **Ctrl+Q** on the items again: those whose prices are still fresh have them at once.
 
 ### Tabs of the stash
 
@@ -107,24 +108,37 @@ If the two ever get out of step, Escape closes both. With a controller everythin
 
 ## Rare items
 
-<img src="rare.png" width="300" alt="The popup of a crossbow: its picture, its damage and its modifiers, two of them chosen"> <img src="rare-found.png" width="300" alt="The same for boots, and below it what the sellers of similar ones ask">
+<img src="rare.png" width="300" alt="The popup of a crossbow: its picture, its damage and its modifiers with their limits, the damage chosen"> <img src="rare-found.png" width="300" alt="The same for boots, and below it what the sellers of similar ones ask">
 
-Press **Ctrl+Q** on a rare, magic or normal ring, weapon, piece of armour, jewel, charm, flask or relic, and a popup opens with everything it has. Click what a similar one must have, then **Search**. Nothing is asked of trade before that, because only you know which of the modifiers matter.
+Press **Ctrl+Q** on a rare, magic or normal ring, weapon, piece of armour, jewel, charm, flask or relic, and a popup opens with everything it has. It looks and works like the price check of [Exiled Exchange 2](https://github.com/kvan7/Exiled-Exchange-2). What buyers usually look for is chosen already. Change that if you know better, then click **Search**. Nothing is asked of trade before that.
 
 The popup takes the place of the panel. **Esc** or **×** closes it, and then everything is as it was before: if the panel was hidden, it hides again. While the popup is open, Esc closes only that, and your stash and inventory stay open. A click on the item in the list opens the popup once more, and the next item you press the key on takes its place.
 
-- Beside the picture are the item level, the sockets and the quality. Below are the damage and the defences, and then the modifiers in the words of the game. **T1** tells that one is of the best tier, and **implicit**, **rune** and **enchant** where it comes from.
-- A line may add up what comes from several modifiers, such as all elemental resistances: buyers seldom care which of them a ring has. The elemental ones have a sum even if there is only one, because the others are as good.
-- What you have chosen has a limit, at first about 10% below what your item has. `−` and `+` move it, and another click takes it back. How far below it begins is set on the **Search** tab of the settings, under **How weak they may be**. Only the item level and the sockets begin with those of your item. Of what is good to have little of, the limit is the most: `≤`.
-- Of a modifier with two numbers, such as **Adds 54 to 94 Physical Damage**, trade counts the average, and so does the limit. The line tells how much that is.
-- Your choice is remembered for every class of items: on the next boots the same is chosen already, as far as they have it, and with limits of their own. **Search** is still yours to click. What you leave out when you search is not chosen any more, and **Choose none** takes back all of it.
-- Damage and defences are counted as on trade: with the quality the item gets once somebody uses it, unless it is corrupted. If that is more than your item shows, **at 20% quality** stands beside it.
-- What was fractured, desecrated or crafted is found like any other modifier. One that is **not on trade** cannot be chosen.
-- You can look at other items before you search: what you have chosen is still there when you come back.
+### What a similar one must have
 
-After the search you see below **from** what price similar ones are for sale, how many there are, and the table of the listings with a column for each of the first five things you have chosen. Point at a listing to read all its modifiers. The program suggests no price here: yours may have more than what you have chosen, or less. Change something and search again whenever you like: the limits you have changed since the last search stand out.
+- **A click on the words** chooses a row or takes it back. The fields beside it hold the least and the most a similar one may have. Click into a field to type a number, turn the wheel over it or press the arrows. A right click empties it, and with both of them empty it is enough that the modifier is there. **Enter** searches.
+- The least is at first about 10% below what your item has, but not below the lowest roll of the same tier. How much below is set on the **Search** tab of the settings, under **How weak they may be**.
+- **pseudo** marks a sum of several modifiers, such as all elemental resistances: buyers seldom care which of them a ring has. Other marks tell where a modifier comes from: **explicit**, **implicit**, **augment** (a rune), **fractured**, **desecrated** and so on. **Tier 1** is the best one.
+- Damage and defences are counted as on trade: with the quality the item gets once somebody uses it, unless it is corrupted. **Q 20%** stands beside such a row. Of a modifier with two numbers, such as **Adds 54 to 94 Physical Damage**, trade counts the average. Below the elemental damage of a weapon you can ask for one element alone.
+- **Hidden** shows the rows that hardly ever matter or are a part of another one. Point at the crossed eye to read why. An **empty modifier** is there too: it asks for items with room for one more.
+- **Mods** lets you see what a row is made of when you point at it, with the names and the tiers of the modifiers.
+- **Collapse** folds all rows up. A click on **5 of 7, stats** brings them back.
 
-There is no frame over such items in the game, and while you [hold the hotkey](#many-items-at-once), they are left out. Unique items cannot be looked for yet.
+At the top, a click on **Category: Boots** asks for the same type instead of the whole class, and one on **Not Corrupted** for the other ones. The item level, the sockets and the quality are chosen like a row, with a number of their own. If an item is worth something as a base to craft on, there is a second tab, **Base item**: it asks for the same type with the item level and with what was fractured on it.
+
+Your choice is remembered for every class of items. If you leave out the armour on one pair of boots or add the rarity, the same is so on the next pair. **Search** is still yours to click. You can look at other items before you search: what you have chosen is still there when you come back.
+
+### What the others ask
+
+After the search the listings take the place of the button, the cheapest first, and one for every seller. Another currency is also told in Exalted or Divine Orbs. Point at a listing to see its item. A dot tells that the seller has to be there: green is online, yellow is away, red is offline. **You** marks your own listing, and **?** a price that was set for a whole tab and not for the item.
+
+- **Instant** opens the terms: who sells it, how long ago it was listed, and for which currency. A click there searches at once.
+- Change a row, and the listings make way for **Search**. Change it back, and they return.
+- **Trade** opens the same search in the browser, and the buttons at the bottom what other sites know about the item: **wiki**, **poedb**, the loot filter of FilterBlade, and **CoE**, Craft of Exile.
+
+The program suggests no price here: yours may have more than what you have chosen, or less.
+
+There is no frame over such items in the game, and while you [hold the hotkey](#many-items-at-once), they are left out. Unique items and cut gems cannot be looked for yet.
 
 ## Currency, omens and runes
 
@@ -143,6 +157,15 @@ Press the key once more while the price is there to open the details. They tell 
 Others pay for the same thing in Exalted, Divine and Chaos Orbs, and for cheap things that can make a large difference. The price comes from the currency in which the most was paid during the last day, and if possible from one that your stack can bring.
 
 These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours. What is known about the last seven days is kept in `history.json` next to the program: about 9 MB are loaded for it once, and then about 200 KB for every four hours, only when you price something of this kind. You can delete the file at any time. It takes some minutes until an hour that is over appears there. Until then the price comes from the hours before it, and pressing the key again a little later brings the newest one.
+
+## Boss keys, trials and wombgifts
+
+Most keys and fragments, such as **Kulemak's Invitation** or the reliquary keys, are exchanged in the game, so their price comes [from there](#currency-omens-and-runes). A few things are sold only on the trade site: **Raven's Reflection**, **The Triskelion Reforged**, **Idol of Estazunti**, the **Barya** and the **Inscribed Ultimatum** of the trials, the **wombgifts**, the runes called **Legacy of** something and some others. Press **Ctrl+Q** on one of them, and the program looks for others with the same name. There is nothing to choose, and the price comes from the listings like that of a waystone.
+
+- Nobody sells some of them with instant buyout. If too few are found that way, the program also looks at sellers who are online and trade in person.
+- The sellers ask for one, however many they have. The price of your stack is as many times that, and the row in the list tells both. **Note** copies the price of one.
+- **Djinn Barya** and **Inscribed Ultimatum** are compared with those that give at least as many Ascendancy Points.
+- In the inventory the price stands over the item. In the stash it appears beside the cursor, because the program does not know in which tab they lie.
 
 ## My shop
 

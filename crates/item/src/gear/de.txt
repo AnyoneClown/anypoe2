@@ -8559,7 +8559,6 @@
 +Stellt bei Tötung #% des Manas wieder her
 -Verliert bei Tötung #% des Manas
 
-
 +Stellt #% des Manas bei Nutzung einer Phiole wieder her
 
 +Stellt #% Eures maximalen Manas wieder her, wenn Ihr eine Energie-Ladung verbraucht

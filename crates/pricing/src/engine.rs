@@ -25,6 +25,8 @@ const MAY_BE_FORGOTTEN: Duration = Duration::from_secs(5);
 const PAGE: usize = 10;
 /// The most listings to download from one search.
 const MAX_FETCHED: usize = 40;
+/// So many sellers are shown of what the player has chosen, whatever the settings say about the price.
+const QUOTED: usize = 20;
 /// Whether something for this many Exalted Orbs is for sale for even less is not worth another search.
 const CHEAP: u32 = 2;
 /// After a search that has found too many, so many others may ask for what is cheaper.
@@ -47,6 +49,8 @@ pub struct PriceResult {
     pub listings: Vec<Arc<Listing>>,
     /// Only for what is exchanged in the game: its name on trade, and what is known about the stack.
     pub stack: Option<(&'static str, Stack)>,
+    /// How many of them the price is for. The sellers ask for one, however many they have.
+    pub count: u32,
     /// When the listings were found, in Unix time: this lives longer than the program. An answer from the cache is
     /// older than the question.
     pub found_at: i64,
@@ -65,16 +69,17 @@ impl PriceResult {
         let mut steps = steps(item, custom, settings);
         let own = compared(item, &steps[0]);
         let spec = steps.swap_remove(stage.min(steps.len() - 1));
-        let estimate = judge(&spec, &listings, &own, rates, settings, stage, found_at);
+        let count = item.count();
+        let estimate = judge(&spec, &listings, &own, rates, settings, stage, found_at).times(count);
         // Nobody has kept whether it came from a search for what is cheaper, so then only this is shown.
         let url = link(&spec, settings, &estimate, total.is_none() || is_too_many(total));
-        Self { url, estimate, spec, own, total, stage, listings, stack: None, found_at }
+        Self { url, estimate, spec, own, total, stage, listings, stack: None, count, found_at }
     }
 
     /// The same listings under other price settings: needs no requests.
     pub fn estimate_again(&mut self, rates: &Rates, settings: &Settings) {
         if !self.estimate_stack(rates, settings) {
-            self.estimate = judge(&self.spec, &self.listings, &self.own, rates, settings, self.stage, self.found_at);
+            self.estimate = judge(&self.spec, &self.listings, &self.own, rates, settings, self.stage, self.found_at).times(self.count);
         }
     }
 }
@@ -91,7 +96,7 @@ fn judge(
     found_at: i64,
 ) -> Estimate {
     if spec.is_chosen() {
-        quote(listings, own, rates, settings)
+        quote(listings, rates, settings)
     } else {
         estimate(listings, own, rates, settings, stage, found_at)
     }
@@ -118,8 +123,11 @@ fn is_too_many(total: Option<u64>) -> bool {
 
 /// The page of trade that shows what the price is based on. `are_too_many`: without a limit it would show others.
 fn link(spec: &QuerySpec, settings: &Settings, estimate: &Estimate, are_too_many: bool) -> String {
-    let middle = estimate.middle(settings.sample as usize).filter(|_| are_too_many);
-    let shown = Shown { up_to: middle.map(|ex| ex.ceil() as u32), ..Shown::default() };
+    let is_chosen = spec.is_chosen();
+    // What the player has chosen is shown with all its prices, and what they pay with may be chosen too.
+    let limit = if is_chosen { estimate.price.as_ref().map(|price| price.high) } else { estimate.middle(settings.sample as usize) };
+    let limit = limit.filter(|_| are_too_many && !spec.has_currency());
+    let shown = Shown { one_per_seller: is_chosen, up_to: limit.map(|ex| ex.ceil() as u32) };
     search_page_url(&settings.league, &spec.to_json(settings, shown))
 }
 
@@ -190,6 +198,8 @@ struct Job<'a> {
     /// The listings of such items, when there are too few of them. A wider search shows the
     /// cheapest first, so it may not reach them.
     equal: &'a [Arc<Listing>],
+    /// How many of them the price is for.
+    count: u32,
 }
 
 /// The league and the kind of listings that are searched for.
@@ -239,10 +249,10 @@ impl Engine {
 
         let steps = steps(item, custom, settings);
         let own = compared(item, &steps[0]);
-        let job = Job { settings, rates, own: &own, equal: &[] };
+        let job = Job { settings, rates, own: &own, equal: &[], count: item.count() };
         let mut best = self.run(&steps[0], 0, job).map_err(|question| Unfinished { question, so_far: None })?;
         let sample = settings.sample as usize;
-        if steps[0].is_unfiltered() || best.estimate.usable() >= sample.min(FEW) {
+        if steps[0].is_unfiltered(settings) || best.estimate.usable() >= sample.min(FEW) {
             return Ok(best);
         }
         let equal = best.listings.clone();
@@ -266,6 +276,10 @@ impl Engine {
     fn run(&self, spec: &QuerySpec, stage: usize, job: Job) -> Result<PriceResult, Option<Question>> {
         let mut result = self.cheapest(spec, None, stage, job)?;
         let total = result.total;
+        // A limit would be in the currency the player has chosen, and nobody knows whether they are too many then.
+        if spec.has_currency() {
+            return Ok(result);
+        }
         for _ in 0..MOST_BELOW {
             let middle = result.estimate.middle(job.settings.sample as usize).filter(|_| is_too_many(result.total));
             let Some(ex) = middle.filter(|ex| *ex > CHEAP as f64) else { break };
@@ -284,6 +298,10 @@ impl Engine {
     /// The cheapest listings of a search, or if they are all of one seller, the cheapest of every seller.
     fn cheapest(&self, spec: &QuerySpec, up_to: Option<u32>, stage: usize, job: Job) -> Result<PriceResult, Option<Question>> {
         let [all, one_per_seller] = [false, true].map(|one_per_seller| Shown { one_per_seller, up_to });
+        // The player wants to see many of them, and nobody has to conclude anything from who sells how much.
+        if spec.is_chosen() {
+            return Ok(self.sample(spec, one_per_seller, stage, job)?.0);
+        }
         let known_flood = self.cache.iter().any(|c| c.shown == one_per_seller && c.spec == *spec);
         if !known_flood {
             let (result, flooded) = self.sample(spec, all, stage, job)?;
@@ -318,26 +336,29 @@ impl Engine {
                 _ => None,
             });
         };
+        // The equal ones from the strict search are not the cheapest here, so they do not count
+        // when it is decided whether enough of the cheapest listings are known.
+        let judge = |suitable: &[Arc<Listing>], found_at: i64| judge(spec, suitable, job.own, rates, settings, stage, found_at);
         let finish = |suitable: Vec<Arc<Listing>>, total: Option<u64>, found_at: i64, are_too_many: bool| {
-            let new = job.equal.iter().filter(|l| !suitable.contains(l)).cloned().collect::<Vec<_>>();
+            // Behind a full table the dearer ones would only look as if there was nothing in between.
+            let is_full = spec.is_chosen() && judge(&suitable, found_at).usable() >= QUOTED;
+            let new = job.equal.iter().filter(|l| !is_full && !suitable.contains(l)).cloned().collect::<Vec<_>>();
             let listings = [suitable, new].concat();
-            let estimate = judge(spec, &listings, job.own, rates, settings, stage, found_at);
+            let estimate = judge(&listings, found_at);
             PriceResult {
                 spec: spec.clone(),
                 own: job.own.to_vec(),
                 url: link(spec, settings, &estimate, are_too_many),
                 total,
-                estimate,
+                estimate: estimate.times(job.count),
                 stage,
                 listings,
                 stack: None,
+                count: job.count,
                 found_at,
             }
         };
-        // The equal ones from the strict search are not the cheapest here, so they do not count
-        // when it is decided whether enough of the cheapest listings are known.
-        let judge = |suitable: &[Arc<Listing>], found_at: i64| judge(spec, suitable, job.own, rates, settings, stage, found_at);
-        let sample = settings.sample as usize;
+        let sample = if spec.is_chosen() { QUOTED } else { settings.sample as usize };
 
         let Some(cached) = known else {
             // Listings come cheapest first, so if there are enough suitable ones among those already

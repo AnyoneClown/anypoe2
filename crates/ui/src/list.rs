@@ -11,8 +11,7 @@ use eframe::egui::{
     pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui,
     Vec2,
 };
-use item::gear::Source;
-use item::{table, Item, Kind, Measure, PROPS};
+use item::{table, Class, Item, Kind, Measure, PROPS};
 use pricing::Confidence;
 use settings::hotkey::{Hotkey, ALT, SHIFT};
 use settings::Settings;
@@ -227,7 +226,7 @@ pub(super) fn badge(p: &Painter, item: &Item, center: Pos2, compact: bool) -> f3
             p.text(center, Align2::CENTER_CENTER, format!("T{}", stone.tier), semibold(13.0), theme().text);
         }
         Kind::Tablet(tablet) => tablet_tile(p, tile, tablet),
-        Kind::Good(good) => good_tile(p, tile, good),
+        Kind::Good(_) | Kind::Piece(_) => good_tile(p, tile, item),
         Kind::Gear(gear) => gear_tile(p, tile, gear),
     }
     badge.right()
@@ -235,7 +234,10 @@ pub(super) fn badge(p: &Painter, item: &Item, center: Pos2, compact: bool) -> f3
 
 /// What is said about how many there are: `340`, and the price of one when it is known.
 fn count(entry: &Entry, state: &State) -> Option<[String; 2]> {
-    let count = entry.item.good()?.count;
+    let count = entry.item.count();
+    if entry.item.good().is_none() && count == 1 {
+        return None;
+    }
     let one = entry.result.as_ref().and_then(|result| result.one(state.rates.as_ref()?, &state.settings));
     let one = one.filter(|_| count > 1).map(|one| format!(" × {} {}", one.text(), currency_names(&one.currency).0));
     Some([count.to_string(), one.unwrap_or_else(|| " in the stack".into())])
@@ -288,9 +290,8 @@ fn price_column(ui: &Ui, entry: &Entry, state: &State, area: Rect, compact: bool
         Status::Done if is_quote => (listed(result.total), t.faint),
         // This is the price of weaker ones.
         Status::Done if result.estimate.from_weaker => ("Likely more".into(), t.warn),
-        Status::Done if result.stack.is_some() => {
-            let count = entry.item.good().map_or(1, |good| good.count);
-            let same = format::same(suggested, count, &state.rates.unwrap_or_default());
+        Status::Done if result.stack.is_some() || result.count > 1 => {
+            let same = format::same(suggested, entry.item.count(), &state.rates.unwrap_or_default());
             (same.map(|same| format!("≈ {same}")).unwrap_or_default(), t.faint)
         }
         Status::Done => (format::range_of(suggested, state.rates.as_ref()), t.faint),
@@ -321,7 +322,8 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
             Measure::Property(_) if value == 0 => None,
             Measure::Property(_) => Some((format!("{} ", measure.code()), format!("{value}  "))),
             Measure::Uses => Some((String::new(), format!("{}  ", plural(value.max(0) as usize, "use")))),
-            Measure::Trait(_) => None,
+            Measure::Points => Some((String::new(), format!("{}  ", plural(value.max(0) as usize, "Ascendancy Point")))),
+            Measure::Trait(_) | Measure::Far(_) | Measure::Present(_) => None,
             Measure::Modifier(_) if measure.is_flag() => Some((format!("{}  ", measure.label()), String::new())),
             Measure::Modifier(_) => Some((format!("{} ", measure.label()), format!("{}  ", format::measure(measure, value)))),
         })
@@ -342,8 +344,8 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
         let base = Some((gear.base.as_str(), t.dim)).filter(|(base, _)| *base != item.name);
         let signs = [(item.unidentified, "Unidentified", t.warn), (item.corrupted, "Corrupted", t.bad)];
         let signs = signs.into_iter().filter(|(on, ..)| *on).map(|(_, text, color)| (text, color));
-        let own =
-            gear.own.iter().filter(|own| matches!(own.source, Source::Modifier | Source::Relic)).map(|own| (own.text.as_str(), t.faint));
+        let affixes = gear.modifiers.iter().filter(|modifier| modifier.source.is_affix());
+        let own = affixes.flat_map(|modifier| &modifier.stats).map(|stat| (stat.text.as_str(), t.faint));
         let all = base.into_iter().chain(signs).chain(own);
         parts = all.flat_map(|piece| [("  ·  ", t.faint), piece]).skip(1).collect();
     }
@@ -352,7 +354,12 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
         parts.extend([(count.as_str(), t.dim), (each.as_str(), t.faint)]);
     }
     if parts.is_empty() {
-        parts.push((if item.gear().is_some() { "No modifiers" } else { "No bonuses" }, t.faint));
+        let nothing = match item.class() {
+            Class::Gear => "No modifiers",
+            Class::Piece => "Sold only on the trade site",
+            _ => "No bonuses",
+        };
+        parts.push((nothing, t.faint));
     }
     let line = pieces(p, regular(12.0), &parts, width);
     let cut = line.elided;
