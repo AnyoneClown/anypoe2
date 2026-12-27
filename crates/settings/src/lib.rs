@@ -87,8 +87,6 @@ pub struct Settings {
     pub tablet_folder: bool,
     /// Items that have a price already lie in the shop of the merchant, not in the stash.
     pub listed_in_shop: bool,
-    /// The key that opens the inventory in the game.
-    pub inventory_key: String,
     /// The time in the map is shown over the game.
     pub clock: bool,
     /// Where its middle is, counted from the left top corner of the game in thousandths of its height. `None`: where it is
@@ -156,7 +154,6 @@ impl Default for Settings {
             tablet_tab: StashTab::Normal,
             tablet_folder: false,
             listed_in_shop: true,
-            inventory_key: "I".into(),
             clock: false,
             clock_place: None,
             warn_mods: BTreeSet::new(),

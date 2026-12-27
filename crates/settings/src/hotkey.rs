@@ -25,7 +25,7 @@ const RESERVED: [(u32, char, &str); 5] = [
 ];
 
 /// The number of a letter, a digit or F1–F24 written in capitals.
-pub fn key_code(name: &str) -> Option<u32> {
+fn key_code(name: &str) -> Option<u32> {
     match name.as_bytes() {
         [c] if c.is_ascii_uppercase() || c.is_ascii_digit() => Some(*c as u32),
         _ => name.strip_prefix('F')?.parse::<u32>().ok().filter(|n| (1..=24).contains(n)).map(|n| F1 + n - 1),

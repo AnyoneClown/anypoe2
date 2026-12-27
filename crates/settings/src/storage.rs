@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::file::Damaged;
-use crate::hotkey::{key_code, Hotkey};
+use crate::hotkey::Hotkey;
 use net::Source;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -77,9 +77,6 @@ impl Settings {
         }
         if self.tablet_tab == StashTab::Waystones {
             self.tablet_tab = default.tablet_tab; // it holds nothing but waystones
-        }
-        if key_code(&self.inventory_key).is_none() {
-            self.inventory_key = default.inventory_key;
         }
         let mut proxies = Vec::new();
         for source in self.proxies.iter().filter_map(|text| Source::parse(text).ok()).map(|s| s.text()) {
@@ -202,7 +199,7 @@ mod tests {
         let (s, usual) = (Settings::from_json(file).unwrap(), Settings::default());
         assert_eq!((s.similarity, s.sample, s.undercut), (*SIMILARITY.start(), *SAMPLE.end(), *UNDERCUT.start()));
         assert_eq!((s.scale, s.opacity), (*SCALE.end(), *OPACITY.start()));
-        assert_eq!((s.hotkey_add, s.hotkey_toggle, s.inventory_key), (usual.hotkey_add, usual.hotkey_toggle, usual.inventory_key));
+        assert_eq!((s.hotkey_add, s.hotkey_toggle), (usual.hotkey_add, usual.hotkey_toggle));
         assert_eq!((s.hotkey_trade.as_str(), s.hotkey_clear.as_str(), s.tablet_tab), ("", "F4", usual.tablet_tab));
         assert_eq!((s.compare_by, s.proxies), (vec!["pack".to_string()], vec!["http://10.0.0.1:80".to_string()]));
     }

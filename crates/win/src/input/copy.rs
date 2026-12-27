@@ -40,6 +40,7 @@ impl Input {
         self.adds_up = false;
         self.dismissed = false;
         self.was_hidden = self.prices.marks.is_hidden();
+        self.prices.marks.on_press();
         self.copying.press(point, now);
         self.begin_sweep(Sweep::begin(point, now));
         unsafe { press_copy() };

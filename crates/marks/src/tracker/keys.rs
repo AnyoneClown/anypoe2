@@ -9,10 +9,7 @@ use std::time::Instant;
 impl Marks {
     pub fn on_keys(&mut self, pressed: Pressed) {
         if pressed.escape {
-            // It closes the inventory, the stash and the price dialog.
-            (self.open, self.typing) = (false, false);
-            self.close_stash();
-            self.forget_taken();
+            self.close_all();
         } else if pressed.enter {
             // It confirms a price, or opens the chat and sends the message.
             let dialog = self.dialog.take();
@@ -20,13 +17,20 @@ impl Marks {
                 self.shelf.finish(self.stash.page(), cell);
             }
             self.typing = !self.typing && dialog.is_none();
-        } else if pressed.search {
+        } else if pressed.search && self.may_search() {
             self.typing = true;
         } else if self.typing {
             // Everything else belongs to the text.
+        } else if pressed.close {
+            self.close_all();
         } else if pressed.inventory {
-            self.open = !self.open;
+            self.shut = self.shut.map(|shut| !shut);
             self.close_stash();
+            if self.open {
+                self.open = false;
+            } else {
+                self.prove_open();
+            }
         } else if pressed.walk {
             self.leave_stash();
         } else if pressed.arrow {
@@ -45,11 +49,24 @@ impl Marks {
                     self.dialog = Some(now);
                 }
             }
-            Target::Search => self.typing = true,
+            Target::Search => self.typing = self.may_search(),
+            // While it is closed, this is a step in the world.
+            Target::Cross if self.open => self.close_inventory(),
+            Target::Cross => {}
             Target::Tabs => self.change_tab(),
             Target::World => self.leave_stash(),
             Target::Nothing => {}
         }
+    }
+
+    /// The hotkey copies something now. What it is comes a moment later.
+    pub fn on_press(&mut self) {
+        self.shut = Some(false);
+    }
+
+    /// The search field is that of the stash. In a map there is none, so a click there is a step, and Ctrl+F is a skill.
+    fn may_search(&self) -> bool {
+        !self.in_map || self.stash != Stash::Closed
     }
 
     /// A right click on an item in the shop asks for its price.
@@ -96,6 +113,20 @@ impl Marks {
         }
     }
 
+    /// Nothing is open any more: not the inventory, not the stash and not the price dialog.
+    pub(super) fn close_all(&mut self) {
+        self.typing = false;
+        self.close_inventory();
+        self.forget_taken();
+    }
+
+    /// The stash does not stay open without it.
+    fn close_inventory(&mut self) {
+        self.open = false;
+        self.shut = self.shut.map(|_| true);
+        self.close_stash();
+    }
+
     fn close_stash(&mut self) {
         self.loose.clear();
         self.doubtful.clear();
@@ -107,8 +138,7 @@ impl Marks {
     fn leave_stash(&mut self) {
         self.doubtful.clear();
         if self.stash != Stash::Closed {
-            self.open = false;
-            self.close_stash();
+            self.close_inventory();
         }
     }
 
@@ -137,6 +167,10 @@ impl Marks {
 
     /// A left click takes the item, and one with Ctrl sends it to the stash.
     fn on_inventory_click(&mut self, cell: Cell, ctrl: bool, now: Instant) {
+        // Nobody buys in a map and nothing is stored there, so this is a step or a skill.
+        if self.in_map && !self.open {
+            return;
+        }
         // A plain click does not end the dialog: this is how the currency is chosen in it. A tab of
         // the stash asks for no price, and one of the shop does.
         if ctrl && (self.tab.in_shop || !self.is_stash_shown()) {
@@ -150,7 +184,9 @@ impl Marks {
             return;
         }
         // The stash and the merchants open the inventory without a key.
-        self.open |= ctrl;
+        if ctrl {
+            self.prove_open();
+        }
         if self.open && !self.hidden {
             if self.taken.is_none_or(|(c, _)| c != cell) {
                 self.forget_taken();

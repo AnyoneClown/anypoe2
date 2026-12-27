@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use super::bindings::{Bindings, Config};
 use super::game::{cursor, game_area};
 use super::layered::Layered;
 use super::panel;
@@ -44,26 +45,28 @@ type Shown = (Area, u64, u64, usize);
 /// game, and only while [`Marks::needs_keys`] says so.
 #[derive(Default)]
 struct Keys {
-    inventory: u32,
+    /// Which of them the player has chosen in the game.
+    bindings: Bindings,
+    config: Config,
     /// Which of them were down the last time.
     down: [bool; WATCHED],
 }
 
-/// The inventory key, Escape, Enter, F and the two buttons of the mouse come before the others.
-const SINGLE: usize = 6;
-const WATCHED: usize = SINGLE + ARROWS.len() + WALK.len();
+/// The inventory key, the one that closes everything, Escape, Enter, F and the two buttons of the mouse come before the others.
+const SINGLE: usize = 7;
+const WATCHED: usize = SINGLE + ARROWS.len() + Bindings::WALK;
 const ARROWS: [u16; 4] = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN];
-/// The usual keys that move the character, and the one for the dodge roll.
-const WALK: [u16; 5] = [b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, VK_SPACE];
 
 impl Keys {
-    /// Which of the keys have been pressed since the last call: the inventory key, Escape, Enter, F,
-    /// the left and the right mouse button, `ARROWS` and `WALK`. `reported` is a button that Windows has just told about.
+    /// Which of the keys have been pressed since the last call: the inventory key, the one that closes everything, Escape,
+    /// Enter, F, the left and the right mouse button, `ARROWS` and those that move the character. `reported` is a button
+    /// that Windows has just told about.
     fn pressed(&mut self, reported: Option<u16>) -> [bool; WATCHED] {
         let mut keys = [0; WATCHED];
         let [left, right] = buttons();
-        let single = [self.inventory as u16, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
-        for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(WALK)) {
+        let Bindings { inventory, close, walk } = self.bindings;
+        let single = [inventory, close, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
+        for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(walk)) {
             *slot = key;
         }
         self.compare(keys, reported, |key| unsafe { GetAsyncKeyState(key as i32) })
@@ -108,8 +111,14 @@ impl Prices {
         }
     }
 
-    pub fn set_options(&mut self, inventory_key: u32, tabs: Tabs) {
-        self.keys.inventory = inventory_key;
+    /// The player may choose other keys in the game at any time.
+    pub fn follow_bindings(&mut self) {
+        if let Some(bindings) = self.keys.config.news() {
+            self.keys.bindings = bindings;
+        }
+    }
+
+    pub fn set_options(&mut self, tabs: Tabs) {
         let old = std::mem::replace(&mut self.tabs, tabs);
         if old != tabs {
             let game = game_area();
@@ -161,13 +170,15 @@ impl Prices {
         if !pressed.contains(&true) {
             return;
         }
-        let [inventory, escape, enter, f, click, right_click, ..] = pressed;
+        let [inventory, close, escape, enter, f, click, right_click, ..] = pressed;
         let (arrows, walk) = pressed[SINGLE..].split_at(ARROWS.len());
         let (ctrl, alt) = (is_held(VK_CONTROL), is_held(VK_MENU));
         let windows = is_held(VK_LWIN) || is_held(VK_RWIN);
         let alone = !ctrl && !alt && !windows;
         self.marks.on_keys(Pressed {
             inventory: inventory && alone,
+            // With Ctrl held the other skills are used, and the character still rolls. The other two are for Windows.
+            close: close && !alt && !windows,
             escape,
             // With Alt, Enter changes the mode of the window.
             enter: enter && !alt,

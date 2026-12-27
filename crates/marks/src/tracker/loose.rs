@@ -73,7 +73,8 @@ impl Marks {
         }
         self.loose.retain(|loose| !loose.is_at(game, new.stack.point));
         self.loose.push(new);
-        (self.open, self.hidden) = (true, false); // the stash opens the inventory too
+        self.hidden = false;
+        self.prove_open(); // the stash opens the inventory too
         Placed::Over
     }
 

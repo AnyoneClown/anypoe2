@@ -1,7 +1,6 @@
 //! The Panel tab: how the panel looks, and the prices over the items in the game.
 
 use super::controls::{field, percent, section, switch};
-use super::hotkeys::KeyField;
 use super::SettingsPage;
 use crate::theme::{semibold, THEMES};
 use crate::widgets::{focus_ring, icon, segmented, slider, stroke, Icon};
@@ -43,10 +42,6 @@ impl SettingsPage {
                 "Items that have a price already may lie in the window of the merchant. Turn this off if you sell from tabs of the stash.",
                 &mut d.listed_in_shop,
             );
-            field(ui, "Inventory key", "The same as in the game: the prices are hidden together with the inventory, also by Escape");
-            self.key_field(ui, KeyField::Inventory);
-        } else {
-            self.capture = None; // the field is gone
         }
     }
 }

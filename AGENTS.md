@@ -69,6 +69,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | a new setting | `settings/src/lib.rs`, its range in `storage.rs`, and its place on a page of the settings |
 | buttons and other controls | `ui/src/widgets/` |
 | where a price is shown in the game, which tab is open, and which press got which answer | `marks/src/` |
+| what closes the inventory, and the prices with it | keys and clicks: `marks/src/tracker/keys.rs`; another area: `follow_area` in `mod.rs` there; which keys the player has chosen in the game: `win/src/bindings.rs` |
 | how that looks | `paint/src/stamps.rs` |
 | the history of the prices of what is exchanged | which hours are kept: `trade/src/history.rs`; when they are read: `app/src/worker/past.rs`; how the price of one thing has changed: `pricing/src/past.rs` |
 | the card of a stack beside the cursor | what it says: `marks/src/card.rs`; how it looks: `paint/src/card.rs` |

@@ -42,6 +42,7 @@ impl Input {
             Step::Press => {
                 self.leave_first_press();
                 self.follow_prices(); // a click made until now still counts
+                self.prices.marks.on_press();
                 unsafe { press_copy() };
                 self.prices.forget_keys();
             }

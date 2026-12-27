@@ -190,6 +190,8 @@ pub enum Target {
     Search,
     /// The names of the tabs, their list, or the buttons of the waystone tab.
     Tabs,
+    /// The red cross that closes the inventory.
+    Cross,
     /// The world between the stash and the inventory: the character walks away.
     World,
     Nothing,
@@ -207,6 +209,8 @@ const CELLS: f32 = 25.0;
 const TAB_LIST: f32 = 1200.0;
 /// the search field: left, top, right and bottom,
 const SEARCH: [f32; 4] = [607.0, 1304.0, 963.0, 1349.0];
+/// the cross of the inventory: how far its edges are from the right edge of the window and from the top,
+const CROSS: [f32; 4] = [28.0, 78.0, 70.0, 122.0];
 /// and how much lower everything in a tab is when the tab is in a folder.
 const FOLDER: f32 = 52.5;
 
@@ -276,6 +280,10 @@ impl Layout {
         let [left, top, right, bottom] = SEARCH;
         if (left..right).contains(&from_left) && (top..bottom).contains(&from_top) {
             return Target::Search;
+        }
+        let [right, top, left, bottom] = CROSS;
+        if (right..left).contains(&from_right) && (top..bottom).contains(&from_top) {
+            return Target::Cross;
         }
         match self.names {
             Some(_) if from_right < PANEL => Target::Nothing,
@@ -379,6 +387,20 @@ mod tests {
             assert_eq!(layout.target(x, y), target, "{x}, {y}");
         }
         assert_eq!(of(game, StashTab::Normal).target(520, 300), Target::Tabs);
+    }
+
+    #[test]
+    fn the_cross_of_the_inventory_is_where_it_was_measured() {
+        // On a screenshot that was made smaller.
+        let game = Area { width: 2000, height: 1125, ..FULL_HD };
+        for tab in [StashTab::Off, StashTab::Waystones] {
+            let target = |x, y| of(game, tab).target(x, y);
+            for (x, y) in [(1966, 70), (1955, 62), (1977, 79)] {
+                assert_eq!(target(x, y), Target::Cross, "{x}, {y}");
+            }
+            // The tab with the cosmetics, and a weapon.
+            assert!([(1856, 84), (1958, 180)].iter().all(|(x, y)| target(*x, *y) == Target::Nothing));
+        }
     }
 
     #[test]

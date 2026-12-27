@@ -23,7 +23,7 @@ use super::sweep::Cells;
 use super::window::Trail;
 use app::State;
 use item::Class;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long the price stays after its item has been clicked: it is needed for the price dialog.
 const TAKEN_TIME: Duration = Duration::from_secs(20);
@@ -32,6 +32,8 @@ const TAKEN_TIME: Duration = Duration::from_secs(20);
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pressed {
     pub inventory: bool,
+    /// The key that closes all panels of the game. Usually it is Space, which is the dodge roll too.
+    pub close: bool,
     pub escape: bool,
     pub enter: bool,
     /// Ctrl+F, which starts a search in the stash.
@@ -101,6 +103,15 @@ pub struct Marks {
     typing: bool,
     /// When something was done that asks for a price. The next Enter probably confirms it.
     dialog: Option<Instant>,
+    /// Everything has been closed since the last press of the hotkey, so its answer must not bring the prices back.
+    /// `None`: it has not been pressed yet.
+    shut: Option<bool>,
+    /// The second in which something was certainly open the last time, by the clock of the world.
+    proven: i64,
+    /// When the player has come to the area that is known, by the clock on the wall.
+    moved: Option<i64>,
+    /// The player is in a map, and there is no stash in it.
+    in_map: bool,
 }
 
 impl Marks {
@@ -170,6 +181,7 @@ impl Marks {
 
     /// Drops the marks nobody needs any more.
     pub fn tidy(&mut self, state: &State, now: Instant) {
+        self.follow_area(state);
         if self.taken.is_some_and(|(_, at)| now.duration_since(at) >= TAKEN_TIME) {
             self.forget_taken();
         }
@@ -177,6 +189,26 @@ impl Marks {
         self.board.tidy(state);
         self.tidy_loose(state);
         self.tidy_shelf(state);
+    }
+
+    /// The game closes everything on the way to another area, and its log tells a moment later that the player is there.
+    fn follow_area(&mut self, state: &State) {
+        let played = &state.maps.played;
+        self.in_map = played.is_inside && played.runs.last().is_some_and(|run| run.is_map);
+        if std::mem::replace(&mut self.moved, played.moved) == played.moved {
+            return;
+        }
+        // The log knows only whole seconds. An area takes longer than one to load, so what was open in the same second was
+        // open before that.
+        if played.moved.is_some_and(|moved| self.proven + state.maps.ahead <= moved) {
+            self.close_all();
+        }
+    }
+
+    /// Something can be seen that is only there while the inventory is open.
+    fn prove_open(&mut self) {
+        self.open = true;
+        self.proven = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
     }
 
     /// What can be seen in this grid now, as far as is known.

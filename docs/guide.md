@@ -97,14 +97,14 @@ The shop of the merchant who sells your items opens in the place of the stash, b
 
 ### When they hide and come back
 
-The program does not look at the screen for this, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed:
+The program does not look at the screen for this, so it concludes what is open from your keys and clicks. It looks at them only while there are prices to show, or until the stash in which you have priced something is closed. Which keys these are it reads from the settings of the game, so if you have chosen others there, there is nothing to do here:
 
-- **I** and Escape hide the prices. **I**, the next item you price, or Ctrl+click on one that has a price shows those in the inventory again. If you open the inventory with another key, set it on the **Panel** tab.
+- **I**, Escape, the key that closes all panels, which is Space, and the red cross of the inventory hide the prices. So does another area, a second or two after you have left the last one. **I**, the next item you price, or Ctrl+click on one that has a price shows those in the inventory again. In a map such a click is only a skill.
 - A click above the cells of the stash or the shop, or on the list of the tabs, an arrow key, or the wheel over the names of the tabs hides the prices of the stash, because it now shows another tab. When you come back to a tab or open the stash again, press the hotkey on one of its priced items, and all its prices return. Only an item with modifiers tells which tab it is: plain ones and unique tablets often read the same. This takes no new search while the price is fresh. An item you have clicked or changed in the meantime has to be priced again.
-- After you have priced something in the stash, a click into the world, W, A, S, D or Space hides everything, because the game closes the stash and the inventory when you walk away.
-- Letters do not count while you write in the chat or search the stash.
+- After you have priced something in the stash, a click into the world or a key that moves your character hides everything, because the game closes the stash and the inventory when you walk away.
+- Letters and Space do not count while you write in the chat or search the stash.
 
-If the two ever get out of step, Escape closes both. With a controller everything is in another place, so switch the prices off on the **Panel** tab.
+If the two ever get out of step, Escape or Space closes both. With a controller everything is in another place, so switch the prices off on the **Panel** tab.
 
 ## Rare items
 

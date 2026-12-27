@@ -5,6 +5,7 @@
 //! No function here may be called while `Shared` is locked: a window call can wait for another
 //! thread, and that thread may be waiting for the lock.
 
+mod bindings;
 mod clipboard;
 mod clock;
 mod desktop;

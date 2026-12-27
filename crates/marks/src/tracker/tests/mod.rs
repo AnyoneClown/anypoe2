@@ -1,6 +1,7 @@
 //! What the tests of the tracker share: the items, the keys and clicks, and what is seen after them.
 //! Every subject has a file of its own, so a change of one behaviour touches the tests in one place.
 
+mod closing;
 mod crafting;
 mod inventory;
 mod keys;
@@ -23,8 +24,10 @@ fn state(names: &[&str]) -> State {
     state
 }
 
-const NOTHING: Pressed = Pressed { inventory: false, escape: false, enter: false, search: false, arrow: false, walk: false };
+const NOTHING: Pressed = Pressed { inventory: false, close: false, escape: false, enter: false, search: false, arrow: false, walk: false };
 const INVENTORY: Pressed = Pressed { inventory: true, ..NOTHING };
+/// Space closes everything, and the character rolls.
+const SPACE: Pressed = Pressed { close: true, walk: true, ..NOTHING };
 const ESCAPE: Pressed = Pressed { escape: true, ..NOTHING };
 const ENTER: Pressed = Pressed { enter: true, ..NOTHING };
 const SEARCH: Pressed = Pressed { search: true, ..NOTHING };

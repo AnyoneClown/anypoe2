@@ -19,7 +19,9 @@ impl Marks {
     /// The same as `put_at`, and whether the price of the item was over that point already.
     pub fn answer_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> (bool, Placed) {
         let was_shown = matches!(item, Item::Known(known) if self.shows(game, point, known.id));
-        (was_shown, self.put_at(game, tabs, point, item))
+        let placed = self.put_at(game, tabs, point, item);
+        self.stay_shut();
+        (was_shown, placed)
     }
 
     /// Something was copied at this point of the screen.
@@ -29,7 +31,16 @@ impl Marks {
 
     /// The same while the cursor goes over the items with the hotkey held, so the player has aimed at none of them.
     pub fn sweep_at(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item) -> Placed {
-        self.lay(game, tabs, point, item, false)
+        let placed = self.lay(game, tabs, point, item, false);
+        self.stay_shut();
+        placed
+    }
+
+    /// The item was there when the key was pressed. If the player has closed everything since then, its price is only kept.
+    fn stay_shut(&mut self) {
+        if self.shut == Some(true) {
+            self.close_all();
+        }
     }
 
     fn lay(&mut self, game: Area, tabs: &Tabs, point: (i32, i32), item: Item, is_aimed: bool) -> Placed {
@@ -127,7 +138,8 @@ impl Marks {
         if place == Place::Inventory && self.taken.is_some_and(|(c, _)| c == cell) {
             self.taken = None;
         }
-        (self.open, self.hidden) = (true, false);
+        self.hidden = false;
+        self.prove_open();
     }
 
     /// The page of the open tab that has this item in this cell. Another item there tells that the tab

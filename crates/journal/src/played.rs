@@ -131,6 +131,8 @@ pub struct Played {
     /// When nobody was at the keyboard or the game was closed, and since when that is so now.
     pub away: Vec<(i64, i64)>,
     pub away_since: Option<i64>,
+    /// When the player has come to another area the last time, whichever it is, or has left the game.
+    pub moved: Option<i64>,
     /// Those of all characters of the player, in the order in which they were reached.
     pub levels: Vec<Reached>,
 }
@@ -343,6 +345,7 @@ impl Reader {
                 self.is_near = false;
                 self.login += 1;
                 self.go_away(at);
+                self.move_on(at);
             }
             Event::Seen(name) => {
                 self.speaks_english();
@@ -403,6 +406,10 @@ impl Reader {
         self.is_near = false;
         self.login += 1;
         self.go_away(self.at);
+    }
+
+    fn move_on(&mut self, at: i64) {
+        self.changed |= self.played.moved.replace(at) != Some(at);
     }
 
     fn go_away(&mut self, since: i64) {
@@ -500,6 +507,7 @@ impl Reader {
     fn enter(&mut self, at: i64, id: &str, level: u32, seed: u32) {
         self.leave(at);
         self.come_back(at);
+        self.move_on(at);
         self.came = at;
         let count = self.areas.len();
         let same = (count.saturating_sub(OPEN)..count).rev().find(|run| self.areas[*run].0 == id && self.areas[*run].1 == seed);
@@ -599,6 +607,20 @@ mod tests {
     /// The level, the time and the deaths of every run.
     fn short(played: &Played) -> Vec<(u32, u32, u32)> {
         played.runs.iter().map(|run| (run.level, run.seconds, run.deaths)).collect()
+    }
+
+    #[test]
+    fn every_new_area_is_noticed_and_not_only_a_map() {
+        let moved = |lines: &[(&str, &str)]| {
+            let played = read(lines);
+            played.moved.map(|at| at - line::read("2026/12/24 20:00:00 x").unwrap().0)
+        };
+        let mut lines = vec![("00:00", LOADED), ("00:05", "[SCENE] Set Source [Atlas]")];
+        assert_eq!(moved(&lines), None);
+        for (time, words, seconds) in [("01:00", HIDEOUT, 60), ("02:00", AUGURY, 120), ("03:00", HIDEOUT, 180), ("04:00", LOGIN, 240)] {
+            lines.push((time, words));
+            assert_eq!(moved(&lines), Some(seconds), "{words}");
+        }
     }
 
     #[test]

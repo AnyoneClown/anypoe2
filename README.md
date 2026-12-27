@@ -45,7 +45,7 @@ The [guide](docs/guide.md) tells the rest: [the panel](docs/guide.md#the-panel),
 
 ## What it reads
 
-The program reads the text that the game copies and the log that it writes. It looks at the screen only when you ask for your experience: one small picture, which is forgotten at once. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
+The program reads the text that the game copies, the log that it writes, and which keys you have chosen in it. It looks at the screen only when you ask for your experience: one small picture, which is forgotten at once. Proxies are optional, and using them is [your own risk](docs/guide.md#proxies).
 
 This is a fan project, not affiliated with or endorsed by Grinding Gear Games.
 

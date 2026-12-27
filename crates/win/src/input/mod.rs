@@ -20,7 +20,7 @@ use copy::is_over_panel;
 use hotkeys::{read_hotkeys, tell_hotkey_problem};
 use maps::Looking;
 use marks::{Copying, Hover, Point, Sweep, Tabs, Tip};
-use settings::hotkey::{key_code, Hotkey};
+use settings::hotkey::Hotkey;
 use settings::Command;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null, null_mut};
@@ -231,13 +231,12 @@ impl Input {
         let has_new_hotkeys = options.hotkeys != self.options.hotkeys;
         self.warned_about_hotkey &= !has_new_hotkeys;
         self.options = options;
-        let inventory_key = key_code(&s.inventory_key).unwrap_or(b'I' as u32);
         let tabs = Tabs::of(s);
         drop(state);
         if has_new_hotkeys {
             tell_hotkey_problem(&self.shared, None); // it was about the old ones
         }
-        self.prices.set_options(inventory_key, tabs);
+        self.prices.set_options(tabs);
         self.warned_about_tab = false;
         if !self.options.price_marks {
             self.prices.marks.clear();
@@ -261,6 +260,9 @@ impl Input {
             panel::update_z_order();
         }
 
+        if active {
+            self.prices.follow_bindings();
+        }
         if active && !self.was_active {
             self.prices.on_return();
         }

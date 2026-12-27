@@ -5,16 +5,8 @@ use super::SettingsPage;
 use crate::theme::theme;
 use crate::widgets::{focus_ring, key_caps, link, note, stroke, ROUND};
 use eframe::egui::{vec2, Align, Event, Key, Layout, Sense, StrokeKind, Ui};
-use settings::hotkey::{key_code, Hotkey};
+use settings::hotkey::Hotkey;
 use settings::Command;
-
-/// A field for a key.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum KeyField {
-    Hotkey(Command),
-    /// The key of the game itself. It has no modifiers.
-    Inventory,
-}
 
 impl SettingsPage {
     pub(super) fn hotkeys(&mut self, ui: &mut Ui) {
@@ -24,7 +16,7 @@ impl SettingsPage {
         for command in Command::ALL {
             let (title, hint) = command.words();
             field(ui, title, hint);
-            self.key_field(ui, KeyField::Hotkey(command));
+            self.key_field(ui, command);
         }
         ui.add_space(10.0);
         note(ui, "If the first hotkey has Alt or Shift, press it briefly and release all its keys before pressing it again.", t.faint);
@@ -38,13 +30,13 @@ impl SettingsPage {
         );
     }
 
-    pub(super) fn key_field(&mut self, ui: &mut Ui, field: KeyField) {
+    fn key_field(&mut self, ui: &mut Ui, command: Command) {
         let t = theme();
-        let capturing = self.capture == Some(field);
+        let capturing = self.capture == Some(command);
         if capturing {
-            self.listen(ui, field);
+            self.listen(ui, command);
         }
-        let text = self.key(field).clone();
+        let text = command.hotkey(&self.draft).to_string();
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(vec2(220.0, 34.0), Sense::click());
             let border = if capturing {
@@ -66,21 +58,20 @@ impl SettingsPage {
             });
             focus_ring(ui, rect, &response);
             if response.on_hover_text("Click and press the new key").clicked() {
-                self.capture = (!capturing).then_some(field);
+                self.capture = (!capturing).then_some(command);
                 self.refused = None;
             }
-            let may_be_empty = matches!(field, KeyField::Hotkey(command) if !command.is_needed());
-            if may_be_empty && !text.is_empty() && !capturing && link(ui, "Remove").clicked() {
-                self.key(field).clear();
+            if !command.is_needed() && !text.is_empty() && !capturing && link(ui, "Remove").clicked() {
+                command.hotkey_mut(&mut self.draft).clear();
             }
         });
-        if let Some((_, why)) = self.refused.filter(|(at, _)| *at == field) {
+        if let Some((_, why)) = self.refused.filter(|(at, _)| *at == command) {
             note(ui, why, t.bad);
         }
     }
 
     /// Waits for a key other than Ctrl, Alt and Shift.
-    fn listen(&mut self, ui: &Ui, field: KeyField) {
+    fn listen(&mut self, ui: &Ui, command: Command) {
         let pressed = ui.input(|input| {
             let modifiers = input.modifiers;
             input.events.iter().find_map(|event| match event {
@@ -97,32 +88,15 @@ impl SettingsPage {
             self.capture = None;
             return;
         }
-        if field == KeyField::Inventory {
-            let key = key.to_uppercase();
-            if key_code(&key).is_some() {
-                self.draft.inventory_key = key;
-                (self.capture, self.refused) = (None, None);
-            } else {
-                self.refused = Some((field, "Use a letter, a digit or F1–F24"));
-            }
-            return;
-        }
         let modifiers = [(held.ctrl, "Ctrl+"), (held.alt, "Alt+"), (held.shift, "Shift+")];
         let text = modifiers.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<String>() + &key;
         match Hotkey::parse(&text) {
             Ok(hotkey) => {
-                *self.key(field) = hotkey.to_string();
+                *command.hotkey_mut(&mut self.draft) = hotkey.to_string();
                 self.capture = None;
                 self.refused = None;
             }
-            Err(why) => self.refused = Some((field, why)),
-        }
-    }
-
-    fn key(&mut self, field: KeyField) -> &mut String {
-        match field {
-            KeyField::Hotkey(command) => command.hotkey_mut(&mut self.draft),
-            KeyField::Inventory => &mut self.draft.inventory_key,
+            Err(why) => self.refused = Some((command, why)),
         }
     }
 }

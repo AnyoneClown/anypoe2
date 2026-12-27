@@ -20,7 +20,6 @@ use super::widgets::{button, link, note, segmented, Icon, Tone};
 use super::{Action, SIDE};
 use app::{is_private_league, State};
 use eframe::egui::{self, Align, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea, Ui};
-use hotkeys::KeyField;
 use settings::{Command, Settings};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -49,8 +48,8 @@ pub(super) struct SettingsPage {
     private_league: bool,
     proxies: Proxies,
     /// The hotkey that is being pressed right now, and why the last attempt did not fit.
-    capture: Option<KeyField>,
-    refused: Option<(KeyField, &'static str)>,
+    capture: Option<Command>,
+    refused: Option<(Command, &'static str)>,
     /// Whether a field had the focus in the previous frame: egui takes it away on Escape before the
     /// page is drawn.
     had_focus: bool,
