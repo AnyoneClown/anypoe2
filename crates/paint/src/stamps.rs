@@ -146,7 +146,7 @@ pub(crate) fn scaled(image: &ColorImage, side: i32) -> Picture {
         };
         (0..side).map(one).collect()
     };
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let (columns, rows) = (covered(width), covered(height));
     let mut picture = Picture::new(side, side);
     for (pixels, rows) in picture.pixels.chunks_exact_mut(side.max(1) as usize).zip(&rows) {
@@ -154,7 +154,7 @@ pub(crate) fn scaled(image: &ColorImage, side: i32) -> Picture {
             let mut sum = [0.0; 4];
             for (row, tall) in rows {
                 for (column, wide) in columns {
-                    let color = image.pixels[row * width + column].to_array();
+                    let color = image.pixels()[row * width + column].to_array();
                     let share = tall * wide;
                     sum.iter_mut().zip(color).for_each(|(sum, value)| *sum += value as f32 * share);
                 }

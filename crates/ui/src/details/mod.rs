@@ -216,7 +216,7 @@ fn title(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &mut Vec<Action
         let cut = name.elided;
         put(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, name);
         if cut {
-            ui.interact(rect, ui.id().with("name"), Sense::hover()).on_hover_text(&item.name);
+            ui.interact(rect, ui.scope_id().with("name"), Sense::hover()).on_hover_text(&item.name);
         }
         // What is for sale leaves the shop only in the game.
         if !is_for_sale && icon_button(ui, Icon::Trash, vec2(26.0, 24.0), "Remove from the list (or middle-click its row)").clicked() {

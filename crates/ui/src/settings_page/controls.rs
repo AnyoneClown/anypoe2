@@ -48,7 +48,7 @@ pub(crate) fn switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
 pub(super) fn text_field(ui: &mut Ui, text: &mut String, example: &str) -> Response {
     ui.add(
         egui::TextEdit::singleline(text)
-            .desired_width(244.0)
+            .desired_width(260.0)
             .hint_text(RichText::new(example).color(theme().faint.gamma_multiply(0.7)))
             .margin(Margin::symmetric(8, 6)),
     )

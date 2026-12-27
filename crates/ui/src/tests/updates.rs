@@ -80,3 +80,13 @@ fn an_update_does_not_lose_a_list_that_cannot_be_saved() {
     assert_eq!(screen.state().update, Update::Failed(release(), "the list cannot be saved".into()));
     assert!(!screen.is_closed && !screen.asked().contains(&"start setup.exe".to_string()));
 }
+
+/// Whoever hides the panel after the click would wait for the new version for nothing.
+#[test]
+fn a_loaded_setup_is_started_while_the_panel_is_hidden() {
+    let mut screen = Screen::new(Settings::default());
+    screen.state().update = Update::Loaded(release(), "setup.exe".into());
+    screen.hidden_frame();
+    assert_eq!(screen.state().update, Update::None);
+    assert!(screen.is_closed && screen.asked().contains(&"start setup.exe".to_string()));
+}

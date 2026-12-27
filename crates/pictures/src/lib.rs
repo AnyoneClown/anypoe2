@@ -119,7 +119,7 @@ mod tests {
         encoder.set_color(png::ColorType::Rgba);
         encoder.write_header().unwrap().write_image_data(&[200, 200, 200, 255, 90, 90, 90, 0]).unwrap();
         let image = decode(&file).unwrap();
-        assert_eq!((image.size, &image.pixels[..]), ([2, 1], &[Color32::from_gray(200), Color32::TRANSPARENT][..]));
+        assert_eq!((image.resolution(), image.pixels()), ([2, 1], &[Color32::from_gray(200), Color32::TRANSPARENT][..]));
         assert!(decode(b"<!DOCTYPE html>").is_none() && decode(&file[..40]).is_none());
     }
 

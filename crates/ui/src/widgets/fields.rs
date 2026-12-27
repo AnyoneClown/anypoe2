@@ -6,7 +6,7 @@ use crate::theme::{regular, theme};
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Direction, Event, Id, Key, Layout, Margin, Modifiers, Rect, Response,
+    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Direction, Event, Frame, Id, Key, Layout, Margin, Modifiers, Rect, Response,
     Sense, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 use item::gear::digits;
@@ -81,11 +81,10 @@ impl NumberField<'_> {
             .font(regular(14.0))
             .text_color(t.text)
             .hint_text(eframe::egui::RichText::new(hint).font(regular(13.0)).color(t.faint.gamma_multiply(0.75)))
-            .horizontal_align(Align::Center)
-            .vertical_align(Align::Center)
+            .align(Align2::CENTER_CENTER)
             .margin(Margin::symmetric(2, 0))
             .clip_text(true)
-            .frame(false);
+            .frame(Frame::NONE);
         // Not `put`, which would have what comes next begin right below the field.
         let place = UiBuilder::new().max_rect(rect).layout(Layout::centered_and_justified(Direction::TopDown));
         let response = ui.new_child(place).add(edit);
@@ -159,7 +158,7 @@ fn steps(ui: &Ui, is_hovered: bool) -> i32 {
 pub(crate) fn flat(ui: &mut Ui, rect: Rect, text: &str, kind: Option<Icon>, is_enabled: bool) -> Response {
     let t = theme();
     let sense = if is_enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, ui.id().with(("flat", text, rect.left() as i32)), sense);
+    let response = ui.interact(rect, ui.scope_id().with(("flat", text, rect.left() as i32)), sense);
     let is_over = is_enabled && response.hovered();
     let fade = |color: Color32| if is_enabled { color } else { color.gamma_multiply(0.45) };
     ui.painter().rect_filled(rect, CORNER, fade(if is_over { t.line } else { t.hover }));
@@ -195,7 +194,7 @@ pub(crate) fn small_switch(ui: &mut Ui, at: eframe::egui::Pos2, is_right: bool, 
     const TRACK: Vec2 = vec2(18.0, 11.0);
     let size = vec2(TRACK.x + 5.0 + galley.size().x, FLAT);
     let rect = if is_right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }.anchor_size(at, size);
-    let response = ui.interact(rect, ui.id().with(("switch", text)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let response = ui.interact(rect, ui.scope_id().with(("switch", text)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     if response.clicked() {
         *on = !*on;
     }

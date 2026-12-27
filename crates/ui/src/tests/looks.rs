@@ -111,7 +111,8 @@ fn a_name_in_an_asian_language_is_readable_at_once() {
     for (name, letters) in [("고요한", 3), ("換界石", 3), ("ウェイス", 4)] {
         assert!(screen.state().add(&stone(name)));
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), ..Default::default() };
-        let output = screen.context.clone().run(input, |context| screen.app.frame(context));
+        let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+        output.textures_delta.clear();
         let drawn = output.shapes.iter().find_map(|clipped| match &clipped.shape {
             Shape::Text(text) if text.galley.text() == name => Some(&text.galley.rows[0].glyphs),
             _ => None,

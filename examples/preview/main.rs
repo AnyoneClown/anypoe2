@@ -75,23 +75,20 @@ impl eframe::App for Preview {
         }
     }
 
-    fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
-        self.app.update(context, frame);
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.app.ui(ui, frame);
         if self.mode == "live" && self.shared.lock().entries.iter().any(|e| e.is_queued()) {
             return;
         }
         self.frame += 1;
         if self.frame == if self.rest.is_some() { 90 } else { 24.max(3 * self.clicks.len() as u32 + 12) } {
-            context.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            let (context, output) = (ui.ctx().clone(), self.output.clone());
+            ui.request_screenshot(move |image| {
+                save(&output, image.width() as u32, image.height() as u32, image.as_raw());
+                context.send_viewport_cmd(egui::ViewportCommand::Close);
+            });
         }
-        let shot = context
-            .input(|i| i.events.iter().find_map(|e| if let Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
-        if let Some(image) = shot {
-            let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
-            save(&self.output, image.width() as u32, image.height() as u32, &bytes);
-            context.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        context.request_repaint();
+        ui.request_repaint();
     }
 }
 

@@ -26,7 +26,9 @@ impl Panel {
         let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(460.0, 1080.0)));
         let input = egui::RawInput { screen_rect, time: Some(self.time), ..Default::default() };
         let mut frame = eframe::Frame::_new_kittest();
-        self.context.run(input, |context| eframe::App::update(&mut self.app, context, &mut frame))
+        let mut output = self.context.run_ui(input, |ui| eframe::App::ui(&mut self.app, ui, &mut frame));
+        output.textures_delta.clear(); // there is no graphics card to give them to
+        output
     }
 }
 

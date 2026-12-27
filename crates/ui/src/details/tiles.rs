@@ -65,7 +65,7 @@ impl Tile<'_> {
         let Self { measure, own, limit, .. } = *self;
         // Only a waystone shows what it does not have.
         let has = own != 0 || !matches!(measure, Measure::Property(_));
-        let response = ui.interact(rect, ui.id().with(("limit", measure)), if has { Sense::click() } else { Sense::hover() });
+        let response = ui.interact(rect, ui.scope_id().with(("limit", measure)), if has { Sense::click() } else { Sense::hover() });
         let changed = limit != self.was;
         let border = if changed {
             t.accent

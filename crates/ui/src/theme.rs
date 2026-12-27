@@ -2,6 +2,7 @@
 
 pub use paint::{Theme, THEMES};
 
+use eframe::egui::style::{KineticScrollStyle, ScrollFadeStyle, ScrollStyle};
 use eframe::egui::{self, vec2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 use item::Rarity;
 use paint::{rgb, REGULAR, SEMIBOLD};
@@ -97,9 +98,16 @@ pub fn apply(context: &egui::Context, name: ThemeName) {
         }
         style.spacing.button_padding = vec2(10.0, 5.0);
         style.spacing.item_spacing = vec2(8.0, 6.0);
-        // The thin bar is there without the mouse too, or a page that ends between two lines would look like all of it.
-        style.spacing.scroll =
-            egui::style::ScrollStyle { bar_width: 6.0, dormant_handle_opacity: 0.3, ..egui::style::ScrollStyle::floating() };
+        style.spacing.interact_size = vec2(40.0, 18.0);
+        // The thin bar is there without the mouse too, or a page that ends between two lines would look like all of it. The last
+        // line is as bright as the others, and nothing goes on moving after the hand has stopped.
+        style.spacing.scroll = ScrollStyle {
+            bar_width: 6.0,
+            dormant_handle_opacity: 0.3,
+            fade: ScrollFadeStyle { strength: 0.0, ..Default::default() },
+            kinetic: KineticScrollStyle { decay_time: 0.0, rubber_band: false, ..Default::default() },
+            ..ScrollStyle::floating()
+        };
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.35;
         // The panel is hardly wider, and what does not fit into it is cut off.

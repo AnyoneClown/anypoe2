@@ -45,7 +45,7 @@ pub(super) fn waiting(ui: &mut Ui, entry: &Entry, is_for_sale: bool, actions: &m
     let cut = text.elided;
     put(ui.painter(), line.left_center(), Align2::LEFT_CENTER, text);
     if cut {
-        ui.interact(line, ui.id().with("why"), Sense::hover()).on_hover_text(more);
+        ui.interact(line, ui.scope_id().with("why"), Sense::hover()).on_hover_text(more);
     }
     if matches!(entry.status, Status::Failed(_)) {
         card_buttons(ui, card, |ui| {
@@ -146,7 +146,7 @@ pub(super) fn state_line(
         None => (left, t.dim),
     };
     let label = p.text(pos2(start, y), Align2::LEFT_CENTER, word, regular(12.5), ink);
-    ui.interact(label.expand(4.0), ui.id().with("confidence"), Sense::hover()).on_hover_text(why);
+    ui.interact(label.expand(4.0), ui.scope_id().with("confidence"), Sense::hover()).on_hover_text(why);
     let fresh = is_fresh(entry);
     let (state_text, color) = match &entry.status {
         Status::Failed(_) => ("not refreshed".into(), t.bad),
@@ -167,7 +167,7 @@ pub(super) fn state_line(
     let count = (1..=facts.len()).rev().find(|count| line(*count).size().x <= room.width()).unwrap_or(0);
     put(p, room.left_center(), Align2::LEFT_CENTER, line(count));
     if count < facts.len() {
-        ui.interact(room, ui.id().with("facts"), Sense::hover()).on_hover_ui(|ui| {
+        ui.interact(room, ui.scope_id().with("facts"), Sense::hover()).on_hover_ui(|ui| {
             for fact in facts {
                 note(ui, fact, t.text);
             }
@@ -179,7 +179,7 @@ pub(super) fn state_line(
             _ if !fresh => "The search conditions have changed since this price was found".into(),
             _ => "This price is old".into(),
         };
-        let again = ui.interact(state_text.expand(4.0), ui.id().with("again"), Sense::click());
+        let again = ui.interact(state_text.expand(4.0), ui.scope_id().with("again"), Sense::click());
         if again.on_hover_text(format!("{why}.\nClick to search again.")).clicked() {
             actions.push(Action::Search(entry.id, entry.custom.clone()));
         }
@@ -251,7 +251,7 @@ pub(super) fn strip(ui: &Ui, area: Rect, result: &PriceResult, state: &State) {
     if let Some(suggested) = one.filter(|_| !is_quote) {
         p.vline(x(suggested.ex), area.y_range(), stroke(2.0, t.text));
     }
-    ui.interact(area, ui.id().with("strip"), Sense::hover()).on_hover_ui(|ui| {
+    ui.interact(area, ui.scope_id().with("strip"), Sense::hover()).on_hover_ui(|ui| {
         note(ui, "Listings from the cheapest to the most expensive", t.text);
         if is_quote {
             note(ui, "Bright dots are the cheapest sellers.", t.dim);

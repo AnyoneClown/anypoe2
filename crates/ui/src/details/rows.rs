@@ -150,7 +150,7 @@ fn one(ui: &mut Ui, gear: &Gear, (id, row): (usize, &Row), picked: &mut Picked, 
         ui.painter().rect_stroke(place, 4, stroke(1.0, t.line), StrokeKind::Inside);
         ui.painter().galley(place.center() - text.size() / 2.0, text, t.faint);
         let hint = "Trade counts with the quality an item gets before somebody uses it, so this may be more than yours shows";
-        ui.interact(place, ui.id().with(("quality", id)), Sense::hover()).on_hover_text(hint);
+        ui.interact(place, ui.scope_id().with(("quality", id)), Sense::hover()).on_hover_text(hint);
         right = place.left() - 4.0;
     }
 
@@ -167,7 +167,7 @@ fn one(ui: &mut Ui, gear: &Gear, (id, row): (usize, &Row), picked: &mut Picked, 
     };
     let line = whole(right - 4.0 - left, 1);
     let words = Rect::from_min_size(pos2(area.left(), middle - FLAT / 2.0), vec2(TEXT + line.size().x + 4.0, FLAT));
-    let response = ui.interact(words, ui.id().with(("row", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+    let response = ui.interact(words, ui.scope_id().with(("row", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
     if response.clicked() {
         picked.is_on = !picked.is_on;
     }
@@ -178,7 +178,7 @@ fn one(ui: &mut Ui, gear: &Gear, (id, row): (usize, &Row), picked: &mut Picked, 
         // All of it, over whatever is below.
         let all = whole(right - left, usize::MAX);
         let place = Rect::from_min_size(pos2(left, middle - 10.0), vec2(right - left, all.size().y + 5.0));
-        let above = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, ui.id().with(("whole", id))));
+        let above = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, ui.scope_id().with(("whole", id))));
         above.rect_filled(place.expand2(vec2(4.0, 0.0)), 3, t.hover);
         above.galley(pos2(left, middle - 8.5), all, t.text);
     }
@@ -188,7 +188,7 @@ fn one(ui: &mut Ui, gear: &Gear, (id, row): (usize, &Row), picked: &mut Picked, 
     if let Some(why) = row.hidden {
         let eye = pos2(area.left() + 6.5, line.min(area.bottom() - BELOW - 6.0));
         icon(ui.painter(), Icon::Hidden, eye, 5.5, t.faint);
-        ui.interact(Rect::from_center_size(eye, vec2(16.0, 14.0)), ui.id().with(("why", id)), Sense::hover()).on_hover_text(why);
+        ui.interact(Rect::from_center_size(eye, vec2(16.0, 14.0)), ui.scope_id().with(("why", id)), Sense::hover()).on_hover_text(why);
     }
     if let Some(word) = word(row.tag) {
         let count = if row.parts.len() > 1 { format!(" x {}", row.parts.len()) } else { String::new() };
@@ -268,7 +268,7 @@ fn fields(ui: &mut Ui, id: usize, row: &Row, picked: &mut Picked, extent: &Exten
     let corners = [CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 }, CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 }];
     for (i, (value, hint)) in values.iter_mut().zip(["min", "max"]).enumerate() {
         let field = NumberField {
-            id: ui.id().with(("field", id, i)),
+            id: ui.scope_id().with(("field", id, i)),
             rect: Rect::from_min_size(at + vec2(i as f32 * (FIELD.x + 1.0), 0.0), FIELD),
             value,
             usual: Some(usual[i]),
@@ -304,7 +304,7 @@ fn ways(ui: &mut Ui, id: usize, row: &Row, picked: &mut Picked, percent: i32, at
         let galley = ui.painter().layout_no_wrap(way.name.into(), regular(13.0), ink);
         let place = Rect::from_min_size(pos2(x, at.y), vec2(galley.size().x + 18.0, WAYS));
         x = place.right() + 4.0;
-        let response = ui.interact(place, ui.id().with(("way", id, i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let response = ui.interact(place, ui.scope_id().with(("way", id, i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
         ui.painter().rect_filled(place, 4, if response.hovered() { t.line } else { t.hover });
         if picked.way == i {
             ui.painter().rect_stroke(place, 4, stroke(1.0, if ink == t.text { t.accent } else { ink }), StrokeKind::Inside);
@@ -327,7 +327,7 @@ fn ways(ui: &mut Ui, id: usize, row: &Row, picked: &mut Picked, percent: i32, at
 /// The modifiers a row is made of, over whatever is below it.
 fn sources(ui: &Ui, gear: &Gear, row: &Row, is_reversed: bool, area: Rect) {
     let t = theme();
-    let above = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, ui.id().with("sources")));
+    let above = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, ui.scope_id().with("sources")));
     let layout = |job: LayoutJob| -> Arc<Galley> { above.layout_job(job) };
     // First how high all of it is, and then where it fits.
     let width = area.width() - TEXT - FIELD.x - 8.0;
@@ -412,7 +412,7 @@ fn unknown(ui: &mut Ui, source: Source, text: &str) {
     let words = Rect::from_min_size(pos2(left, middle - line.size().y / 2.0), line.size());
     ui.painter().galley(words.min, line, t.text);
     if is_cut {
-        ui.interact(words, ui.id().with(("unknown", text)), Sense::hover()).on_hover_text(text);
+        ui.interact(words, ui.scope_id().with(("unknown", text)), Sense::hover()).on_hover_text(text);
     }
     let from = Modifier { source, is_corruption: false, affix: None, name: String::new(), tier: None, stats: Vec::new() };
     let y = area.top() + FIRST + SECOND / 2.0;
@@ -431,7 +431,7 @@ mod tests {
             let job = emphasized(text, 13.0, Color32::BLACK, Color32::WHITE);
             assert_eq!(job.text, text);
             let numbers = job.sections.iter().filter(|part| part.format.color == Color32::WHITE);
-            numbers.map(|part| job.text[part.byte_range.clone()].into()).collect()
+            numbers.map(|part| job.text[part.byte_range.start.0..part.byte_range.end.0].into()).collect()
         };
         assert_eq!(bold("38% to Fire Resistance"), ["38%"]);
         assert_eq!(bold("Adds 1,043.5 to 94, or 5. Then −3"), ["1,043.5", "94", "5", "3"]);

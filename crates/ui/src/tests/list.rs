@@ -124,7 +124,8 @@ fn a_list_that_goes_on_below_the_edge_shows_it() {
     let has_bar = |screen: &mut Screen| {
         screen.wait();
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen.size)), ..Default::default() };
-        let output = screen.context.clone().run(input, |context| screen.app.frame(context));
+        let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+        output.textures_delta.clear();
         output.shapes.iter().any(|clipped| match &clipped.shape {
             Shape::Rect(bar) => bar.rect.right() > SIZE.x - 3.0 && bar.rect.width() < 8.0 && bar.fill.a() > 0,
             _ => false,
@@ -164,7 +165,7 @@ fn the_list_scrolls_only_to_what_the_player_has_picked() {
     screen.frame(vec![Event::PointerMoved(screen.find("Stone 19"))]);
     for _ in 0..100 {
         let delta = vec2(0.0, -30.0);
-        screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+        screen.frame(vec![wheel(delta)]);
     }
     screen.wait();
     let count = |screen: &Screen, name: &str| screen.texts.iter().filter(|(text, _)| text == name).count();
@@ -194,7 +195,7 @@ fn the_list_scrolls_only_to_what_the_player_has_picked() {
         screen.frame(vec![Event::PointerMoved(pos2(200.0, 150.0))]);
         for _ in 0..100 {
             let delta = vec2(0.0, -30.0);
-            screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+            screen.frame(vec![wheel(delta)]);
         }
         screen.wait();
         count(screen, "New Stone")

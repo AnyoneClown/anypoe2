@@ -196,8 +196,15 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
-        self.frame(context);
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+
+    /// Nothing is drawn while the panel is minimized, and what must not wait for it until then is done here.
+    fn logic(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
+        if context.input(|i| i.viewport().visible()) == Some(false) {
+            self.stay_hidden(context);
+        }
     }
 
     /// The second click of a double click is not meant for what the first one has put under the mouse.
@@ -240,7 +247,25 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn frame(&mut self, context: &egui::Context) {
+    /// The game gets the keyboard back, and a setup that was asked for is started.
+    fn stay_hidden(&mut self, context: &egui::Context) {
+        if self.typing.take().is_some() {
+            // Otherwise the panel would take the keyboard again as soon as it is back.
+            context.memory_mut(|memory| {
+                if let Some(field) = memory.focused() {
+                    memory.surrender_focus(field);
+                }
+            });
+            self.desktop().set_editing(false);
+        }
+        let loaded = install(&self.shared.lock());
+        if let Some(action) = loaded {
+            self.apply(context, action);
+        }
+    }
+
+    fn frame(&mut self, ui: &mut Ui) {
+        let context = &ui.ctx().clone();
         let mut actions = Vec::new();
         let had_list = egui::Popup::is_any_open(context);
         let shared = self.shared.clone();
@@ -252,10 +277,8 @@ impl App {
             if !context.input(|i| i.pointer.hover_pos()).is_some_and(|place| self.line.contains(place)) {
                 expire_notices(context, &mut state);
             }
-            self.draw(context, &state, &mut actions);
-            if let Update::Loaded(release, setup) = &state.update {
-                actions.push(Action::Install(release.clone(), setup.clone()));
-            }
+            self.draw(ui, &state, &mut actions);
+            actions.extend(install(&state));
             let has_clock = self.settings.is_some() || self.page == Page::Maps && state.maps.is_running();
             schedule_repaint(context, &state, has_clock, matches!(self.page, Page::Maps | Page::Xp));
         }
@@ -301,7 +324,7 @@ impl App {
         }
     }
 
-    fn draw(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    fn draw(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         let t = theme();
         let has_form = self.page == Page::Regexes && self.regexes.has_form();
         // They are below the list, so a press in the game leaves the other pages. What is being written is not lost: then it
@@ -318,49 +341,49 @@ impl App {
             page => page,
         };
         let chrome = Frame::new().fill(t.chrome);
-        egui::TopBottomPanel::top("title").frame(chrome).exact_height(TITLE_HEIGHT).show_separator_line(false).show(context, |ui| {
+        egui::Panel::top("title").frame(chrome).exact_size(TITLE_HEIGHT).show_separator_line(false).show(ui, |ui| {
             title_bar(ui, state, page, actions);
         });
         if let Some(page) = &mut self.settings {
-            self.line = page.show(context, state, actions);
+            self.line = page.show(ui, state, actions);
             return;
         }
         // What was open before is there again when it is closed.
         if let Some(entry) = popup.filter(|_| !has_form) {
-            if context.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 actions.push(Action::ClosePopup);
             }
-            self.line = self.details.popup(context, entry, state, actions);
+            self.line = self.details.popup(ui, entry, state, actions);
             return;
         }
         // What is being written has to be saved or left first.
         if !has_form {
-            egui::TopBottomPanel::top("tabs").frame(chrome).exact_height(tabs::HEIGHT).show_separator_line(false).show(context, |ui| {
+            egui::Panel::top("tabs").frame(chrome).exact_size(tabs::HEIGHT).show_separator_line(false).show(ui, |ui| {
                 tabs::tabs(ui, state, page, actions);
             });
-            if page != Page::List && context.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if page != Page::List && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 actions.push(Action::Show(Page::List));
             }
         }
         match page {
-            Page::Shop => return self.line = self.shop.show(context, state, actions),
-            Page::Maps => return self.line = self.maps.show(context, state, actions),
-            Page::Xp => return self.line = self.xp.show(context, state, actions),
-            Page::Regexes | Page::RegexForm => return self.line = self.regexes.show(context, state, actions),
+            Page::Shop => return self.line = self.shop.show(ui, state, actions),
+            Page::Maps => return self.line = self.maps.show(ui, state, actions),
+            Page::Xp => return self.line = self.xp.show(ui, state, actions),
+            Page::Regexes | Page::RegexForm => return self.line = self.regexes.show(ui, state, actions),
             Page::List | Page::Item | Page::Settings => {}
         }
 
         let frame = chrome.inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 9 });
-        let footer = egui::TopBottomPanel::bottom("footer").frame(frame).show_separator_line(false);
-        self.line = footer.show(context, |ui| footer::footer(ui, state, actions)).inner;
+        let footer = egui::Panel::bottom("footer").frame(frame).show_separator_line(false);
+        self.line = footer.show(ui, |ui| footer::footer(ui, state, actions)).inner;
 
         if let Some(entry) = state.selected().filter(|_| state.settings.details_open) {
-            show_details(context, &mut self.details, entry, state, actions);
+            show_details(ui, &mut self.details, entry, state, actions);
         }
         // Only what the player does may scroll the list.
         let scroll_to = state.selected.filter(|_| self.shown != state.picks);
         self.shown = state.picks;
-        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(ui, |ui| {
             // They are there whatever is in the list, so that it always begins at the same place.
             list::property_filter(ui, &state.settings, actions);
             if state.entries.is_empty() {
@@ -373,15 +396,21 @@ impl App {
 }
 
 /// The details below the rows of the list or of the shop.
-fn show_details(context: &egui::Context, details: &mut details::Details, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
+fn show_details(ui: &mut Ui, details: &mut details::Details, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
     let t = theme();
-    let height = details::Details::height(context.content_rect().height());
+    let height = details::Details::height(ui.content_rect().height());
     let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
-    egui::TopBottomPanel::bottom("details").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
+    egui::Panel::bottom("details").frame(frame).exact_size(height).show_separator_line(false).show(ui, |ui| {
         let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
         ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
         details.show(ui, entry, state, actions);
     });
+}
+
+/// The setup of the newer version is there, and the program makes room for it.
+fn install(state: &State) -> Option<Action> {
+    let Update::Loaded(release, setup) = &state.update else { return None };
+    Some(Action::Install(release.clone(), setup.clone()))
 }
 
 /// Notices leave on time even when nothing else redraws the panel. The state is written to only when one of

@@ -49,17 +49,17 @@ impl ShopPage {
     }
 
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        let bottom = egui::TopBottomPanel::bottom("shop").frame(chrome).show_separator_line(false);
-        let line = bottom.show(context, |ui| self.footer(ui, state, actions)).inner;
+        let bottom = egui::Panel::bottom("shop").frame(chrome).show_separator_line(false);
+        let line = bottom.show(ui, |ui| self.footer(ui, state, actions)).inner;
         let picked = state.shop.wares.iter().map(|ware| &ware.entry).find(|entry| Some(entry.id) == self.picked);
         if let Some(entry) = picked.filter(|_| self.tab == Tab::Wares) {
-            show_details(context, &mut self.details, entry, state, actions);
+            show_details(ui, &mut self.details, entry, state, actions);
         }
         let scrolls = std::mem::take(&mut self.scrolls);
-        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(ui, |ui| {
             Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 8 }).show(ui, |ui| {
                 if let Some(tab) = segmented(ui, &TABS, self.tab, Some(ui.available_width())) {
                     self.tab = tab;

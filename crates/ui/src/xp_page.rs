@@ -21,13 +21,13 @@ pub(super) struct XpPage;
 
 impl XpPage {
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        let bottom = egui::TopBottomPanel::bottom("xp").frame(chrome).show_separator_line(false);
-        let line = bottom.show(context, |ui| footer(ui, state, actions)).inner;
+        let bottom = egui::Panel::bottom("xp").frame(chrome).show_separator_line(false);
+        let line = bottom.show(ui, |ui| footer(ui, state, actions)).inner;
         let (maps, now) = (&state.maps, state.maps.now());
-        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(ui, |ui| {
             ScrollArea::vertical().id_salt("xp").auto_shrink([false; 2]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 8 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;

@@ -93,7 +93,7 @@ pub(crate) fn segmented<T: Copy + PartialEq>(ui: &mut Ui, options: &[(T, &str)],
     for ((value, _), galley) in options.iter().zip(galleys) {
         let part = Rect::from_min_size(pos2(x, rect.top()), vec2(galley.size().x + padding * 2.0, size.y));
         x = part.right();
-        let response = ui.interact(part, ui.id().with(("segment", part.left() as i32, rect.top() as i32)), Sense::click());
+        let response = ui.interact(part, ui.scope_id().with(("segment", part.left() as i32, rect.top() as i32)), Sense::click());
         let on = *value == current;
         if on {
             ui.painter().rect(part.shrink(2.0), 4, t.selected, stroke(1.0, t.accent.gamma_multiply(0.7)), StrokeKind::Inside);

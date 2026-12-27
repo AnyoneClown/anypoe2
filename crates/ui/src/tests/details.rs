@@ -214,7 +214,7 @@ fn listings_scroll_evenly_to_the_last_one() {
     screen.frame(vec![Event::PointerMoved(table)]);
     for _ in 0..100 {
         let delta = vec2(0.0, -8.0);
-        screen.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
+        screen.frame(vec![wheel(delta)]);
     }
     screen.wait();
     assert!(screen.sees("31"), "the most expensive listing");
@@ -233,8 +233,7 @@ fn why_nothing_was_found_can_be_read_in_a_low_panel() {
     assert!(!screen.sees(last), "there is no room for it");
     let first = "Nobody is selling anything similar right now. Loosen a limit above or turn it off, and search again.";
     screen.hover(screen.find(first));
-    let (unit, delta, modifiers) = (egui::MouseWheelUnit::Point, vec2(0.0, -200.0), Modifiers::NONE);
-    screen.frame(vec![Event::MouseWheel { unit, delta, modifiers }]);
+    screen.frame(vec![wheel(vec2(0.0, -200.0))]);
     (0..20).for_each(|_| screen.frame(Vec::new()));
     assert!(screen.sees(last));
 }

@@ -19,7 +19,7 @@ use super::theme::{semibold, theme};
 use super::widgets::{button, link, note, segmented, Icon, Tone};
 use super::{Action, SIDE};
 use app::{is_private_league, State};
-use eframe::egui::{self, Align, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea};
+use eframe::egui::{self, Align, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea, Ui};
 use hotkeys::KeyField;
 use settings::{Command, Settings};
 
@@ -84,7 +84,7 @@ impl SettingsPage {
     }
 
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let before = (self.draft.theme, self.draft.opacity);
         if self.draft.league == self.opened.league && self.draft.league != state.settings.league {
@@ -93,14 +93,14 @@ impl SettingsPage {
             self.opened.league = state.settings.league.clone();
         }
         // Escape first closes an open list or stops the capture, and only then the page.
-        let escape = context.input(|i| i.key_pressed(Key::Escape));
-        let busy = self.capture.is_some() || egui::Popup::is_any_open(context) || self.had_focus;
+        let escape = ui.input(|i| i.key_pressed(Key::Escape));
+        let busy = self.capture.is_some() || egui::Popup::is_any_open(ui.ctx()) || self.had_focus;
         if escape && !busy {
             actions.push(Action::CloseSettings { save: false });
         }
 
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        let save = egui::TopBottomPanel::bottom("save").frame(chrome).show_separator_line(false).show(context, |ui| {
+        let save = egui::Panel::bottom("save").frame(chrome).show_separator_line(false).show(ui, |ui| {
             let problem = self.problem();
             // As below the list, one line has the place for everything there is to say.
             let line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
@@ -133,7 +133,7 @@ impl SettingsPage {
             line
         });
 
-        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(ui, |ui| {
             Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 12, bottom: 4 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Settings").font(semibold(20.0)).color(t.text));
@@ -161,11 +161,11 @@ impl SettingsPage {
             });
         });
 
-        self.had_focus = context.memory(|m| m.focused().is_some());
+        self.had_focus = ui.memory(|m| m.focused().is_some());
         if before != (self.draft.theme, self.draft.opacity) {
             let preview = Settings { opacity: self.draft.opacity, ..state.settings.clone() };
             actions.push(Action::Preview(Box::new(preview)));
-            context.request_repaint();
+            ui.request_repaint();
         }
         save.inner
     }

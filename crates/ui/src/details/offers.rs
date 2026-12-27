@@ -165,7 +165,7 @@ fn online(ui: &mut Ui, at: Pos2, choice: &mut Choice, state: &State) -> f32 {
     let ink = if is_narrow { t.warn } else { t.faint };
     let galley = ui.painter().layout_no_wrap(word.into(), regular(14.0), ink);
     let rect = Rect::from_min_size(at, vec2(galley.size().x + 32.0, FLAT));
-    let response = ui.interact(rect, ui.id().with("online"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let response = ui.interact(rect, ui.scope_id().with("online"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     if response.hovered() {
         ui.painter().rect_filled(rect, 4, t.hover);
     }

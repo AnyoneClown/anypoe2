@@ -87,14 +87,14 @@ impl Draft {
 
 impl Details {
     /// Returns the place of the line with the messages.
-    pub(crate) fn popup(&mut self, context: &egui::Context, entry: &Entry, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(crate) fn popup(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let Some(gear) = entry.item.gear() else { return Rect::NOTHING };
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 7));
-        let bottom = egui::TopBottomPanel::bottom("popup messages").frame(chrome).show_separator_line(false);
-        let line = bottom.show(context, |ui| footer::messages(ui, state, "Esc or × closes this", actions)).inner;
+        let bottom = egui::Panel::bottom("popup messages").frame(chrome).show_separator_line(false);
+        let line = bottom.show(ui, |ui| footer::messages(ui, state, "Esc or × closes this", actions)).inner;
         let page = Frame::new().fill(t.background).inner_margin(Margin { left: EDGE, right: EDGE, top: TOP, bottom: 6 });
-        egui::CentralPanel::default().frame(page).show(context, |ui| {
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
             // Every item keeps its own scroll position, and what is clicked on one says nothing about the next.
             ui.push_id(entry.id, |ui| self.show_gear(ui, entry, gear, state, actions));
         });
@@ -221,7 +221,7 @@ fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize
     let picture = Rect::from_min_max(pos2(page.left(), top), pos2(page.left() + PICTURE, bottom));
     gear_tile(ui.painter(), picture, gear);
     let about = if item.name == gear.base { gear.base.clone() } else { format!("{}\n{}", item.name, gear.base) };
-    ui.interact(picture, ui.id().with("picture"), Sense::hover()).on_hover_text(about);
+    ui.interact(picture, ui.scope_id().with("picture"), Sense::hover()).on_hover_text(about);
     ui.allocate_rect(Rect::from_min_max(page.min, pos2(page.right(), bottom + 12.0)), Sense::hover());
     typing
 }
@@ -241,7 +241,7 @@ fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
         };
         let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), Color32::PLACEHOLDER);
         let place = Rect::from_min_max(pos2(right - galley.size().x - 16.0, bar.top()), bar.max);
-        let response = ui.interact(place, ui.id().with("corrupted"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let response = ui.interact(place, ui.scope_id().with("corrupted"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
         let ink = match (is_corrupted, response.hovered()) {
             (true, _) => t.bad,
             (false, true) => t.text,
@@ -261,7 +261,7 @@ fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
     let place = Rect::from_min_size(bar.min, vec2(galley.size().x + 18.0, bar.height()));
     let is_choice = gear.kind.is_some() && !gear.has_only_type();
     let sense = if is_choice { Sense::CLICK } else { Sense::hover() };
-    let response = ui.interact(place, ui.id().with("type"), sense);
+    let response = ui.interact(place, ui.scope_id().with("type"), sense);
     if is_exact {
         ui.painter().rect_stroke(place, 4, stroke(1.0, t.accent), StrokeKind::Inside);
     } else if response.hovered() && is_choice {
@@ -353,7 +353,7 @@ fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut C
         let widest = ui.painter().layout_no_wrap(format!("{total} of {total}, stats"), regular(14.0), theme().text).size().x;
         let rect = place(widest.max(words.size().x).max(86.0) + 14.0 + chevron);
         let t = theme();
-        let response = ui.interact(rect, ui.id().with("stats"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let response = ui.interact(rect, ui.scope_id().with("stats"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
         let border = if count > 0 { t.accent } else { t.line };
         ui.painter().rect(rect, 4, t.inset, stroke(1.0, border), StrokeKind::Inside);
         let middle = rect.center() - vec2(chevron / 2.0, 0.0);
@@ -387,7 +387,7 @@ fn one_chip(
 ) -> bool {
     let t = theme();
     let button = rect.with_max_x(rect.right() - field);
-    let response = ui.interact(button, ui.id().with(("chip", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+    let response = ui.interact(button, ui.scope_id().with(("chip", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
     if response.clicked() {
         picked.is_on = !picked.is_on;
     }
@@ -402,7 +402,7 @@ fn one_chip(
     let value = if is_most { &mut picked.most } else { &mut picked.least };
     let place = Rect::from_min_max(pos2(rect.right() - field - 3.0, rect.top()), pos2(rect.right() - 3.0, rect.bottom()));
     let number = NumberField {
-        id: ui.id().with(("number", id)),
+        id: ui.scope_id().with(("number", id)),
         rect: place,
         value,
         usual: chip.value,
@@ -444,7 +444,7 @@ fn tabs(ui: &mut Ui, gear: &Gear, choice: &mut Choice) {
         let text = if check.preset == Preset::Base { "Base item" } else { "Pseudo" };
         let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), t.text);
         let place = Rect::from_min_max(pos2(x, line.top()), pos2(x + galley.size().x + 18.0, line.bottom()));
-        let response = ui.interact(place, ui.id().with(("tab", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let response = ui.interact(place, ui.scope_id().with(("tab", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
         let is_open = choice.check == i;
         let first = i == 0;
         let last = i + 1 == gear.checks.len();
@@ -484,7 +484,7 @@ fn fold(ui: &mut Ui, check: &Check, view: &mut View) {
     let t = theme();
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOLD), Sense::hover());
     let place = Rect::from_min_size(line.min, vec2(130.0, FOLD - 4.0));
-    let response = ui.interact(place, ui.id().with("fold"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let response = ui.interact(place, ui.scope_id().with("fold"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     let corners = CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 };
     ui.painter().rect_filled(place, corners, if response.hovered() { t.line } else { t.hover });
     let ink = if response.hovered() { t.text } else { t.dim };

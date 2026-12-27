@@ -46,7 +46,7 @@ pub fn tabs(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Action>) {
     let width = (bar.width() - 2.0 * SIDE) / TABS.len() as f32;
     for (number, (tab, name, hint)) in TABS.into_iter().enumerate() {
         let rect = Rect::from_min_size(pos2(bar.left() + SIDE + number as f32 * width, bar.top()), vec2(width, bar.height()));
-        let response = ui.interact(rect, ui.id().with(name), Sense::click());
+        let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
         let is_open = tab == page;
         let p = ui.painter();
         let ink = if is_open || response.hovered() { t.text } else { t.dim };

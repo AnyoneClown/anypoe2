@@ -89,15 +89,15 @@ impl RegexPage {
     }
 
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        let bottom = egui::TopBottomPanel::bottom("regex").frame(chrome).show_separator_line(false);
+        let bottom = egui::Panel::bottom("regex").frame(chrome).show_separator_line(false);
         let page = egui::CentralPanel::default().frame(Frame::new().fill(t.background));
         let title = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).font(semibold(20.0)).color(t.text));
         if let Some(form) = &mut self.form {
-            let line = bottom.show(context, |ui| form.footer(ui, state, actions)).inner;
-            page.show(context, |ui| {
+            let line = bottom.show(ui, |ui| form.footer(ui, state, actions)).inner;
+            page.show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 12, bottom: 8 }).show(ui, |ui| {
                     title(ui, if form.at.is_some() { "Change the regex" } else { "New regex" });
                     form.fields(ui, actions);
@@ -105,8 +105,8 @@ impl RegexPage {
             });
             return line;
         }
-        let line = bottom.show(context, |ui| footer(ui, state, actions)).inner;
-        page.show(context, |ui| {
+        let line = bottom.show(ui, |ui| footer(ui, state, actions)).inner;
+        page.show(ui, |ui| {
             if state.settings.regexes.is_empty() {
                 empty(ui, actions);
                 return;

@@ -81,12 +81,12 @@ fn over(below: &[u8; 3], pixel: u32) -> [u8; 3] {
 
 /// A picture of an item in the size of its cell.
 fn resized(image: &ColorImage, width: i32, height: i32) -> Vec<u32> {
-    let [wide, high] = image.size;
+    let [wide, high] = image.resolution();
     let pixel = |i: i32| {
         // The average of four points is good enough here.
         let parts = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| {
             let part = |at: i32, d: f32, side: i32, size: usize| ((at as f32 + d) / side as f32 * size as f32) as usize;
-            image.pixels[part(i / width, dy, height, high) * wide + part(i % width, dx, width, wide)].to_array()
+            image.pixels()[part(i / width, dy, height, high) * wide + part(i % width, dx, width, wide)].to_array()
         });
         let [r, g, b, a] = std::array::from_fn(|c| parts.iter().map(|part| part[c] as u32).sum::<u32>() / 4);
         a << 24 | r << 16 | g << 8 | b

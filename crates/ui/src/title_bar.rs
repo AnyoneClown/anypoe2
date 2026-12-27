@@ -25,7 +25,7 @@ pub enum Page {
 pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Action>) {
     let t = theme();
     let bar = ui.max_rect();
-    let drag = ui.interact(bar, ui.id().with("drag"), Sense::drag());
+    let drag = ui.interact(bar, ui.scope_id().with("drag"), Sense::drag());
     if drag.drag_started() {
         actions.push(Action::BeginDrag);
     } else if drag.dragged() {
@@ -86,7 +86,7 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         let start = amount(equals.left() - 6.0, "1", "divine");
         let place = Rect::from_x_y_ranges(start.left()..=right - 10.0, start.y_range());
         right = start.left();
-        ui.interact(place, ui.id().with("rate"), Sense::hover()).on_hover_text(format!(
+        ui.interact(place, ui.scope_id().with("rate"), Sense::hover()).on_hover_text(format!(
             "1 Divine Orb is worth {rate} Exalted Orbs: what players paid for it on the currency exchange in the last full hour"
         ));
     }
@@ -97,6 +97,6 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
     let cut = galley.elided;
     let name = put(painter, pos2(bar.left() + 36.0, y), Align2::LEFT_CENTER, galley);
     if cut {
-        ui.interact(name, ui.id().with("league"), Sense::hover()).on_hover_text(league);
+        ui.interact(name, ui.scope_id().with("league"), Sense::hover()).on_hover_text(league);
     }
 }

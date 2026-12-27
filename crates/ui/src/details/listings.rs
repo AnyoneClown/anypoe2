@@ -43,7 +43,7 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
     let measures = entry.item.measures();
     for ((measure, _), x) in measures.iter().zip(COLUMNS) {
         let label = ui.painter().text(pos2(head.left() + x, y), Align2::LEFT_CENTER, measure.code(), regular(11.5), t.faint);
-        ui.interact(label.expand(4.0), ui.id().with(("head", measure)), Sense::hover()).on_hover_text(measure.label());
+        ui.interact(label.expand(4.0), ui.scope_id().with(("head", measure)), Sense::hover()).on_hover_text(measure.label());
     }
     ui.painter().hline(head.x_range(), head.bottom(), stroke(1.0, t.line));
 

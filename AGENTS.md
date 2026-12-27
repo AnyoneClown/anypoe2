@@ -4,7 +4,7 @@ It prices the waystones and tablets of Path of Exile 2 from similar listings on 
 
 ## Building
 
-You need Rust 1.88 or newer. The `msvc` toolchain also needs the Visual Studio C++ Build Tools, and the `gnu` one needs nothing else. This puts `waystone-pricer.exe` into the project folder:
+You need Rust 1.95 or newer. The `msvc` toolchain also needs the Visual Studio C++ Build Tools, and the `gnu` one needs nothing else. This puts `waystone-pricer.exe` into the project folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -50,7 +50,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | which rows of a rare item there are, what is chosen from the beginning and with what limits | `item/src/gear/check.rs`, which follows the price check of Exiled Exchange 2; what it must make of 26 items: `item/tests/gear_items.txt` and `gear_checks.txt` |
 | what is searched for because of them | `pricing/src/choice.rs` and `query.rs`; the requests that must come out: `pricing/tests/gear_queries.txt`; what the sellers ask: `quote` in `pricing/src/estimate.rs` |
 | the popup of a rare item | the page with its head and its tabs: `ui/src/details/gear.rs`; the rows: `rows.rs` there; the listings and the terms: `offers.rs` there; the fields and the flat buttons: `ui/src/widgets/fields.rs`; the item of a listing: `item/src/gear/look.rs`; what was chosen on the last one of its class: `settings/src/gear.rs` |
-| when that popup opens and closes, and who has the keyboard | `Popup` in `app/src/state.rs`, `win/src/input/copy.rs` and `follow_popup` in `win/src/input/mod.rs`, which also gives Esc to it; `follow_typing` in `ui/src/lib.rs` |
+| when that popup opens and closes, and who has the keyboard | `Popup` in `app/src/state.rs`, `win/src/input/copy.rs` and `follow_popup` in `win/src/input/mod.rs`, which also gives Esc to it; `follow_typing` in `ui/src/lib.rs`, and `stay_hidden` there for a minimized panel, which is not drawn |
 | the labels of a language, or how the text is read | `item/src/parser.rs`, `text.rs` |
 | the limits of trade | `net/src/ratelimit.rs` |
 | which address sends a request, and what its answer tells about the address | `net/src/routes.rs`, `route.rs`, `place.rs` |

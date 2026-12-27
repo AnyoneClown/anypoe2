@@ -108,6 +108,8 @@ struct Screen {
     /// Every text on the screen and the visible part of its place.
     texts: Vec<(String, Rect)>,
     time: f64,
+    /// Those that are held.
+    modifiers: Modifiers,
     size: egui::Vec2,
     /// The game is in front, and the panel gets the keyboard only when it asks for it. `None`: it has it all the time.
     has_keyboard: Option<bool>,
@@ -128,6 +130,7 @@ impl Screen {
             context,
             texts: Vec::new(),
             time: 0.0,
+            modifiers: Modifiers::NONE,
             size: SIZE,
             has_keyboard: None,
             is_closed: false,
@@ -197,18 +200,23 @@ impl Screen {
         let has_keyboard = self.has_keyboard.unwrap_or(true);
         let is_key = |event: &Event| matches!(event, Event::Text(_) | Event::Key { .. });
         let events: Vec<Event> = events.into_iter().filter(|event| has_keyboard || !is_key(event)).collect();
-        let modifiers = events.iter().find_map(|e| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None });
+        let modifiers =
+            events.iter().find_map(|e| if let Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None }).unwrap_or_default();
+        // The window library tells about them only when others are held than before.
+        let changed = (self.modifiers != modifiers).then_some(Event::ModifiersChanged(modifiers));
+        self.modifiers = modifiers;
+        let events = changed.into_iter().chain(events).collect();
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
-            modifiers: modifiers.unwrap_or_default(),
             focused: has_keyboard,
             events,
             ..Default::default()
         };
         // As the window library does it.
         eframe::App::raw_input_hook(&mut self.app, &self.context, &mut input);
-        let output = self.context.clone().run(input, |context| self.app.frame(context));
+        let mut output = self.context.clone().run_ui(input, |ui| self.app.frame(ui));
+        output.textures_delta.clear(); // there is no graphics card to give them to
         if self.has_keyboard.is_some() {
             let asked = self.asked.0.lock().unwrap();
             let last = asked.iter().rev().find(|call| call.ends_with("the keyboard") || call.ends_with("the keyboard back"));
@@ -221,6 +229,15 @@ impl Screen {
         for clipped in output.shapes {
             self.collect(&clipped.shape, clipped.clip_rect);
         }
+    }
+
+    /// The same while the panel is minimized: the window library draws nothing then, and only asks what else there is to do.
+    fn hidden_frame(&mut self) {
+        let mut input = RawInput::default();
+        input.viewports.entry(input.viewport_id).or_default().minimized = Some(true);
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = self.context.clone().run_logic(&input, |context| eframe::App::logic(&mut self.app, context, &mut frame));
+        self.is_closed |= output.viewport_commands.values().flatten().any(|command| *command == egui::ViewportCommand::Close);
     }
 
     fn collect(&mut self, shape: &Shape, clip: Rect) {
@@ -312,8 +329,7 @@ impl Screen {
 
     /// Turns the mouse wheel over this place, by so many points.
     fn scroll(&mut self, pos: Pos2, points: f32) {
-        let (unit, delta, modifiers) = (egui::MouseWheelUnit::Point, vec2(0.0, points), Modifiers::NONE);
-        self.frame(vec![Event::PointerMoved(pos), Event::MouseWheel { unit, delta, modifiers }]);
+        self.frame(vec![Event::PointerMoved(pos), wheel(vec2(0.0, points))]);
         (0..20).for_each(|_| self.frame(Vec::new()));
     }
 
@@ -369,6 +385,12 @@ impl Screen {
         self.wait();
         self.click(tab);
     }
+}
+
+/// The wheel of the mouse has turned by so many points.
+fn wheel(delta: egui::Vec2) -> Event {
+    let (unit, phase) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move);
+    Event::MouseWheel { unit, delta, phase, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }
 }
 
 fn stone(name: &str) -> String {

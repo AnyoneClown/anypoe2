@@ -44,26 +44,26 @@ impl MapsPage {
     }
 
     /// Returns the place of the line with the messages.
-    pub(super) fn show(&mut self, context: &egui::Context, state: &State, actions: &mut Vec<Action>) -> Rect {
+    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
-        let bottom = egui::TopBottomPanel::bottom("maps").frame(chrome).exact_height(FOOTER_HEIGHT).show_separator_line(false);
-        let line = bottom.show(context, |ui| footer(ui, state, actions)).inner;
+        let bottom = egui::Panel::bottom("maps").frame(chrome).exact_size(FOOTER_HEIGHT).show_separator_line(false);
+        let line = bottom.show(ui, |ui| footer(ui, state, actions)).inner;
         let (maps, now) = (&state.maps, state.maps.now());
         let mut clicked = None;
         let opened = self.open.filter(|_| self.tab == Tab::Session);
         let opened = opened.and_then(|started| maps.played.runs.iter().rposition(|run| run.started == started));
         if let Some(number) = opened {
-            let height = Details::height(context.content_rect().height()).min(400.0);
+            let height = Details::height(ui.content_rect().height()).min(400.0);
             let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 0 });
-            egui::TopBottomPanel::bottom("map").frame(frame).exact_height(height).show_separator_line(false).show(context, |ui| {
+            egui::Panel::bottom("map").frame(frame).exact_size(height).show_separator_line(false).show(ui, |ui| {
                 let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
                 ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
                 clicked = one::map(ui, maps, number, now);
             });
         }
         let scrolls = std::mem::take(&mut self.scrolls);
-        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(context, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(t.background)).show(ui, |ui| {
             Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 8 }).show(ui, |ui| {
                 let session = if maps.played.is_over(now) && !maps.played.runs.is_empty() { "Last session" } else { "This session" };
                 let tabs = [(Tab::Session, session), (Tab::Days, "30 days")];
@@ -210,7 +210,7 @@ fn stats(ui: &Ui, inside: Rect, top: f32, stats: [Stat; 4]) {
         let p = ui.painter();
         p.text(pos2(place.left(), place.top() + 13.0), Align2::LEFT_CENTER, number, semibold(20.0), ink);
         p.text(pos2(place.left(), place.top() + 34.0), Align2::LEFT_CENTER, what, regular(12.0), theme().faint);
-        let response = ui.interact(place, ui.id().with(("stat", top as i32, i)), Sense::hover());
+        let response = ui.interact(place, ui.scope_id().with(("stat", top as i32, i)), Sense::hover());
         if !hint.is_empty() {
             response.on_hover_text(hint);
         }
@@ -232,8 +232,8 @@ fn within<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// A place for something that is painted, and whether it is pointed at or clicked.
-fn spot(ui: &Ui, rect: Rect, id: impl std::hash::Hash) -> egui::Response {
-    ui.interact(rect, ui.id().with(id), Sense::click())
+fn spot(ui: &Ui, rect: Rect, id: impl egui::AsIdSalt) -> egui::Response {
+    ui.interact(rect, ui.scope_id().with(id), Sense::click())
 }
 
 fn scroll_to(response: &egui::Response) {

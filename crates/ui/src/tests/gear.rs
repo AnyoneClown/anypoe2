@@ -557,6 +557,23 @@ fn a_field_works_while_the_game_is_in_front() {
     assert!(screen.chosen().contains(&("pseudo.pseudo_total_life".into(), 9_900)));
 }
 
+/// Nothing is drawn while the panel is minimized, and the hotkeys do not wait for the next picture.
+#[test]
+fn a_panel_hidden_while_somebody_types_gives_the_keyboard_back() {
+    let mut screen = Screen::with_boots();
+    screen.has_keyboard = Some(false);
+    screen.click_at(screen.field(LIFE, MIN));
+    screen.type_in("110");
+    assert_eq!(screen.asked(), ["take the keyboard"]);
+    screen.hidden_frame();
+    screen.hidden_frame();
+    assert_eq!(screen.asked(), ["give the keyboard back"]);
+    // When it is back, the number is still there, and the game keeps the keyboard.
+    screen.has_keyboard = Some(false);
+    screen.wait();
+    assert_eq!((screen.limit(LIFE, MIN).as_str(), screen.asked()), ("110", Vec::new()));
+}
+
 #[test]
 fn an_emptied_chip_is_switched_off() {
     let level = |screen: &Screen| screen.chosen().iter().filter(|(key, _)| key.starts_with("ilvl")).count();

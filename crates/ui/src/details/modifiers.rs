@@ -53,7 +53,7 @@ pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions
             let galley = p.layout(line.text.clone(), regular(13.0), ink, width - 38.0 - status.size().x);
             let (_, rect) = ui.allocate_space(vec2(width, galley.size().y + 9.0));
             let sense = if unknown { Sense::hover() } else { Sense::click() };
-            let response = ui.interact(rect, ui.id().with(("modifier", entry.id, i)), sense);
+            let response = ui.interact(rect, ui.scope_id().with(("modifier", entry.id, i)), sense);
             let hovered = response.hovered() && !unknown;
             let fill = match (marked, hovered) {
                 (true, _) => t.bad.gamma_multiply(0.14),

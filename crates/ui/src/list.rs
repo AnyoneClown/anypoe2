@@ -41,7 +41,7 @@ pub fn property_filter(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Actio
         for (prop, galley) in PROPS.iter().zip(galleys) {
             let rect = Rect::from_min_size(pos2(x, row.top()), vec2(galley.size().x + padding * 2.0, row.height()));
             x = rect.right() + GAP;
-            let response = ui.interact(rect, ui.id().with(prop.key), Sense::click());
+            let response = ui.interact(rect, ui.scope_id().with(prop.key), Sense::click());
             let on = settings.is_on(prop.key);
             let (fill, border, ink) = match (on, response.hovered()) {
                 (true, _) => (t.selected, t.accent.gamma_multiply(0.75), t.text),
@@ -367,6 +367,6 @@ fn stats(ui: &Ui, entry: &Entry, state: &State, left_bottom: Pos2, width: f32) {
     if cut {
         // Senses only hovering, so clicks still go to the row.
         let whole: String = parts.iter().map(|(text, _)| *text).collect();
-        ui.interact(place, ui.id().with("values"), Sense::hover()).on_hover_text(whole.trim_end());
+        ui.interact(place, ui.scope_id().with("values"), Sense::hover()).on_hover_text(whole.trim_end());
     }
 }
