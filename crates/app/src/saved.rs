@@ -505,6 +505,27 @@ mod tests {
         assert!(outdated);
     }
 
+    /// They would be shown below the message that the search has failed.
+    #[test]
+    fn what_was_found_for_another_choice_is_never_taken_for_this_one() {
+        let mut state = State::default();
+        assert!(state.add(item::testing::BOOTS));
+        let limits = |least: i32| vec![(Measure::from_key("pseudo.pseudo_total_life").unwrap(), least)];
+        state.search_again(1, Some(limits(11_000)));
+        let settings = state.settings.clone();
+        let entry = &mut state.entries[0];
+        let (result, conditions) = quoted(&entry.item, &limits(11_000), vec![listing("Ann", 5.0, "divine")], &rates(), &settings);
+        entry.set_result(result, conditions, &settings);
+        entry.set_status(Status::Failed("no connection".into()));
+        let is_same = |state: &State| state.entries[0].has_same_choice(&state.settings);
+        assert!(is_same(&state) && is_same(&restarted(&state, settings.clone())));
+        state.apply_settings(Settings { listed_within: settings::ListedWithin::Week1, ..settings });
+        assert!(state.entries[0].is_outdated() && is_same(&state));
+        state.search_again(1, Some(limits(9_000)));
+        state.entries[0].set_status(Status::Failed("no connection".into()));
+        assert!(!is_same(&state) && !is_same(&restarted(&state, state.settings.clone())));
+    }
+
     #[test]
     fn prices_of_another_league_are_asked_for_again() {
         let next = restarted(&list(), Settings { league: "Other".into(), ..Settings::default() });

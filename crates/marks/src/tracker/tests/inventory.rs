@@ -11,7 +11,7 @@ fn a_click_with_ctrl_tells_that_the_inventory_is_open() {
     (0..3).for_each(|i| put(&mut marks, (i, 0), i as u64 + 1));
     marks.on_keys(INVENTORY);
     // A merchant has opened it, and the program does not know that.
-    click(&mut marks, (1, 0), false, now); // or this may be a step
+    click(&mut marks, (7, 0), false, now);
     click(&mut marks, (7, 0), true, now);
     assert_eq!(shown(&mut marks, &state, now), []);
     click(&mut marks, (0, 0), true, now);
@@ -24,6 +24,80 @@ fn a_click_with_ctrl_tells_that_the_inventory_is_open() {
     marks.put_other(Container::Inventory, (0, 0));
     marks.put_other(Container::Inventory, (2, 0));
     assert!(marks.board.marks.is_empty());
+}
+
+#[test]
+fn a_price_does_not_come_back_over_what_was_clicked_while_the_inventory_seemed_closed() {
+    let (state, now) = (state(&["A", "B", "C", "D"]), Instant::now());
+    let priced = |close: Pressed| {
+        let mut marks = Marks::default();
+        (0..3).for_each(|i| put(&mut marks, (i, 0), i as u64 + 1));
+        marks.on_keys(close);
+        // This click opens the stash, which may stand where an item of the open inventory would be.
+        if close == SPACE {
+            click(&mut marks, (0, 0), false, now)
+        } else {
+            marks.on_click(Target::World, false, now)
+        }
+        marks
+    };
+    for close in [ESCAPE, INVENTORY, SPACE] {
+        // The stash has opened it, and an orb is used on two of the waystones.
+        let mut marks = priced(close);
+        (0..2).for_each(|column| click(&mut marks, (column, 0), false, now));
+        assert_eq!(marks.inventory(), [3]);
+        // The next item that is copied tells that it is open.
+        marks.on_press();
+        put(&mut marks, (0, 0), 4);
+        assert_eq!(shown(&mut marks, &state, now), [(2, false), (0, false)]);
+
+        // Or everything is closed before that, and the inventory is opened with its key later.
+        for end in [ESCAPE, WALK, SPACE] {
+            let mut marks = priced(close);
+            (0..2).for_each(|column| click(&mut marks, (column, 0), false, now));
+            marks.on_keys(end);
+            marks.on_keys(INVENTORY);
+            assert_eq!(shown(&mut marks, &state, now), [(2, false)]);
+        }
+
+        // In a map nothing but its key opens the inventory, so these are steps and skills.
+        let mut marks = priced(close);
+        marks.in_map = true;
+        (0..3).for_each(|column| click(&mut marks, (column, 0), column == 2, now));
+        marks.on_keys(INVENTORY);
+        assert_eq!(shown(&mut marks, &state, now).len(), 3);
+    }
+}
+
+#[test]
+fn one_step_in_the_hideout_takes_no_price_from_the_closed_inventory() {
+    let (state, now) = (state(&["A", "B", "C", "D"]), Instant::now());
+    type Close = fn(&mut Marks);
+    let ways: [(&str, Close); 4] = [
+        ("Space", |marks| marks.on_keys(SPACE)),
+        ("Escape", |marks| marks.on_keys(ESCAPE)),
+        ("the inventory key", |marks| marks.on_keys(INVENTORY)),
+        ("the cross", |marks| marks.on_click(Target::Cross, false, Instant::now())),
+    ];
+    for (name, close) in ways {
+        let mut marks = Marks::default();
+        // The player has walked here with the mouse, and has opened the inventory with its key.
+        (0..3).for_each(|column| click(&mut marks, (column, 0), false, now));
+        marks.on_keys(INVENTORY);
+        (0..3).for_each(|i| put(&mut marks, (i, 0), i as u64 + 1));
+        marks.put(Container::Inventory, (3, 0), (0, 0), Known { class: Class::Good, ..waystone(4) });
+        // The key opens what is closed too, and the others close it whatever was clicked before.
+        if name != "the inventory key" {
+            click_elsewhere(&mut marks, now);
+        }
+        close(&mut marks);
+        // Now only a click can open the stash or a merchant, so the first one is on no item.
+        marks.on_right_click(Target::Cell(Container::Inventory, (3, 0)), now);
+        click(&mut marks, (1, 0), false, now);
+        assert_eq!(marks.inventory(), [1, 2, 3], "{name}: the total of the inventory");
+        marks.on_keys(INVENTORY);
+        assert_eq!(shown(&mut marks, &state, now).len(), 4, "{name}");
+    }
 }
 
 #[test]
@@ -105,14 +179,22 @@ fn a_used_stack_loses_its_price() {
     put(&mut marks, (0, 0), 1);
     marks.put(Container::Inventory, (1, 0), (0, 0), Known { class: Class::Good, ..waystone(2) });
     let press = |marks: &mut Marks, column: i32| marks.on_right_click(Target::Cell(Container::Inventory, (column, 0)), now);
-    // While the inventory is closed, the right button is only a skill.
+    // In a map, while the inventory is closed, the right button is only a skill.
     marks.on_keys(INVENTORY);
+    marks.in_map = true;
     press(&mut marks, 1);
     marks.on_keys(INVENTORY);
     assert_eq!(shown(&mut marks, &state, now), [(0, false), (1, false)]);
     press(&mut marks, 0);
     press(&mut marks, 1);
     assert_eq!(shown(&mut marks, &state, now), [(0, false)], "a waystone is not used like this");
+    // Elsewhere the stash may have opened it.
+    marks.put(Container::Inventory, (1, 0), (0, 0), Known { class: Class::Good, ..waystone(2) });
+    marks.on_keys(INVENTORY);
+    marks.on_click(Target::World, false, now);
+    press(&mut marks, 1);
+    marks.on_keys(INVENTORY);
+    assert_eq!(shown(&mut marks, &state, now), [(0, false)]);
 }
 
 #[test]

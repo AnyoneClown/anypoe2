@@ -57,6 +57,8 @@ pub enum Hint {
 #[derive(Debug)]
 pub struct Tip {
     pub point: (i32, i32),
+    /// The cell of the item, if it is known. Some are so large that their edge is far from the point.
+    cell: Option<Area>,
     /// The price stays over the item, so this is needed only while the cursor is there.
     is_marked: bool,
     about: About,
@@ -76,7 +78,7 @@ enum About {
 
 impl Tip {
     pub fn words(point: (i32, i32), text: &str, now: Instant) -> Self {
-        Self { point, is_marked: false, about: About::Words(Label::words(text)), ends: now + READ_TIME }
+        Self { point, cell: None, is_marked: false, about: About::Words(Label::words(text)), ends: now + READ_TIME }
     }
 
     /// Something is being looked for, and the answer comes to the same place.
@@ -86,22 +88,28 @@ impl Tip {
 
     /// `is_marked`: the price is over the item too.
     pub fn price(point: (i32, i32), id: u64, is_marked: bool, now: Instant) -> Self {
-        Self { point, is_marked, about: About::Price(id, false), ends: now + WAIT_TIME }
+        Self { point, cell: None, is_marked, about: About::Price(id, false), ends: now + WAIT_TIME }
+    }
+
+    /// The same for an item in this cell, see [`Marks::cell_at`](crate::Marks::cell_at).
+    pub fn within(self, cell: Option<Area>) -> Self {
+        Self { cell, ..self }
     }
 
     /// What these items are worth together. While some are still being priced, it waits for them.
     pub fn total(point: (i32, i32), items: Vec<u64>, now: Instant) -> Self {
-        Self { point, is_marked: false, about: About::Total(items, false), ends: now + LOOK_AT_CARD }
+        Self { point, cell: None, is_marked: false, about: About::Total(items, false), ends: now + LOOK_AT_CARD }
     }
 
     /// How the experience has grown until the last look at it.
     pub fn progress(point: (i32, i32), now: Instant) -> Self {
-        Self { point, is_marked: false, about: About::Progress, ends: now + READ_MUCH }
+        Self { point, cell: None, is_marked: false, about: About::Progress, ends: now + READ_MUCH }
     }
 
     /// The cursor has gone to something else, and the price is still over the item.
     pub fn is_left(&self, game: Area, cursor: (i32, i32)) -> bool {
-        self.is_marked && apart(game, self.point, cursor) > SAME_CELL
+        let is_in_cell = self.cell.is_some_and(|cell| cell.has(cursor));
+        self.is_marked && !is_in_cell && apart(game, self.point, cursor) > SAME_CELL
     }
 
     /// This is about the item with this number at this place, and its price is over it too.
@@ -280,6 +288,11 @@ mod tests {
         assert!(amount(&mut tip, &state, at(19)).is_some() && amount(&mut tip, &state, at(20)).is_none());
         assert!(!tip.is_left(FULL_HD, point) && !tip.is_left(FULL_HD, (520, 420)));
         assert!(tip.is_left(FULL_HD, (560, 400)), "it is on the next stack");
+        // Some cells are four times as large as the others, and in any the key may be pressed near an edge.
+        let cell = Area { left: 495, top: 395, width: 106, height: 106 };
+        let tip = Tip::price(point, 1, true, start).within(Some(cell));
+        assert!(!tip.is_left(FULL_HD, (595, 495)) && !tip.is_left(FULL_HD, (520, 380)));
+        assert!(tip.is_left(FULL_HD, (610, 495)) && tip.is_left(FULL_HD, (450, 400)));
         // Without a price over the stack this is the only answer, so it does not depend on the cursor.
         let mut tip = Tip::price(point, 1, false, start);
         assert!(amount(&mut tip, &state, at(0)).is_some() && !tip.is_left(FULL_HD, (900, 400)) && tip.marked().is_none());

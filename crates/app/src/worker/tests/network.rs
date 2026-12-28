@@ -1,6 +1,7 @@
 //! The leagues, the pictures and the addresses the requests are sent from.
 
 use super::*;
+use crate::Trouble;
 
 #[test]
 fn new_proxies_help_at_once() {
@@ -71,10 +72,28 @@ fn pictures_are_loaded_until_there_are_all_of_them() {
     }
     w.shared.tell(News::Pictures(true));
     assert_eq!(w.drain(), None);
+    // A failure long after that is the first one again.
+    w.shared.tell(News::Pictures(false));
+    assert_eq!(seconds(w.drain()), 20);
 
     let mut w = worker(vec![], &["A"]);
     w.market.icons = true;
     assert!(matches!(w.next(), Ok(Task::Icons(_))), "they do not wait until everything is priced");
+}
+
+#[test]
+fn a_new_picture_does_not_wait_for_those_that_never_come() {
+    let mut w = worker(vec![], &[]);
+    w.market.icons = true;
+    assert!(matches!(w.next(), Ok(Task::Icons(_))));
+    (0..3).for_each(|_| w.shared.tell(News::Pictures(false)));
+    assert_eq!(seconds(w.drain()), 600);
+    let asked = |w: &Worker<Script>| w.market.pictures.borrow().len();
+    let before = asked(&w);
+    assert!(w.shared.lock().add(item::testing::BOOTS));
+    assert_eq!((seconds(w.drain()), asked(&w)), (20, before), "whoever adds many while nothing loads does not ask for each of them");
+    w.icons_failed = w.icons_failed.map(|at| at - Duration::from_secs(20));
+    assert_eq!((w.drain(), asked(&w)), (None, before + 1));
 }
 
 #[test]
@@ -117,6 +136,14 @@ fn whoever_adds_an_item_does_not_wait_long_for_the_first_list_of_leagues() {
     w.leagues_failed.as_mut().unwrap().0 -= LEAGUE_PAUSE;
     w.drain();
     assert_eq!(w.statuses(), vec![Status::Done; 3]);
+}
+
+/// Its popup can search for nothing before that.
+#[test]
+fn a_rare_item_does_not_wait_long_for_the_first_list_of_leagues_either() {
+    let (mut w, _) = without_a_league(TradeError::Temporary("no connection".into()));
+    assert!(w.shared.lock().add(item::testing::BOOTS));
+    assert_eq!(seconds(w.drain()), LEAGUE_PAUSE.as_secs());
 }
 
 #[test]
@@ -184,7 +211,60 @@ fn a_league_that_ends_while_the_program_is_open_is_noticed() {
     w.drain();
     let state = w.shared.lock();
     assert_eq!((state.settings.league.as_str(), &state.leagues), ("Omens", &vec!["Omens".to_string()]));
-    assert_eq!(state.notice.as_ref().unwrap().text, "Runes is over, now comparing in Omens");
+    assert_eq!(state.troubles[&Trouble::LeagueOver], "Now comparing in Omens: Runes is over");
+}
+
+/// The panel is usually hidden, and the computer may be switched off before anybody has opened it.
+#[test]
+fn the_message_about_the_league_is_still_there_after_a_restart() {
+    let look = |w: &mut Worker<Script>| {
+        w.leagues.at = Some(Instant::now());
+        w.drain();
+        let state = w.shared.lock();
+        (state.settings.clone(), state.troubles.get(&Trouble::LeagueOver).cloned())
+    };
+    let mut w = worker(vec![], &[]);
+    w.shared.lock().settings.league = "Runes".into();
+    let (mut settings, told) = look(&mut w);
+    assert_eq!(told.as_deref(), Some("Now comparing in Standard: Runes is over"));
+    for _ in 0..2 {
+        let mut next = Worker::new(Shared::new(settings), Script::default());
+        next.run = Box::new(|job| job());
+        assert!(!next.shared.lock().opens_panel(), "it can wait until the player opens it");
+        let again = look(&mut next);
+        assert_eq!(again.1, told, "nobody has read it yet");
+        settings = again.0;
+    }
+    // Whoever chooses a league has seen which one it was.
+    let shared = Shared::new(settings.clone());
+    shared.lock().apply_settings(Settings { league: "Hardcore".into(), ..settings });
+    let chosen = shared.lock().settings.clone();
+    assert!(shared.lock().troubles.is_empty() && Shared::new(chosen).lock().troubles.is_empty());
+}
+
+#[test]
+fn a_league_that_begins_later_is_used_after_a_restart_too() {
+    let list = |names: &[&str]| Ok(names.iter().map(|name| name.to_string()).collect());
+    let mut w = worker(vec![], &["A"]);
+    w.shared.lock().settings.league = "Runes".into();
+    let settings = Arc::new(Mutex::new(Settings::default()));
+    let look = |w: &mut Worker<Script>, leagues| {
+        let file = settings.clone();
+        w.shared.save_with(move |settings| {
+            *file.lock().unwrap() = settings.clone();
+            Ok(())
+        });
+        w.market.leagues = [leagues].into();
+        w.leagues.at = Some(Instant::now());
+        w.drain();
+        settings.lock().unwrap().clone()
+    };
+    let saved = look(&mut w, list(&["Standard", "Hardcore"]));
+    assert_eq!((saved.league.as_str(), saved.league_is_stand_in), ("Standard", true));
+    let mut next = Worker::new(Shared::new(saved), Script::default());
+    next.run = Box::new(|job| job());
+    let saved = look(&mut next, list(&["Omens", "HC Omens", "Standard", "Hardcore"]));
+    assert_eq!((saved.league.as_str(), saved.league_is_stand_in), ("Omens", false));
 }
 
 #[test]

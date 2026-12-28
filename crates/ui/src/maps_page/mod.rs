@@ -103,7 +103,6 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let p = ui.painter();
         let session = maps.session();
         let time = clock(if session.is_empty() { 0 } else { maps.played.seconds(maps.now()) });
-        let number = session.iter().filter(|run| run.is_map).count();
         let is_bright = settings.clock && maps.is_running();
         // It begins where the widest digits would, so it does not move with the seconds.
         let widest = p.layout_no_wrap(time.replace(|sign: char| sign.is_ascii_digit(), "4"), semibold(18.0), t.text).size().x;
@@ -113,7 +112,11 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         p.hline(rect.x_range(), y, stroke(2.0, t.line));
         let done = if is_bright { t.accent } else { t.accent.lerp_to_gamma(t.chrome, 0.4) };
         p.hline(rect.left()..=rect.left() + rect.width() * maps.share().unwrap_or(0.0), y, stroke(2.0, done));
-        let below = if number == 0 { "no map yet".into() } else { format!("map {number}") };
+        let below = match session.last() {
+            None => "no map yet".into(),
+            Some(last) if !last.is_map => "not a usual map".into(),
+            Some(_) => format!("map {}", session.iter().filter(|run| run.is_map).count()),
+        };
         p.text(rect.center_top() + vec2(0.0, 33.0), Align2::CENTER_CENTER, below, regular(12.0), t.dim);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -124,21 +127,26 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(RichText::new("Clock over the game").font(semibold(14.0)).color(t.text));
-                let failed = || match &maps.log {
-                    Log::Failed(why) => Some(Line::of(format!("The log of the game cannot be read: {why}"), t.warn)),
-                    _ => None,
-                };
                 let usual = || match settings.hotkey_clock.as_str() {
                     "" => Line::of("the time in the map while you play".into(), t.faint),
                     key => Line::of(format!("or press {key} where you want it"), t.faint),
                 };
                 line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
-                    said(state).or_else(|| trouble(state)).or_else(failed).unwrap_or_else(usual).show_with_link(ui, state, actions);
+                    let line = said(state).or_else(|| trouble(state)).or_else(|| unread(state));
+                    line.unwrap_or_else(usual).show_with_link(ui, state, actions);
                 });
             });
         });
     });
     line
+}
+
+/// Why nothing new comes from the log, if it does not.
+pub(super) fn unread(state: &State) -> Option<Line> {
+    match &state.maps.log {
+        Log::Failed(why) => Some(Line::of(format!("The log of the game cannot be read: {why}"), theme().warn)),
+        _ => None,
+    }
 }
 
 /// Why there are no maps.
@@ -156,8 +164,8 @@ fn nothing(ui: &mut Ui, state: &State) {
         ui.add_space((ui.available_height() * 0.5 - 60.0).max(12.0));
         ui.label(RichText::new(title).font(semibold(17.0)).color(t.text));
         ui.add_space(2.0);
-        ui.set_max_width(340.0);
-        note(ui, text, t.dim);
+        // It has its own place, because this one is as wide as the page already.
+        ui.allocate_ui_with_layout(vec2(340.0, 0.0), Layout::top_down(Align::Center), |ui| note(ui, text, t.dim));
     });
 }
 
@@ -231,9 +239,10 @@ fn within<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new().inner_margin(Margin::symmetric(SIDE, 0)).show(ui, add).inner
 }
 
-/// A place for something that is painted, and whether it is pointed at or clicked.
+/// A place for something that is painted, and whether it is pointed at or clicked. Only the mouse tells what is meant there, so
+/// the keyboard does not stop at it.
 fn spot(ui: &Ui, rect: Rect, id: impl egui::AsIdSalt) -> egui::Response {
-    ui.interact(rect, ui.scope_id().with(id), Sense::click())
+    ui.interact(rect, ui.scope_id().with(id), Sense::CLICK)
 }
 
 fn scroll_to(response: &egui::Response) {

@@ -2,8 +2,9 @@
 
 use super::{panel, Look, PANEL_WIDTH};
 use crate::game::area;
-use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
+use std::mem::{size_of, zeroed};
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 
 /// The left and the upper edge, the width and the height.
@@ -25,6 +26,21 @@ pub(super) fn dpi_at((x, y, width, height): Place) -> u32 {
 /// Where the panel belongs. This depends on the scale of the monitor it is on now.
 pub(super) fn wanted(game: &RECT, look: Look) -> Place {
     panel_rect(game, panel_width(look), look.free_position)
+}
+
+/// The part of the monitor of this window, or of the nearest one, that the taskbar leaves free.
+pub(super) fn free_screen(window: HWND) -> Option<RECT> {
+    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..unsafe { zeroed() } };
+    let is_known = unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut monitor) } != 0;
+    is_known.then_some(monitor.rcWork)
+}
+
+/// The same place if all of it is on this screen, or the nearest one there. On a low screen the panel gets lower.
+pub(super) fn inside((x, y, width, height): Place, screen: &RECT) -> Place {
+    let height = height.min(screen.bottom - screen.top);
+    let nearest = |value: i32, from: i32, to: i32| value.min(to).max(from);
+    let (x, y) = (nearest(x, screen.left, screen.right - width), nearest(y, screen.top, screen.bottom - height));
+    (x, y, width, height)
 }
 
 /// The usual place is beside the inventory, which is 370 pixels wide at a height of 600 and grows with
@@ -70,6 +86,24 @@ mod tests {
         assert_eq!(panel_rect(&RECT { left: 0, top: 0, right: 5120, bottom: 1440 }, 552, None), (2848, 0, 552, 1440));
         // There is no room beside it here, but the panel stays within the game.
         assert_eq!(panel_rect(&SMALL, 460, None), (-800, 100, 460, 600));
+    }
+
+    #[test]
+    fn without_the_game_all_of_the_panel_is_on_the_screen() {
+        // Its lowest 48 pixels are the taskbar.
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };
+        for place in [(100, 26, 460, 820), (1460, 0, 460, 1032), (0, 212, 460, 820)] {
+            assert_eq!(inside(place, &screen), place, "all of it is there already");
+        }
+        assert_eq!(inside((338, 338, 460, 820), &screen), (338, 212, 460, 820));
+        // With a scale of 125% and of 150%.
+        assert_eq!(inside((104, 104, 575, 1025), &screen), (104, 7, 575, 1025));
+        assert_eq!(inside((104, 104, 690, 1080), &screen), (104, 0, 690, 1032));
+        // The monitor it was on is gone.
+        assert_eq!(inside((2500, -900, 460, 820), &screen), (1460, 0, 460, 820));
+        let left = RECT { left: -1280, top: 200, right: 0, bottom: 920 };
+        assert_eq!(inside((-1300, 100, 460, 820), &left), (-1280, 200, 460, 720));
+        assert_eq!(inside((-900, 300, 1400, 600), &left), (-1280, 300, 1400, 600), "its left edge at least");
     }
 
     #[test]

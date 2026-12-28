@@ -100,6 +100,18 @@ impl Run {
         self.who.is_none() || self.who == who
     }
 
+    /// From when to when the player was in it, with the pauses: they begin at the last line of the log or the last key, and the
+    /// player may have looked at the experience after that. `inside_since` belongs to the run the player is in now.
+    pub(crate) fn times<'a>(&'a self, inside_since: Option<i64>, played: &'a Played) -> impl Iterator<Item = (i64, i64)> + 'a {
+        let stays = self.stays.iter().map(|(from, to)| (*from, played.back(*to)));
+        stays.chain(inside_since.map(|since| (since, i64::MAX)))
+    }
+
+    /// The player was in it at this moment, and not only before and after it.
+    pub(crate) fn has_player(&self, at: i64, inside_since: Option<i64>, played: &Played) -> bool {
+        self.times(inside_since, played).any(|(from, to)| (from..=to).contains(&at))
+    }
+
     /// When the player has died in it. The moments are those of its clock, which does not run all the time. `inside_since`
     /// belongs to the run the player is in.
     pub(crate) fn deaths_at(&self, inside_since: Option<i64>) -> impl Iterator<Item = i64> + '_ {
@@ -142,6 +154,13 @@ impl Played {
     pub fn seconds(&self, now: i64) -> u32 {
         let going = self.inside_since.map_or(0, |since| (now - since).max(0));
         self.runs.last().map_or(0, |run| run.seconds) + going as u32
+    }
+
+    /// The end of the pause that begins at this moment, or this moment itself.
+    fn back(&self, left: i64) -> i64 {
+        let open = self.away_since.map(|since| (since, i64::MAX));
+        let mut all = self.away.iter().copied().chain(open);
+        all.find(|(since, _)| *since == left).map_or(left, |(_, back)| back)
     }
 
     /// Without the one the player is in.
@@ -246,8 +265,10 @@ enum Place {
 fn place(id: &str) -> Place {
     let is_town = id.to_ascii_lowercase().ends_with("_town");
     let is_campaign = matches!(id.as_bytes(), [b'G' | b'P', b'0'..=b'9', ..]);
-    // The Well of Souls is a place to change items, not to play.
-    if id.starts_with("Hideout") || id == "Abyss_Pinnacle" || id.ends_with("_Claimable") || is_town || is_campaign {
+    // The Well of Souls, the Monastery of the Keepers and Hilda's Campsite are places to change items and to talk, not to
+    // play. The towers of the monastery begin with the same word, and there are fights in them.
+    let is_peaceful = matches!(id, "Abyss_Pinnacle" | "ChayulaLeague" | "Map_HildaCampsite");
+    if id.starts_with("Hideout") || is_peaceful || id.ends_with("_Claimable") || is_town || is_campaign {
         Place::Rest
     } else if id.starts_with("Map") {
         // The reactors are the gateways of a quest, and the halls of the Mothersoul belong to it too.
@@ -560,9 +581,8 @@ impl Reader {
             run.seconds += seconds;
             run.below += if self.stay.is_below { seconds } else { 0 };
             run.ended = at.max(since);
-            if seconds > 0 {
-                run.stays.push((since, run.ended));
-            }
+            // Even if it took no time: the pause after it belongs to it.
+            run.stays.push((since, run.ended));
             // Somebody has spoken after the player had gone.
             run.moments.iter_mut().for_each(|moment| moment.at = moment.at.min(run.seconds));
         }
@@ -792,6 +812,10 @@ mod tests {
             ("Conquerors_GoblinCamp", 23, None),
             ("MapHideoutShrine_Claimable", 79, None),
             ("Abyss_Pinnacle", 82, None),
+            ("ChayulaLeague", 65, None),
+            ("ChayulaLeague_Tower", 80, Some(false)),
+            ("ChayulaLeague_TowerBoss", 80, Some(false)),
+            ("Map_HildaCampsite", 65, None),
             ("HideoutFelled", 65, None),
             ("G_Endgame_Town", 65, None),
             ("P1_Town", 65, None),

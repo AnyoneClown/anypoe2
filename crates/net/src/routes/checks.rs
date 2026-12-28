@@ -14,13 +14,19 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 pub type Check = Box<dyn FnOnce() + Send>;
 
 impl Routes {
-    /// Checks every proxy and reads every list again.
+    /// Checks every proxy and reads every list again. The own connection is in use without a check, so there is only something
+    /// to find out about it if it does not work.
     pub fn check_all(&self) {
         let (mut all, now) = (self.lock(), Instant::now());
         for list in &mut all.lists {
             (list.due, list.failures) = (Some(now), 0);
         }
-        for route in all.routes.iter_mut().filter(|r| !r.address.is_own() && r.condition.health != Health::Checking) {
+        for route in all.routes.iter_mut().filter(|r| r.condition.health != Health::Checking) {
+            if route.address.is_own() {
+                // Its failures are not forgotten: if trade still refuses it, the next pause is longer again.
+                route.condition.check_until(now);
+                continue;
+            }
             let has_worked = route.condition.has_worked;
             route.condition = Condition::unchecked();
             route.condition.has_worked = has_worked;

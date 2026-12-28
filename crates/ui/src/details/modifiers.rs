@@ -1,14 +1,15 @@
 //! The Modifiers tab. A click leaves a modifier out of the search, or marks it as a dangerous one.
 
 use crate::theme::{regular, theme};
-use crate::widgets::{icon, note, put, Icon, ROUND};
+use crate::widgets::{focus_ring, icon, note, put, Icon, ROUND};
 use crate::Action;
 use app::Entry;
 use eframe::egui::{pos2, vec2, Align2, Color32, Painter, Pos2, ScrollArea, Sense, Ui};
 use item::Measure;
 use settings::Settings;
 
-pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions: &mut Vec<Action>) {
+/// `scrolls`: the whole of it is in something that scrolls already.
+pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, scrolls: bool, actions: &mut Vec<Action>) {
     let t = theme();
     // They take part in the search, so a click leaves one out of it. The others can only be warned about.
     let compared = entry.item.has_own_modifiers();
@@ -25,7 +26,7 @@ pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions
         format!("Click a modifier to be warned about it on every {noun}.")
     };
     note(ui, hint, t.faint);
-    ScrollArea::vertical().id_salt(("modifiers", entry.id)).auto_shrink([false; 2]).show(ui, |ui| {
+    let mut rows = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, line) in lines.iter().enumerate() {
             let measure = line.stat.map(|(stat, _)| Measure::Modifier(stat));
@@ -65,6 +66,7 @@ pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions
             sign(p, pos2(rect.left() + 14.0, rect.center().y), compared, marked || left_out, hovered);
             p.galley(rect.min + vec2(28.0, 4.5), galley, ink);
             put(p, pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, status);
+            focus_ring(ui, rect.shrink(2.5), &response);
             if response.clicked() {
                 actions.push(match measure {
                     Some(measure) => Action::ToggleModifier(entry.id, measure),
@@ -72,7 +74,11 @@ pub(super) fn modifiers(ui: &mut Ui, entry: &Entry, settings: &Settings, actions
                 });
             }
         }
-    });
+    };
+    if scrolls {
+        return rows(ui);
+    }
+    ScrollArea::vertical().id_salt(("modifiers", entry.id)).auto_shrink([false; 2]).show(ui, rows);
 }
 
 /// What stands before a modifier: a dot, or what a click does or has done.

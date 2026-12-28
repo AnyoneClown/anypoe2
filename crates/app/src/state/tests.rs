@@ -270,6 +270,27 @@ fn a_rare_item_waits_for_the_choice_of_the_player() {
     assert!(s.entries[0].is_queued());
 }
 
+/// Its popup has the older answer and a link for a new one. A search nobody has clicked for would be missing later.
+#[test]
+fn a_press_on_a_rare_item_does_not_search_for_it_again() {
+    use item::testing::BOOTS;
+    let mut s = State::default();
+    assert!(s.add(BOOTS));
+    let chosen: item::Limits = s.entries[0].item.measures().into_iter().take(2).collect();
+    s.search_again(1, Some(chosen.clone()));
+    price(&mut s, 1, 5.0);
+    s.entries[0].priced_at = Some(unix_now() - 700);
+    for status in [Status::Done, Status::Failed("trade answered 400".into())] {
+        s.entries[0].status = status.clone();
+        assert!(s.add(BOOTS) && s.entries[0].needs_search(), "it can be searched for again");
+        assert_eq!((&s.entries[0].status, s.entries[0].price_ex()), (&status, Some(5.0)));
+    }
+    // In another league it is searched for in any case, and now the player waits for it.
+    s.apply_settings(Settings { league: "Another".into(), ..s.settings.clone() });
+    assert!(s.entries[0].can_wait && s.add(BOOTS));
+    assert_eq!((&s.entries[0].status, s.entries[0].can_wait, &s.entries[0].custom), (&Status::Pending, false, &Some(chosen)));
+}
+
 #[test]
 fn a_popup_goes_with_its_item() {
     use item::testing::BOOTS;
@@ -295,12 +316,65 @@ fn a_popup_goes_with_its_item() {
     }
 }
 
+/// The player may have hidden the panel while the last popup was open.
+#[test]
+fn a_popup_that_comes_to_a_hidden_panel_hides_it_again() {
+    let mut s = State::default();
+    assert!(s.add(item::testing::BOOTS));
+    s.open_popup(1, false);
+    s.open_popup(1, true);
+    assert!(s.close_popup());
+}
+
+#[test]
+fn a_removed_sale_comes_back_to_its_place() {
+    let offer =
+        |name: &str| Offer { id: name.into(), text: text(name), amount: 5.0, currency: "chaos".into(), listed_at: None, spot: None };
+    let names = |s: &State| s.shop.sales.iter().map(|sale| sale.item.name.clone()).collect::<Vec<_>>();
+    let mut s = State::default();
+    s.show_shop(["A", "B", "C", "D"].map(offer).to_vec(), 100);
+    s.show_shop(vec![offer("D")], 200);
+    let all = names(&s);
+    s.forget_sale(&all[1], 200);
+    assert_eq!(
+        (names(&s), s.removal.as_ref().unwrap().text.clone()),
+        (vec![all[0].clone(), all[2].clone()], format!("Removed {}", all[1]))
+    );
+    // The next check may end in the meantime.
+    s.show_shop(Vec::new(), 300);
+    s.undo();
+    assert_eq!((names(&s), s.removal.is_none()), ([vec!["D".to_string()], all.clone()].concat(), true));
+
+    // Only what was removed last comes back, and nothing after its time.
+    assert!(s.add(&text("Mine")));
+    let id = s.entries[0].id;
+    s.forget_sale("D", 300);
+    s.remove(id);
+    s.undo();
+    assert_eq!((names(&s), rows(&s)), (all.clone(), vec!["Mine"]));
+    s.remove(id);
+    s.forget_sale(&all[0], 200);
+    s.undo();
+    assert_eq!((names(&s), rows(&s).len()), (all.clone(), 0));
+    s.forget_sale(&all[0], 200);
+    s.forget_removed();
+    s.undo();
+    assert_eq!(names(&s), all[1..]);
+    // One that is not there takes no chance away.
+    assert!(s.add(&text("Mine")));
+    s.clear();
+    s.forget_sale("nobody", 1);
+    assert_eq!(s.removal.as_ref().unwrap().text, "Cleared 1 waystone");
+}
+
 #[test]
 fn the_panel_opens_at_the_start_only_when_there_is_something_to_see() {
     let mut s = State::default();
     assert!(s.opens_panel(), "nobody has seen the program before");
     s.settings.league = "Standard".into();
     assert!(!s.opens_panel());
+    s.troubles.insert(Trouble::LeagueOver, "Now comparing in Standard: Runes is over".into());
+    assert!(!s.opens_panel(), "that can wait");
     s.troubles.insert(Trouble::UpdateFailed, "The update could not be installed".into());
     assert!(s.opens_panel());
 }

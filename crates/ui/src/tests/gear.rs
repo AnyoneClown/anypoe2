@@ -5,6 +5,7 @@ use super::*;
 use item::gear::{Ink, Look, Told};
 use item::testing::BOOTS;
 use pricing::testing::{listing, quoted};
+use settings::{ListedWithin, ListingStatus};
 use trade::Presence;
 
 const LIFE: &str = "124 total maximum Life";
@@ -98,7 +99,7 @@ fn what_matters_is_chosen_and_only_a_click_searches() {
     for text in ["Category: Boots", "Not Corrupted", "Item Level:", "81", "4 of 6, stats", "Armour: 418", RESISTANCE, LIFE, SPEED] {
         assert!(screen.sees(text), "{text}: {:?}", screen.texts);
     }
-    for text in ["pseudo x 2", "Tier 2", "Something that was added to the game yesterday", "not recognized modifier"] {
+    for text in ["pseudo x 2", "Tier 2", "Something that was added to the game yesterday", "modifier not recognized"] {
         assert!(screen.sees(text), "{text}");
     }
     // A tenth less will do, but nothing below the lowest roll of the tier.
@@ -188,6 +189,45 @@ fn chips_ask_for_what_every_item_has() {
     for (key, value) in [("ilvl", 7_900), ("exact_type", 100), ("other_corruption", 100)] {
         assert!(chosen.contains(&(key.into(), value)), "{key}: {chosen:?}");
     }
+}
+
+#[test]
+fn enter_in_a_chip_searches_as_well() {
+    let mut screen = Screen::with_boots();
+    screen.click_at(screen.find("81"));
+    screen.type_in("79");
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert!(screen.state().entries[0].is_queued(), "{:?}", screen.asked());
+    assert!(screen.chosen().contains(&("ilvl".into(), 7_900)), "{:?}", screen.chosen());
+}
+
+/// Most items are found whether they are corrupted or not, and the label must not promise anything else.
+#[test]
+fn the_hint_of_the_corruption_tells_what_is_searched_for() {
+    let hints = |text: &str| {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.press_on(text);
+        let mut hint = || {
+            let (label, place) = screen.texts.iter().find(|(text, _)| text.ends_with("orrupted")).unwrap().clone();
+            screen.hover(place.center());
+            let hint = screen.texts.last().unwrap().0.clone();
+            screen.click_at(place.center());
+            format!("{label}: {hint}")
+        };
+        [hint(), hint()]
+    };
+    let [without, with] =
+        ["Not Corrupted: Click to find corrupted ones too", "Corrupted: Finds others too. Click to leave out the corrupted ones"];
+    assert_eq!(hints(BOOTS), [without, with]);
+    let corrupted = OTHER_BOOTS.replace("--------\nItem Level", "--------\nCorrupted\n--------\nItem Level");
+    assert_eq!(hints(&corrupted), [with, without]);
+    // What is done to a magic jewel cannot be done to a corrupted one, so these are never mixed.
+    let jewel = "Item Class: Jewels\nRarity: Magic\nHearty Ruby\n--------\nItem Level: 80\n--------\n{ Prefix Modifier }\n10% increased Fire Damage\n";
+    let apart = ["Not Corrupted: Click to find only corrupted ones", "Corrupted: Click to find only ones that are not corrupted"];
+    assert_eq!(hints(jewel), apart);
+    // Of a sanctified one trade is not asked about it at all.
+    let both = "Finds corrupted ones and others, because yours is sanctified";
+    assert_eq!(hints(&format!("{OTHER_BOOTS}--------\nSanctified\n")), [format!("Not Corrupted: {both}"), format!("Corrupted: {both}")]);
 }
 
 #[test]
@@ -406,6 +446,80 @@ fn other_terms_are_searched_for_at_once() {
     assert!(!keys(&screen.search()).contains(&"price_exalted_divine"));
 }
 
+/// The settings know a few terms that are not in the list, and nothing would be marked there.
+#[test]
+fn the_terms_of_the_settings_can_be_chosen_again() {
+    let settings = Settings { listing_status: ListingStatus::OnlineLeague, listed_within: ListedWithin::Hour1, ..Settings::default() };
+    let mut screen = Screen::with_stones(settings);
+    screen.press_on(BOOTS);
+    screen.search();
+    screen.quote();
+    screen.click("Online in league");
+    for text in ["In person, seller online in league", "Last hour", "Any Currency"] {
+        let place = screen.texts.iter().find(|(known, _)| known == text).unwrap_or_else(|| panic!("{text}: {:?}", screen.texts)).1;
+        assert!(place.left() > 0.0 && place.right() < screen.size.x, "{text}: {place:?}");
+    }
+    screen.click("1 Day Ago");
+    assert!(keys(&screen.chosen()).contains(&"listed_1day"));
+    screen.quote();
+    screen.click("Online in league");
+    screen.click("Last hour");
+    assert!(!keys(&screen.chosen()).contains(&"listed_1day"));
+    screen.quote();
+    // They are different searches, so the button does not say the same for both.
+    screen.click("Online in league");
+    screen.click("Online");
+    screen.quote();
+    assert!(screen.sees("Online") && !screen.sees("Online in league"), "{:?}", screen.texts);
+    screen.click("Online");
+    screen.click("Offline & Online");
+    assert!(keys(&screen.chosen()).contains(&"status_any"));
+    screen.quote();
+    screen.click("Offline");
+    screen.click("In person, seller online in league");
+    assert!(!keys(&screen.chosen()).contains(&"status_any"));
+}
+
+/// Its colour alone does not say what leaves out some of the listings.
+#[test]
+fn the_button_of_the_terms_tells_them() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    screen.quote();
+    let hint = |screen: &mut Screen, button: &str| {
+        screen.hover(screen.find(button));
+        screen.texts.last().unwrap().0.clone()
+    };
+    let begin = "Who sells it, when it was listed and for which currency";
+    assert_eq!(hint(&mut screen, "Instant"), format!("{begin}\nInstant  ·  Listed: Any Time  ·  Any Currency"));
+    for (button, choice) in [("Instant", "Instant or Online"), ("Instant or Online", "Ex/Div Orbs"), ("Instant or Online", "3 Days Ago")] {
+        screen.click(button);
+        screen.click(choice);
+        screen.quote();
+    }
+    assert_eq!(hint(&mut screen, "Instant or Online"), format!("{begin}\nInstant or Online  ·  Listed: 3 Days Ago  ·  Ex/Div Orbs"));
+}
+
+/// The widest words there can be in the line above the listings.
+#[test]
+fn everything_above_the_listings_has_its_place() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    screen.quote();
+    screen.click("Instant");
+    screen.click("Instant or Online");
+    screen.quote();
+    let mut state = screen.state();
+    let entry = &mut state.entries[0];
+    entry.result.as_mut().unwrap().total = Some(trade::MOST_COUNTED);
+    entry.priced_at = Some(unix_now() - 700);
+    drop(state);
+    screen.wait();
+    let place = |text: &str| screen.texts.iter().find(|(known, _)| known == text).unwrap_or_else(|| panic!("{text}")).1;
+    let line = ["Matched: 10000+", "Instant or Online", "Search again", "Trade"].map(place);
+    assert!(line.windows(2).all(|pair| pair[0].right() + 8.0 <= pair[1].left()), "{line:?}");
+}
+
 #[test]
 fn a_listing_shows_its_item_and_what_is_special_about_it() {
     let mut screen = Screen::with_stones(Settings { account: "Me#1234".into(), ..Settings::default() });
@@ -433,6 +547,21 @@ fn a_listing_shows_its_item_and_what_is_special_about_it() {
         assert!(screen.sees(text), "{text}: {:?}", screen.texts);
     }
     assert!(screen.texts.iter().any(|(text, _)| text.starts_with("20% increased Light Radius")));
+    assert!(screen.sees("The trade site marks it as in demand: many players want it"), "{:?}", screen.texts);
+}
+
+#[test]
+fn what_stands_beside_a_price_is_told_in_words() {
+    let mut screen = Screen::with_boots();
+    screen.search();
+    let of_ann = |amount: f64| Listing { indexed: Some(unix_now() - 7200), ..listing("Ann#1", amount, "divine") };
+    screen.answer(vec![of_ann(5.0), of_ann(5.0), of_ann(6.0), listing("Bob#2", 7.0, "divine")]);
+    assert!(screen.sees("× 3") && !screen.sees("6 divine"), "{:?}", screen.texts);
+    let hint = "The seller has at least 3 like it, and asks this for one of them";
+    screen.hover(screen.find("5 divine"));
+    assert!(screen.sees(hint), "{:?}", screen.texts);
+    screen.hover(screen.find("7 divine"));
+    assert!(!screen.sees(hint) && !screen.texts.iter().any(|(text, _)| text.contains("as in demand")));
 }
 
 #[test]
@@ -452,6 +581,21 @@ fn nothing_similar_is_said_in_so_many_words() {
     screen.search();
     screen.answer(Vec::new());
     assert!(screen.sees("Matched: 0") && screen.texts.iter().any(|(text, _)| text.starts_with("Nobody sells anything")));
+    // Somebody who sells it in person may be left out only by the terms.
+    assert!(screen.sees("Or click “Instant” and change the terms"), "{:?}", screen.texts);
+    screen.click("Instant");
+    screen.click("Instant or Online");
+    screen.answer(Vec::new());
+    // It is one button and not two.
+    assert!(screen.sees("Or click “Instant or Online” and change the terms"), "{:?}", screen.texts);
+    screen.click("Instant or Online");
+    screen.click("Offline & Online");
+    screen.answer(Vec::new());
+    assert!(!screen.texts.iter().any(|(text, _)| text.contains("change the terms")));
+    screen.click("Offline");
+    screen.click("Chaos Orb");
+    screen.answer(Vec::new());
+    assert!(screen.sees("Or click “Offline” and change the terms"), "{:?}", screen.texts);
 }
 
 #[test]
@@ -468,6 +612,49 @@ fn a_failed_search_is_repeated_or_opened_in_the_browser() {
     screen.click("Retry");
     assert!(screen.state().entries[0].is_queued());
     assert_eq!(screen.chosen(), chosen);
+}
+
+/// The older prices are still worth more than none, as they are in the list.
+#[test]
+fn a_failed_refresh_keeps_the_listings() {
+    let mut screen = Screen::with_boots();
+    let fail = |screen: &mut Screen, why: &str| {
+        screen.state().entries[0].status = Status::Failed(why.into());
+        screen.wait();
+    };
+    screen.search();
+    screen.quote();
+    screen.state().entries[0].priced_at = Some(unix_now() - 700);
+    screen.wait();
+    screen.click("Search again");
+    fail(&mut screen, "no connection");
+    for text in ["Trade site request failed", "Retry", "Browser", "Price", "6 chaos (60 ex)"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    // However long the reason is and however low the window, nothing lies over anything else.
+    for (height, why) in [900.0, 600.0, 540.0, 420.0, 333.0].into_iter().flat_map(|height| [(height, 1), (height, 8)]) {
+        screen.size.y = height;
+        fail(&mut screen, &"trade has refused this search ".repeat(why));
+        let place = |start: &str| screen.texts.iter().find(|(text, _)| text.starts_with(start)).map(|(_, place)| *place);
+        let error = place("Error:").unwrap();
+        let below = [place("Price"), place("wiki")].into_iter().flatten().map(|place| place.top()).fold(height - 30.0, f32::min);
+        assert!(error.bottom() < below, "{height}, {why}: {error:?} and {below}");
+        assert!(place("Retry").unwrap().bottom() < below, "{height}, {why}");
+        assert!(why > 1 || height < 600.0 || screen.sees("6 chaos (60 ex)"), "{height}");
+    }
+    screen.size.y = 900.0;
+    screen.wait();
+    // Other settings are no other choice.
+    let settings = Settings { listed_within: ListedWithin::Month1, ..screen.state().settings.clone() };
+    screen.state().apply_settings(settings);
+    screen.click("Retry");
+    fail(&mut screen, "no connection");
+    assert!(screen.sees("Retry") && screen.sees("6 chaos (60 ex)"), "{:?}", screen.texts);
+    // What was found for something else is no answer to this.
+    screen.click(SPEED);
+    screen.search();
+    fail(&mut screen, "no connection");
+    assert!(screen.sees("Retry") && !screen.sees("6 chaos (60 ex)"));
 }
 
 #[test]
@@ -503,6 +690,24 @@ fn the_next_one_of_the_class_has_the_same_rows_chosen() {
     // A ring has nothing to do with it.
     screen.press_on(&OTHER_BOOTS.replace("Item Class: Boots", "Item Class: Rings"));
     assert!(!keys(&screen.search()).contains(&"pseudo.pseudo_total_dexterity"));
+}
+
+/// The last choice is that of the other pair.
+#[test]
+fn asking_once_more_is_no_new_choice_for_the_class() {
+    let mut screen = Screen::with_boots();
+    screen.click(SPEED);
+    screen.search();
+    screen.quote();
+    screen.press_on(OTHER_BOOTS);
+    screen.click("35% increased Movement Speed");
+    screen.search();
+    let habits = screen.state().settings.choices.clone();
+    screen.state().entries[1].priced_at = Some(unix_now() - 700);
+    screen.press_on(BOOTS);
+    screen.click("Search again");
+    assert!(screen.state().entries.iter().any(|entry| entry.custom.is_some() && entry.is_queued()));
+    assert_eq!(screen.state().settings.choices, habits);
 }
 
 /// The page works on a copy of the settings, and the choice was made in the meantime or before.
@@ -572,6 +777,15 @@ fn a_panel_hidden_while_somebody_types_gives_the_keyboard_back() {
     screen.has_keyboard = Some(false);
     screen.wait();
     assert_eq!((screen.limit(LIFE, MIN).as_str(), screen.asked()), ("110", Vec::new()));
+}
+
+/// Whoever types sees what they change.
+#[test]
+fn the_fields_of_a_low_window_come_into_sight() {
+    let mut screen = Screen::with_boots();
+    screen.size.y = 340.0;
+    screen.wait();
+    assert!(screen.stops(Key::Tab, Modifiers::NONE) > 15);
 }
 
 #[test]
@@ -728,7 +942,7 @@ const BELT: &str = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n
 fn a_unique_item_is_searched_for_by_its_name() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.press_on(BELT);
-    let place = screen.find("Mageblood");
+    let place = screen.find("Mageblood  ·  Utility Belt");
     for text in ["Not Corrupted", "2 of 5, stats", "Legacy of Topaz", "variant x 2", "Legacy of Gold", "Has 2 Charm Slots"] {
         assert!(screen.sees(text), "{text}: {:?}", screen.texts);
     }
@@ -754,9 +968,31 @@ fn a_unique_item_is_searched_for_by_its_name() {
     screen.click("Legacy of Gold");
     screen.search();
     screen.answer(Vec::new());
-    assert!(screen.sees("Nobody sells one like it right now"));
+    assert!(screen.sees("Nobody sells one like it on these terms"), "{:?}", screen.texts);
+    assert!(screen.sees("Click “Instant” to change them"));
+    screen.click("Instant");
+    screen.click("Offline & Online");
+    screen.answer(Vec::new());
+    assert!(screen.sees("Nobody sells one like it right now"), "{:?}", screen.texts);
     // The panel remembers nothing of that for other belts.
     assert!(screen.state().settings.choices.is_empty());
+}
+
+/// Only this type is searched for, and most unique items have more than one.
+#[test]
+fn a_unique_item_tells_its_type() {
+    let is_cut = |class: &str, name: &str, base: &str| {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.press_on(&format!("Item Class: {class}\nRarity: Unique\n{name}\n{base}\n--------\nItem Level: 81\n"));
+        let place = |text: &str| screen.texts.iter().find(|(known, _)| known == text).unwrap_or_else(|| panic!("{:?}", screen.texts)).1;
+        let (line, label) = (place(&format!("{name}  ·  {base}")), place("Not Corrupted"));
+        assert!(line.right() < label.left(), "{line:?} {label:?}");
+        // What has no room is in the hint.
+        screen.hover(line.left_center());
+        screen.sees(&format!("{name}\n{base}"))
+    };
+    assert!(!is_cut("Body Armours", "Tabula Rasa", "Runeforged Garment"));
+    assert!(is_cut("Helmets", "Mask of the Stitched Demon", "Runemastered Feathered Tiara"));
 }
 
 /// Without a name it is compared with others that may be something else, and the player has to know that.

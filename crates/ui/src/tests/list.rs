@@ -88,6 +88,33 @@ fn the_list_is_sorted_when_the_player_asks_for_it() {
     assert_eq!(rows(&screen), ["New Stone", "Second Stone", "Third Stone", "First Stone", "Bad Stone"]);
 }
 
+/// The price of all of them alone would read as that of one, and nothing would tell two stacks from each other.
+#[test]
+fn a_compact_row_tells_how_many_there_are() {
+    let mut screen = Screen::new(Settings { compact: true, ..Settings::default() });
+    screen.state().rates = Some(Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]));
+    let mut width = None;
+    for name in ["Regal Orb", "Perfect Orb of Transmutation", "Raven's Reflection"] {
+        let text = format!("Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 340/5000\n");
+        assert!(screen.state().add(&text), "{name}");
+        let mut state = screen.state();
+        let (settings, item) = (state.settings.clone(), state.entries[0].item.clone());
+        let (result, conditions) = match item.good() {
+            Some(_) => pricing::testing::exchanged(&item, 40.0, 480.0, &settings),
+            None => priced(&item, Some(12.0), &settings),
+        };
+        state.entries[0].set_result(result, conditions, &settings);
+        state.entries[0].status = Status::Done;
+        drop(state);
+        screen.wait();
+        let (_, place) = screen.texts.iter().find(|(text, _)| text == "340 × 12 ex").unwrap_or_else(|| panic!("{:?}", screen.texts));
+        let all = screen.state().entries[0].result.as_ref().unwrap().estimate.price.as_ref().unwrap().text();
+        assert!(place.right() < screen.find(&all).x - 30.0, "{name}: {place}");
+        assert_eq!(place.width(), *width.get_or_insert(place.width()), "{name}: it is whole beside a long name too");
+        screen.state().clear();
+    }
+}
+
 #[test]
 fn a_row_tells_why_there_is_no_price() {
     let mut screen = Screen::with_stones(Settings::default());

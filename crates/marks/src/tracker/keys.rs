@@ -2,8 +2,10 @@
 
 use super::{Marks, Pressed, Stash};
 use crate::board::Place;
-use crate::layout::{Cell, Container, Tab, Target};
+use crate::layout::{Area, Cell, Container, Layout, Tab, Tabs, Target};
+use crate::Known;
 use item::Class;
+use settings::StashTab;
 use std::time::Instant;
 
 impl Marks {
@@ -26,11 +28,13 @@ impl Marks {
         } else if pressed.inventory {
             self.shut = self.shut.map(|shut| !shut);
             self.close_stash();
+            let unsure = self.unsure;
             if self.open {
                 self.open = false;
             } else {
                 self.prove_open();
             }
+            self.unsure = unsure; // what a click has opened unnoticed is closed by this key
         } else if pressed.walk {
             self.leave_stash();
         } else if pressed.arrow {
@@ -51,12 +55,13 @@ impl Marks {
             }
             Target::Search => self.typing = self.may_search(),
             // While it is closed, this is a step in the world.
-            Target::Cross if self.open => self.close_inventory(),
+            Target::Cross if self.open => return self.close_inventory(),
             Target::Cross => {}
             Target::Tabs => self.change_tab(),
             Target::World => self.leave_stash(),
             Target::Nothing => {}
         }
+        (self.clicked, self.unsure) = (true, true);
     }
 
     /// The hotkey copies something now. What it is comes a moment later.
@@ -77,9 +82,9 @@ impl Marks {
         }
     }
 
-    /// It uses a stack of currency. While the inventory is closed, it is only a usual button for a skill.
+    /// It uses a stack of currency. While the inventory is certainly closed, it is only a usual button for a skill.
     pub fn on_right_click(&mut self, target: Target, now: Instant) {
-        if let (Target::Cell(Container::Inventory, cell), true) = (target, self.open) {
+        if let (Target::Cell(Container::Inventory, cell), true) = (target, self.open || self.unsure && !self.in_map) {
             self.board.marks.retain(|m| (m.place, m.cell) != (Place::Inventory, cell) || m.item.class != Class::Good);
         }
         self.on_shop_click(target, now);
@@ -122,7 +127,7 @@ impl Marks {
 
     /// The stash does not stay open without it.
     fn close_inventory(&mut self) {
-        self.open = false;
+        (self.open, self.unsure) = (false, false);
         self.shut = self.shut.map(|_| true);
         self.close_stash();
     }
@@ -132,11 +137,13 @@ impl Marks {
         self.doubtful.clear();
         self.trail.clear();
         (self.stash, self.dialog, self.shelf.asked) = (Stash::Closed, None, None);
+        self.clicked = false;
     }
 
     /// The game closes the stash when the character walks away, and the inventory with it.
     fn leave_stash(&mut self) {
         self.doubtful.clear();
+        (self.clicked, self.unsure) = (false, self.open);
         if self.stash != Stash::Closed {
             self.close_inventory();
         }
@@ -157,14 +164,58 @@ impl Marks {
     /// A click in a cell of the stash that may show this tab, or another one, or be closed.
     pub fn on_unknown_click(&mut self, tab: Tab, cell: Cell, ctrl: bool) {
         match self.stash {
-            Stash::Page(_) | Stash::Goods => {}
+            Stash::Page(_) => {}
+            // A normal tab may hold waystones beside the stacks.
+            Stash::Goods if !self.may_hold_waystone(tab, cell) => {}
+            // There is no stash in a map, so this is a step or a skill.
+            Stash::Closed if self.in_map => {}
             // This may be a step in the world.
-            // A held key clicks many times in the same cell, and once is enough to know.
-            Stash::Closed if !ctrl && self.doubtful.contains(&(tab, cell)) => {}
-            Stash::Closed if !ctrl => self.doubtful.push((tab, cell)),
+            Stash::Closed if !ctrl => {
+                // A held key clicks many times in the same cell, and once is enough to know.
+                self.doubtful.retain(|(t, c, _)| (*t, *c) != (tab, cell));
+                self.doubtful.push((tab, cell, self.clicked));
+            }
             // Nobody knows in which tab this was, and no price is better than a wrong one.
             _ => self.board.remove_from_tab(tab, cell),
         }
+    }
+
+    /// The stash turns out to be open. So the clicks since it was opened were no steps, and they have changed or taken what
+    /// lay there.
+    pub(super) fn settle_doubts(&mut self) {
+        for (tab, cell, _) in self.doubtful.extract_if(.., |(.., is_later)| *is_later) {
+            self.board.remove_from_tab(tab, cell);
+        }
+    }
+
+    /// The key that clicks while it is held has clicked here, after everything else was told about this click. The player
+    /// holds it only over items, so this was no step: what seems to be closed was opened unnoticed.
+    pub fn on_held_click(&mut self, game: Area, tabs: &Tabs, (x, y): (i32, i32)) {
+        for tab in tabs.all().chain([self.tab]) {
+            match Layout::of(game, tab).target(x, y) {
+                Target::Cell(Container::Inventory, cell) if !self.open => self.board.remove(Place::Inventory, cell),
+                Target::Cell(Container::Stash, cell) if self.stash == Stash::Closed => self.on_unknown_click(tab, cell, true),
+                _ => {}
+            }
+        }
+    }
+
+    /// A click with Ctrl in the stash sends what lies there to the inventory, where it may join a stack that has a price.
+    pub fn on_sent_to_inventory(&mut self, game: Area, point: (i32, i32)) {
+        let is_step = self.in_map && self.stash == Stash::Closed;
+        if is_step || !Layout::of(game, Tab::GOODS).is_in_tab(point.0, point.1) {
+            return;
+        }
+        if let (Some(page), Target::Cell(Container::Stash, cell)) = (self.stash.page(), Layout::of(game, self.tab).target(point.0, point.1))
+        {
+            // A waystone or a tablet joins nothing, and their special tab holds nothing else.
+            if self.tab.kind == StashTab::Waystones || self.board.has(Place::Page(page), cell) || self.shelf.has(page, cell) {
+                return;
+            }
+        }
+        let good = self.stack_under(game, point);
+        let is_same = |item: &Known| item.class == Class::Good && (good.is_none() || item.good == good);
+        self.board.marks.retain(|m| m.place != Place::Inventory || !is_same(&m.item));
     }
 
     /// A left click takes the item, and one with Ctrl sends it to the stash.
@@ -194,7 +245,10 @@ impl Marks {
                 self.forget_taken();
                 self.taken = Some((cell, now));
             }
-        } else if self.open {
+        } else if self.open || self.unsure {
+            // The prices are hidden. Or the inventory seems to be closed, and then this is a step, or the stash or a
+            // merchant has opened it unnoticed, and the item is changed or taken: no price is better than a wrong one.
+            // They open only with a click, so the first one after a closing was on no item.
             self.board.remove(Place::Inventory, cell);
         }
     }

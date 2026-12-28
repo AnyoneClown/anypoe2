@@ -65,9 +65,11 @@ impl Clicks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Container, Layout, Tab};
+    use crate::layout::{Area, Container, Layout, Tab, Tabs};
     use crate::sweep::Cells;
-    use crate::testing::FULL_HD;
+    use crate::testing::{waystone, FULL_HD};
+    use crate::{Item, Known, Marks};
+    use item::Class;
     use settings::StashTab;
 
     /// Windows calls about as often as this, in milliseconds.
@@ -136,10 +138,11 @@ mod tests {
             let (cells, layout) = (Cells::of(FULL_HD, [tab].into_iter()), Layout::of(FULL_HD, tab));
             for container in [Container::Inventory, Container::Stash] {
                 let Some(whole) = layout.grid(container).map(|grid| grid.whole()) else { continue };
-                assert!(cells.may_hold((whole.left + whole.width / 2, whole.top + whole.height / 2)), "{tab:?}");
-                assert!(cells.may_hold((whole.left + 1, whole.top + whole.height - 2)), "{tab:?}");
+                assert!(cells.may_click((whole.left + whole.width / 2, whole.top + whole.height / 2)), "{tab:?}");
+                assert!(cells.may_click((whole.left + 1, whole.top + whole.height - 2)), "{tab:?}");
+                assert!(cells.may_click((whole.left + 1, whole.top + 1)), "{tab:?}");
             }
-            assert!(cells.may_hold((300, 400)), "a stack in a special tab, whichever the player has chosen: {tab:?}");
+            assert!(cells.may_click((300, 400)), "a stack in a special tab, whichever the player has chosen: {tab:?}");
             for (x, y) in [
                 (1000, 500), // the world
                 (700, 400),  // the list of the tabs, or the world while the stash is closed
@@ -149,8 +152,50 @@ mod tests {
                 (120, 1000), // life
                 (1800, 1000),
             ] {
-                assert!(!cells.may_hold((x, y)), "{x}, {y} with {tab:?}");
+                assert!(!cells.may_click((x, y)) && !cells.may_hold((x, y)), "{x}, {y} with {tab:?}");
             }
         }
+    }
+
+    #[test]
+    fn neither_a_button_of_the_waystone_tab_nor_the_name_of_a_tab_is_clicked() {
+        // Where they are on a screenshot, see the tests of the layout.
+        let game = Area { width: 2000, height: 1125, ..FULL_HD };
+        let tabs = Tabs { waystones: Tab::new(StashTab::Waystones, false), tablets: Tab::new(StashTab::Normal, true), shop: false };
+        let mut marks = Marks::default();
+        let mut put = |tab, class, point| {
+            let grid = *Layout::of(game, tab).grid(Container::Stash).unwrap();
+            let whole = grid.whole();
+            let known = Known { class, ..waystone(1) };
+            marks.answer_at(game, &tabs, (whole.left + 9, whole.top + 9), Item::Known(known));
+            let cells = marks.cells(game, &tabs);
+            assert!(cells.may_click((whole.left + 9, whole.top + 9)) && cells.may_hold(point));
+            cells.may_click(point)
+        };
+        // A button with a tier, and one of the tabs below them.
+        for point in [(456, 255), (316, 335)] {
+            assert!(!put(tabs.waystones, Class::Waystone, point), "{point:?}");
+        }
+        // The names of the tabs in a folder.
+        assert!(!put(tabs.tablets, Class::Tablet, (300, 150)));
+    }
+
+    #[test]
+    fn the_first_row_of_a_normal_tab_is_clicked_beside_priced_stacks_too() {
+        let tab = Tab::new(StashTab::Normal, false);
+        let tabs = Tabs { waystones: tab, tablets: tab, shop: true };
+        let grid = *Layout::of(FULL_HD, tab).grid(Container::Stash).unwrap();
+        let middle = |cell| {
+            let (whole, place) = (grid.whole(), grid.place(cell));
+            (whole.left + place.left + place.width / 2, whole.top + place.top + place.height / 2)
+        };
+        let good = item::good::all().iter().position(|good| good.trade == "chaos");
+        let mut marks = Marks::default();
+        marks.answer_at(FULL_HD, &tabs, middle((8, 6)), Item::Known(Known { class: Class::Good, good, ..waystone(1) }));
+        // The orb is taken into the hand, and then the key is held over the waystones.
+        marks.on_loose_click(FULL_HD, middle((8, 6)), false);
+        let cells = marks.cells(FULL_HD, &tabs);
+        assert_eq!([0, 1, 11].map(|row| cells.may_click(middle((3, row)))), [true; 3]);
+        assert!(!cells.may_click((300, 110)), "the name of a tab");
     }
 }

@@ -387,6 +387,21 @@ impl Screen {
         self.wait();
     }
 
+    /// Presses this key again and again, and tells how many stops the keyboard makes. Each of them has to be in sight.
+    #[track_caller]
+    fn stops(&mut self, key: Key, modifiers: Modifiers) -> usize {
+        let mut all = std::collections::HashSet::new();
+        for _ in 0..32 {
+            self.key(key, modifiers);
+            self.frame(Vec::new()); // the places that are told are those of the picture before
+            let id = self.context.memory(|memory| memory.focused()).expect("the keyboard has got lost");
+            let stop = self.context.read_response(id).unwrap();
+            assert!(stop.interact_rect.expand(1.0).contains_rect(stop.rect), "{} of {} is in sight", stop.interact_rect, stop.rect);
+            all.insert(id);
+        }
+        all.len()
+    }
+
     fn on_the_clipboard(&self, text: &str) {
         *self.asked.1.lock().unwrap() = Some(text.into());
     }

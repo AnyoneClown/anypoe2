@@ -70,7 +70,7 @@ pub fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
             let what = if stale.is_empty() { "items".into() } else { count(stale.iter().copied()) };
             let is_waiting = stale.is_empty() && state.entries.iter().any(|e| e.needs_choice());
             let (tone, hint) = if is_waiting {
-                (Tone::Plain, "Nothing to search for again.\nOn a rare item, choose what a similar one must have.".into())
+                (Tone::Plain, "Nothing to search for again.\nOn a rare or unique item, choose what a similar one must have.".into())
             } else if stale.iter().any(|e| e.is_outdated()) {
                 (Tone::Accent, format!("Search again for {what}.\nThe search conditions have changed since some prices were found."))
             } else if any && queued == 0 && stale.is_empty() {
@@ -147,6 +147,11 @@ impl Line {
         Self { more: vec![text.clone()], text, color, is_problem: false, with_limits: false, trouble: None }
     }
 
+    /// It must be read before anything else.
+    fn is_urgent(&self) -> bool {
+        self.trouble.is_some_and(|trouble| trouble != Trouble::LeagueOver)
+    }
+
     /// The same with what the player can do about it at the end: take back what was removed, or put away what they have read.
     pub fn show_with_link(&self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         ui.scope(|ui| {
@@ -196,11 +201,14 @@ pub fn said(state: &State) -> Option<Line> {
 pub fn problem(state: &State) -> Option<Line> {
     let connection = [state.network.problem(), state.trade_problem.as_deref()];
     let with_limits = connection.iter().any(Option::is_some);
-    let troubles = state.troubles.values().map(|text| Some(text.as_str()));
-    let all = [state.game_problem.as_deref()].into_iter().chain(troubles).chain(connection).chain([state.hotkey_problem.as_deref()]);
-    let more: Vec<String> = all.flatten().map(format::capitalized).collect();
-    let trouble = state.troubles.keys().next().copied().filter(|_| state.game_problem.is_none());
-    Some(Line { text: brief(more.first()?).into(), color: theme().warn, more, is_problem: true, with_limits, trouble })
+    let other = |text| (None, text);
+    let troubles = state.troubles.iter().map(|(trouble, text)| (Some(*trouble), Some(text.as_str())));
+    let (league, troubles): (Vec<_>, Vec<_>) = troubles.partition(|(trouble, _)| *trouble == Some(Trouble::LeagueOver));
+    let all = [other(state.game_problem.as_deref())].into_iter().chain(troubles).chain(connection.map(other)).chain(league);
+    let all = all.chain([other(state.hotkey_problem.as_deref())]);
+    let (troubles, more): (Vec<_>, Vec<_>) = all.filter_map(|(trouble, text)| Some((trouble, format::capitalized(text?)))).unzip();
+    let text = brief(more.first()?).into();
+    Some(Line { text, color: theme().warn, more, is_problem: true, with_limits, trouble: troubles[0] })
 }
 
 /// The same for a page that has something else to say as long as nothing of the player is in danger.
@@ -216,7 +224,7 @@ fn status(state: &State, queued: usize) -> Line {
     match problem(state) {
         // Without the keys there is nothing to price, and everything else can wait until there is. The prices come without
         // anybody looking, but a list that cannot be saved is lost.
-        Some(problem) if queued == 0 || state.game_problem.is_some() || problem.trouble.is_some() => problem,
+        Some(problem) if queued == 0 || state.game_problem.is_some() || problem.is_urgent() => problem,
         // This is why the prices do not come.
         Some(problem) if state.is_stuck() => Line { text: format!("{}, {}", problem.text, next_step(state)), ..problem },
         _ if queued > 0 => match waiting(state) {

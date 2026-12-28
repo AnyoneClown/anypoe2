@@ -55,6 +55,29 @@ fn before_a_look_it_tells_what_was_played() {
 }
 
 #[test]
+fn right_after_a_new_level_a_look_is_not_asked_for_yet() {
+    let mut screen = page();
+    let before = screen.texts.clone();
+    let play = |maps: usize, screen: &mut Screen| {
+        let mut state = screen.state();
+        let mut played = (*state.maps.played).clone();
+        played.levels[1].at = played.runs.get(30 - maps).map_or(unix_now(), |run| run.started - 1);
+        state.maps.played = played.into();
+        drop(state);
+        screen.wait();
+    };
+    let (later, now) = ("After a few more maps one look tells how many are left", "One look tells how many are left to level 96");
+    for maps in [0, 1, 4] {
+        play(maps, &mut screen);
+        assert!(screen.sees(later) && !screen.sees(now), "{maps}: {:?}", screen.texts);
+    }
+    play(5, &mut screen);
+    assert!(screen.sees(now) && !screen.sees(later), "{:?}", screen.texts);
+    play(10, &mut screen);
+    assert!(screen.moved(&before).is_empty());
+}
+
+#[test]
 fn one_look_tells_how_many_maps_are_left() {
     let mut screen = page();
     let before = screen.texts.clone();
@@ -149,6 +172,39 @@ fn a_level_nobody_knows_has_no_numbers() {
     let mut screen = Screen::new(Settings::default());
     screen.click("XP");
     assert!(screen.sees("Which level?") && !screen.sees("What every level took"));
+}
+
+#[test]
+fn after_an_early_look_it_says_when_another_one_is_enough() {
+    let mut screen = page();
+    // Two of the ten maps were played before it.
+    screen.state().maps.look(unix_now() - 8 * 300 - 10, share(0.08));
+    screen.wait();
+    assert!(screen.sees("One look tells how many are left to level 96"), "{:?}", screen.texts);
+    screen.state().maps.look(unix_now(), share(0.4));
+    screen.wait();
+    assert!(screen.sees("≈ 15 maps") && !screen.sees("One look tells how many are left to level 96"));
+}
+
+#[test]
+fn a_new_level_is_promised_only_when_the_log_can_tell_it() {
+    let mut screen = Screen::new(Settings::default());
+    screen.click("XP");
+    let (both, one) = ("The next new level tells it, or one look at the experience", "One look at the experience tells it");
+    assert!(screen.sees(one) && !screen.sees(both) && screen.sees("The levels come from the log of the game"));
+    let known = |log: Log, is_english: bool, screen: &mut Screen| {
+        let mut state = screen.state();
+        state.maps.log = log;
+        state.maps.played = Played { tells_deaths: is_english, ..Played::default() }.into();
+        drop(state);
+        screen.wait();
+    };
+    known(Log::Read, true, &mut screen);
+    assert!(screen.sees(both) && !screen.sees(one));
+    known(Log::Read, false, &mut screen);
+    assert!(screen.sees(one) && !screen.sees(both));
+    known(Log::Failed("access denied".into()), true, &mut screen);
+    assert!(screen.sees(one) && screen.sees("The log of the game cannot be read: access denied"), "{:?}", screen.texts);
 }
 
 #[test]

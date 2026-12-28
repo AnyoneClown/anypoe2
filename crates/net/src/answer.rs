@@ -1,5 +1,6 @@
 //! What an answer, or the lack of one, means.
 
+use super::routes::Server;
 use serde_json::Value;
 use std::time::Instant;
 
@@ -29,20 +30,23 @@ pub fn receive(mut response: Response) -> Result<String, ureq::Error> {
     response.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string()
 }
 
-/// What an answer means.
-pub fn judge(status: u16, body: String) -> Result<String, TradeError> {
+/// What an answer of this server means.
+pub fn judge(server: Server, status: u16, body: String) -> Result<String, TradeError> {
     if (200..300).contains(&status) {
         Ok(body)
     } else {
-        Err(error_of(status, &body))
+        Err(error_of(server, status, &body))
     }
 }
 
-fn error_of(status: u16, body: &str) -> TradeError {
+fn error_of(server: Server, status: u16, body: &str) -> TradeError {
     let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let detail = json["error"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default();
-    let message = format!("trade answered {status}{detail}");
+    let name = if server == Server::Trade { "trade" } else { "the history of the exchange" };
+    let message = format!("{name} answered {status}{detail}");
     match status {
+        // The trade site may be all right then, so to open it would explain nothing.
+        401 | 403 if server == Server::Other => TradeError::Refused(message),
         401 | 403 => TradeError::Refused(format!("{message}. Open the trade site in a browser to see why")),
         408 | 425 | 429 | 500.. => TradeError::Temporary(message),
         _ => TradeError::Rejected(message),
@@ -104,11 +108,11 @@ mod tests {
 
     #[test]
     fn errors_are_told_apart() {
-        assert!(matches!(error_of(503, "<html>"), TradeError::Temporary(_)));
-        assert!(matches!(error_of(429, ""), TradeError::Temporary(_)));
-        assert!(matches!(error_of(403, "<html>"), TradeError::Refused(_)));
+        assert!(matches!(error_of(Server::Trade, 503, "<html>"), TradeError::Temporary(_)));
+        assert!(matches!(error_of(Server::Trade, 429, ""), TradeError::Temporary(_)));
+        assert!(matches!(error_of(Server::Trade, 403, "<html>"), TradeError::Refused(_)));
         assert_eq!(
-            error_of(400, r#"{"error":{"code":2,"message":"Invalid query"}}"#),
+            error_of(Server::Trade, 400, r#"{"error":{"code":2,"message":"Invalid query"}}"#),
             TradeError::Rejected("trade answered 400: Invalid query".into())
         );
     }

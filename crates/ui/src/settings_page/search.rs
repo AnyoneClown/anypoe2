@@ -3,9 +3,9 @@
 use super::controls::{field, percent, section, switch, text_field};
 use super::SettingsPage;
 use crate::theme::{regular, theme};
-use crate::widgets::{choice, link, note, slider};
+use crate::widgets::{choice, follow_keyboard, link, note, slider};
 use crate::Action;
-use app::State;
+use app::{is_private_league, State};
 use eframe::egui::style::ScrollAnimation;
 use eframe::egui::{self, vec2, Align2, Key, Response, Sense, Ui};
 use item::table;
@@ -26,10 +26,10 @@ impl SettingsPage {
             _ => &d.league,
         };
         let shown = shown.to_string();
-        egui::ComboBox::from_id_salt("league").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+        let list = egui::ComboBox::from_id_salt("league").width(260.0).selected_text(shown).show_ui(ui, |ui| {
             for league in &state.leagues {
                 if ui.selectable_label(!self.private_league && d.league == *league, league).clicked() {
-                    d.league = league.clone();
+                    (d.league, d.league_is_stand_in) = (league.clone(), false);
                     self.private_league = false;
                 }
             }
@@ -38,8 +38,13 @@ impl SettingsPage {
             }
             if ui.selectable_label(self.private_league, PRIVATE).clicked() {
                 self.private_league = true;
+                // The name of a public one would only be in the way, and hide the example.
+                if !is_private_league(&d.league) {
+                    d.league.clear();
+                }
             }
         });
+        follow_keyboard(&list.response);
         let mut fields = Vec::new();
         if self.private_league {
             fields.push(text_field(ui, &mut d.league, "Friends (PL12345)"));
@@ -66,16 +71,16 @@ impl SettingsPage {
             &mut d.widen_search,
         );
         let hint = if d.widen_search {
-            "How much of every value they must have. If this is not enough, 15% and then 30% less. A tablet may first lack the modifiers that only add to its price. The limits on a rare item begin here too."
+            "If too few have this much, 15% and then 30% less is enough. A tablet may first lack the modifiers that only add to its price. The limits on a rare or unique item begin here too."
         } else {
-            "The limits on a rare item begin here."
+            "The limits on a rare or unique item begin here."
         };
-        field(ui, "How weak they may be", hint);
+        field(ui, "How much of every value they need", hint);
         slider(ui, &mut d.similarity, SIMILARITY, 5, percent);
         switch(
             ui,
             "Compare corrupted only with corrupted",
-            "And clean items only with clean ones. On a rare item you choose it in its popup",
+            "And clean items only with clean ones. On a rare or unique item you choose it in its popup",
             &mut d.match_corrupted,
         );
         switch(ui, "Compare 8 modifiers only with 8 modifiers", "For waystones", &mut d.match_eight_mods);

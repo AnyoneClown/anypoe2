@@ -444,3 +444,31 @@ fn a_chosen_search_is_answered_only_by_the_same_one() {
     assert!(one.is_chosen() && spec(Limits::new()).is_chosen(), "also without anything in particular");
     assert!(one.matches(&listing("Ann", 1.0, "exalted")), "trade has found it, so it has what was asked for");
 }
+
+/// The player has chosen every condition themselves, and sees twenty sellers whatever the settings say about the price.
+#[test]
+fn only_the_settings_that_a_chosen_search_follows_change_its_conditions() {
+    let usual = Settings::default();
+    let names =
+        parts(ITEMS).into_iter().map(|(name, _)| gear_item(name)).chain(parts(UNIQUES).into_iter().map(|(name, _)| item_of(UNIQUES, name)));
+    for item in names {
+        let gear = item.gear().unwrap();
+        // Whether another setting makes a price found with these terms old.
+        let changed = |terms: Terms, change: fn(&mut Settings)| {
+            let chosen = Choice { terms, ..Choice::usual(gear, &usual) }.limits(gear);
+            let mut settings = usual.clone();
+            change(&mut settings);
+            Conditions::new(&item, Some(&chosen), &settings) != Conditions::new(&item, Some(&chosen), &usual)
+        };
+        let (none, status) = (Terms::default(), |s: &mut Settings| s.listing_status = ListingStatus::Any);
+        let listed = |s: &mut Settings| s.listed_within = ListedWithin::Hour1;
+        assert!(!changed(none, |s| s.sample = 9), "{}", item.name);
+        assert!(!changed(none, |s| s.similarity = 70) && !changed(none, |s| s.widen_search = false), "{}", item.name);
+        assert!(!changed(none, |s| (s.match_corrupted, s.match_eight_mods) = (!s.match_corrupted, !s.match_eight_mods)), "{}", item.name);
+        assert!(changed(none, status) && changed(none, listed), "{}", item.name);
+        // What was chosen for this search alone comes before the settings.
+        let own = Terms { status: Some("securable"), listed: Some("any"), currency: None };
+        assert!(!changed(own, status) && !changed(own, listed), "{}", item.name);
+        assert!(changed(Terms { listed: None, ..own }, listed) && changed(Terms { status: None, ..own }, status), "{}", item.name);
+    }
+}

@@ -16,19 +16,36 @@ const FOLDER: &str = r"My Games\Path of Exile 2";
 /// How the name of the file ends. What comes before it is different in the version of Kakao.
 const ENDING: &str = "_Config.ini";
 
-/// In the numbers Windows uses for them. 0 is no key at all.
+/// How the game writes that a key counts only together with Ctrl.
+const CTRL: &str = "2";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Binding {
+    /// In the numbers Windows uses for them. 0 is no key at all.
+    pub key: u16,
+    /// Without Ctrl it does something else in the game, or nothing.
+    pub with_ctrl: bool,
+}
+
+impl Binding {
+    pub fn plain(key: u16) -> Self {
+        Self { key, with_ctrl: false }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Bindings {
-    pub inventory: u16,
+    pub inventory: Binding,
     /// It closes all panels.
-    pub close: u16,
-    pub walk: [u16; Self::WALK],
+    pub close: Binding,
+    pub walk: [Binding; Self::WALK],
 }
 
 impl Default for Bindings {
     /// Those of a player who has changed nothing.
     fn default() -> Self {
-        Self { inventory: b'I' as u16, close: VK_SPACE, walk: [b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, VK_SPACE] }
+        let walk = [b'W' as u16, b'A' as u16, b'S' as u16, b'D' as u16, VK_SPACE];
+        Self { inventory: Binding::plain(b'I' as u16), close: Binding::plain(VK_SPACE), walk: walk.map(Binding::plain) }
     }
 }
 
@@ -42,10 +59,11 @@ impl Bindings {
         // Whoever walks with the mouse has keys of their own.
         let section = if lines().any(|line| line == "use_wasd_to_move=false") { "[ACTION_KEYS]" } else { "[WASD_ACTION_KEYS]" };
         let own = || lines().skip_while(|line| *line != section).skip(1).take_while(|line| !line.starts_with('['));
-        let key = |name: &str, usual: u16| {
-            let value = own().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
-            // The number of a modifier may follow it.
-            value.and_then(|value| value.split_whitespace().next()?.parse().ok()).unwrap_or(usual)
+        let key = |name: &str, usual: Binding| {
+            let mut value = own().find_map(|line| line.strip_prefix(name)?.strip_prefix('=')).unwrap_or_default().split_whitespace();
+            let Some(key) = value.next().and_then(|key| key.parse().ok()) else { return usual };
+            // The number of a modifier may follow it. Only that of Ctrl is known, and any other one is passed over.
+            Binding { key, with_ctrl: value.eq([CTRL]) }
         };
         let usual = Self::default();
         let [up, left, down, right, roll] = usual.walk;
@@ -60,6 +78,12 @@ impl Bindings {
                 key("use_dodge_roll", roll),
             ],
         }
+    }
+
+    /// The keys that close the inventory or the stash, or lead away from it, while Ctrl is held or not.
+    pub fn closing(&self, ctrl: bool) -> impl Iterator<Item = u16> {
+        let all = [self.inventory, self.close].into_iter().chain(self.walk);
+        all.filter(move |own| ctrl || !own.with_ctrl).map(|own| own.key)
     }
 }
 
@@ -122,11 +146,31 @@ mod tests {
 
     #[test]
     fn the_keys_are_those_of_the_way_the_player_walks() {
-        let walk = [0, 0, 0, 0, VK_SPACE];
-        assert_eq!(Bindings::read(FILE), Bindings { inventory: b'B' as u16, close: b'X' as u16, walk });
+        let walk = [0, 0, 0, 0, VK_SPACE].map(Binding::plain);
+        let close = Binding { key: b'X' as u16, with_ctrl: true };
+        assert_eq!(Bindings::read(FILE), Bindings { inventory: Binding::plain(b'B' as u16), close, walk });
         let usual = Bindings::default();
-        let walk = [b'E' as u16, usual.walk[1], usual.walk[2], usual.walk[3], VK_SPACE];
-        assert_eq!(Bindings::read(&FILE.replace("=false", "=true")), Bindings { close: 0, walk, ..usual });
+        let mut walk = usual.walk;
+        walk[0] = Binding::plain(b'E' as u16);
+        assert_eq!(Bindings::read(&FILE.replace("=false", "=true")), Bindings { close: Binding::plain(0), walk, ..usual });
+    }
+
+    #[test]
+    fn a_key_is_combined_with_ctrl_only_if_the_file_says_so() {
+        let read = |value: &str| Bindings::read(&format!("[WASD_ACTION_KEYS]\r\nopen_inventory_panel={value}\r\n")).inventory;
+        assert_eq!(read("66 2"), Binding { key: b'B' as u16, with_ctrl: true });
+        // Nobody knows what the other numbers mean.
+        for value in ["66", "66 0", "66 1", "66 3", "66 4", "66 2 4", "66 x"] {
+            assert_eq!(read(value), Binding::plain(b'B' as u16), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_key_combined_with_ctrl_closes_nothing_without_it() {
+        let bindings = Bindings::read(FILE);
+        let closing = |ctrl| bindings.closing(ctrl).filter(|key| *key != 0).collect::<Vec<_>>();
+        assert_eq!(closing(false), [b'B' as u16, VK_SPACE]);
+        assert_eq!(closing(true), [b'B' as u16, b'X' as u16, VK_SPACE]);
     }
 
     #[test]

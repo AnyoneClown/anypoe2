@@ -1,7 +1,7 @@
 //! What the tabs are made of: the titles of the sections, and fields and switches with their hints.
 
-use crate::theme::{semibold, theme};
-use crate::widgets::{note, stroke, toggle};
+use crate::theme::{example_ink, semibold, theme};
+use crate::widgets::{follow_keyboard, note, stroke, toggle};
 use eframe::egui::{self, vec2, Align, Layout, Margin, Response, RichText, Sense, Ui};
 
 pub(crate) fn section(ui: &mut Ui, title: &str) {
@@ -46,12 +46,13 @@ pub(crate) fn switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
 }
 
 pub(super) fn text_field(ui: &mut Ui, text: &mut String, example: &str) -> Response {
-    ui.add(
-        egui::TextEdit::singleline(text)
-            .desired_width(260.0)
-            .hint_text(RichText::new(example).color(theme().faint.gamma_multiply(0.7)))
-            .margin(Margin::symmetric(8, 6)),
-    )
+    let field = egui::TextEdit::singleline(text)
+        .desired_width(260.0)
+        .hint_text(RichText::new(example).color(example_ink(theme())))
+        .margin(Margin::symmetric(8, 6));
+    let response = ui.add(field);
+    follow_keyboard(&response);
+    response
 }
 
 pub(super) fn percent(value: i32) -> String {

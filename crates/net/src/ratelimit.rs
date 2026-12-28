@@ -93,6 +93,8 @@ impl Rule {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Usage {
     pub max: u32,
+    /// How many of them are sent before the address has to wait. The rest is kept free.
+    pub allowed: u32,
     pub period: u32,
     /// When each of the counted requests is forgotten. They are not counted here, so that the number
     /// stays right while nothing is sent.
@@ -104,9 +106,9 @@ impl Usage {
         self.ends.iter().filter(|end| **end > now).count()
     }
 
-    /// From 0 to 1.
+    /// From 0 to 1, where nothing more is sent.
     pub fn part(&self, now: Instant) -> f32 {
-        (self.used(now) as f32 / self.max.max(1) as f32).min(1.0)
+        (self.used(now) as f32 / self.allowed.max(1) as f32).min(1.0)
     }
 }
 
@@ -340,7 +342,8 @@ impl RateGate {
             let counted = self.own.iter().map(|own| own.counted.min(now)).chain(r.foreign.iter().copied());
             counted.filter(|t| *t > now - r.period).map(|t| instant(t + r.period)).collect()
         };
-        self.rules.iter().map(|r| Usage { max: r.max, period: r.period as u32, ends: ends(r) }).collect()
+        let usage = |r: &Rule| Usage { max: r.max, allowed: self.allowed(r, now) as u32, period: r.period as u32, ends: ends(r) };
+        self.rules.iter().map(usage).collect()
     }
 }
 

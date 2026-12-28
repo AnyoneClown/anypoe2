@@ -186,6 +186,19 @@ fn the_list_is_written_once_and_only_when_it_is_different() {
     assert!(written.len() == 2 && written[0].contains("First Stone") && !written[1].contains("First Stone"));
 }
 
+/// The log of the game does not tell it, so nothing brings it back.
+#[test]
+fn the_experience_is_not_lost_without_a_question_either() {
+    let mut screen = Screen::new(Settings::default()); // nothing writes it down
+    screen.state().maps.look(unix_now(), journal::Experience::new(2_958_905_000).unwrap());
+    let cross = egui::pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
+    screen.click_at(cross);
+    assert!(!screen.is_closed && screen.sees("The list cannot be saved. Close again to lose the experience you looked at"));
+    screen.wait();
+    screen.click_at(cross);
+    assert!(screen.is_closed);
+}
+
 #[test]
 fn the_sales_are_not_lost_without_a_question_either() {
     let mut screen = Screen::new(Settings::default()); // nothing writes them down

@@ -3,7 +3,7 @@
 use super::entry::{count, Entry, Status};
 use super::maps::Maps;
 use super::saved::{self, Snapshot};
-use super::shop::{Check, Found, Shop};
+use super::shop::{Check, Found, Sale, Shop};
 use super::updates::Update;
 use super::worker::News;
 use item::{self, Limits};
@@ -41,6 +41,9 @@ pub enum Trouble {
     /// Some of the saved items could not be read.
     ItemsLost,
     UpdateFailed,
+    /// The program has gone on in another league by itself. See `choose_league`. Nothing is lost with that, so the reason why
+    /// there are no prices comes before it too.
+    LeagueOver,
 }
 
 /// What has become of a text copied in the game.
@@ -80,6 +83,9 @@ pub struct State {
     pub selected: Option<u64>,
     /// Grows whenever the player picks or adds an item: only then the list may scroll to it.
     pub picks: u64,
+    /// Grows whenever the player wants a price. Whoever does that during a long pause may know that the connection is back, so
+    /// it is tried once more.
+    pub(super) asks: u64,
     /// Grows whenever the player asks for the details of the selected item, also when they are open already.
     pub details_asked: u64,
     pub popup: Option<Popup>,
@@ -118,6 +124,8 @@ pub struct State {
     removed: Vec<Entry>,
     /// The regex that was deleted last and its place, for as long as that can be undone.
     removed_regex: Option<(usize, SavedRegex)>,
+    /// The same for a sale, with how many older ones there are: new ones come before it.
+    removed_sale: Option<(usize, Sale)>,
     next_id: u64,
 }
 
@@ -134,9 +142,9 @@ impl State {
 
     /// Whether the panel opens by itself at the start. It does that only for a player who would miss something otherwise: that
     /// the program is there at all, or what went wrong. Without a league it is the first start, because that finds it and
-    /// saves it.
+    /// saves it. That the program has gone on in another league can wait until the player opens the panel.
     pub fn opens_panel(&self) -> bool {
-        self.settings.league.is_empty() || !self.troubles.is_empty()
+        self.settings.league.is_empty() || self.troubles.keys().any(|trouble| *trouble != Trouble::LeagueOver)
     }
 
     /// There always is one, unless there is nothing but rare items in the list.
@@ -151,8 +159,9 @@ impl State {
 
     /// Opens the popup of this item. `is_hidden`: there is no panel to be seen now.
     pub fn open_popup(&mut self, id: u64, is_hidden: bool) {
-        // Where there is one already, the panel is only there because of it.
-        let is_alone = self.popup.map_or(is_hidden, |popup| popup.is_alone);
+        // Where there is one already, the panel is only there because of it. But a panel that was hidden together with the last
+        // one has nothing to do with that.
+        let is_alone = is_hidden || self.popup.is_some_and(|popup| popup.is_alone);
         self.popup = Some(Popup { id, is_alone });
     }
 
@@ -226,7 +235,8 @@ impl State {
     }
 
     /// Adds an item and selects it. The same item is not added twice, but its price is refreshed
-    /// if it is no longer current. `None`: the text is nothing that can be priced.
+    /// if it is no longer current. Only what has a popup waits for a click there, whatever is known about it.
+    /// `None`: the text is nothing that can be priced.
     pub fn take(&mut self, text: &str) -> Option<Added> {
         let item = item::parse(text)?;
         let known = self.entries.iter_mut().find(|e| e.item.identity == item.identity);
@@ -234,7 +244,8 @@ impl State {
             let added = Added { id: known.id, before: if known.is_answer_seen() { Before::Answered } else { Before::Waiting } };
             (known.item, known.text) = (item, text.into()); // the price note may have changed
             known.check_conditions(&self.settings);
-            if known.needs_search() || known.is_queued() && known.can_wait {
+            let is_stale = known.needs_search() && known.item.gear().is_none();
+            if is_stale || known.is_queued() && known.can_wait {
                 known.queue(); // from now on the player waits for it
             }
             added
@@ -244,6 +255,7 @@ impl State {
             self.order.insert(0, self.next_id);
             Added { id: self.next_id, before: Before::New }
         };
+        self.asks += 1;
         // What has a popup leaves the details to the item they are about.
         if !self.has_popup(added.id) {
             self.pick(added.id);
@@ -265,10 +277,12 @@ impl State {
             entry.check_conditions(settings);
         }
         entry.queue();
+        self.asks += 1;
     }
 
     /// Queues the items whose price is old, outdated or was not found.
     pub fn reprice(&mut self) {
+        self.asks += 1;
         for entry in self.entries.iter_mut().filter(|e| e.needs_search()) {
             entry.queue_again();
         }
@@ -288,6 +302,10 @@ impl State {
             }
         }
         if self.settings.league != old.league {
+            // Whoever has chosen it knows that it is another one, and wants to stay there. `choose_league` tells the rest.
+            self.settings.league_is_stand_in = false;
+            self.settings.league_message.clear();
+            self.troubles.remove(&Trouble::LeagueOver);
             self.rates = None;
             for entry in self.entries.iter_mut().chain(&mut self.removed) {
                 entry.forget_result();
@@ -356,9 +374,13 @@ impl State {
         self.shop.entries().filter(|entry| entry.needs_search()).for_each(Entry::queue);
     }
 
-    /// The player knows that this was not a sale.
+    /// The player knows that this was not a sale. It can come back like everything else that was removed last.
     pub fn forget_sale(&mut self, id: &str, at: i64) {
-        self.shop.sales.retain(|sale| sale.offer.id != id || sale.between.1 != at);
+        let Some(place) = self.shop.sales.iter().position(|sale| sale.offer.id == id && sale.between.1 == at) else { return };
+        self.forget_removed();
+        let sale = self.shop.sales.remove(place);
+        self.removal = Notice::new(format!("Removed {}", sale.item.title()));
+        self.removed_sale = Some((self.shop.sales.len() - place, sale));
     }
 
     /// For tests and examples: a check at this moment has found these.
@@ -386,7 +408,7 @@ impl State {
         let entry = self.entries.remove(index);
         self.popup = self.popup.filter(|popup| popup.id != id);
         self.removal = Notice::new(format!("Removed {}", entry.item.title()));
-        (self.removed, self.removed_regex) = (vec![entry], None);
+        (self.removed, self.removed_regex, self.removed_sale) = (vec![entry], None, None);
         self.free_places();
     }
 
@@ -394,7 +416,7 @@ impl State {
         if self.entries.is_empty() {
             return;
         }
-        (self.removed, self.removed_regex) = (std::mem::take(&mut self.entries), None);
+        (self.removed, self.removed_regex, self.removed_sale) = (std::mem::take(&mut self.entries), None, None);
         self.popup = None;
         self.removal = Notice::new(format!("Cleared {}", count(&self.removed)));
         self.free_places();
@@ -412,9 +434,13 @@ impl State {
         self.removed_regex.take()
     }
 
-    /// Brings back what the last `remove` or `clear` took away, everything to its own place.
+    /// Brings back what the last `remove`, `clear` or `forget_sale` took away, everything to its own place.
     pub fn undo(&mut self) {
         self.removal = None;
+        if let Some((older, sale)) = self.removed_sale.take() {
+            let place = self.shop.sales.len().saturating_sub(older);
+            self.shop.sales.insert(place, sale);
+        }
         for mut entry in std::mem::take(&mut self.removed) {
             if self.entries.iter().any(|e| e.item.identity == entry.item.identity) {
                 continue; // added again in the meantime
@@ -434,7 +460,7 @@ impl State {
 
     /// Too late to undo.
     pub fn forget_removed(&mut self) {
-        (self.removal, self.removed_regex) = (None, None);
+        (self.removal, self.removed_regex, self.removed_sale) = (None, None, None);
         self.removed.clear();
         self.free_places();
     }

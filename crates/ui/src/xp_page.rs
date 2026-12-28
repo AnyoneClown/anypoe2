@@ -1,10 +1,11 @@
 //! How far the next level is, and what every level before it took. One block is one map.
 
 use super::footer::{one_line, problem, said};
+use super::maps_page::unread;
 use super::theme::{regular, semibold, theme};
 use super::widgets::{elided, key_caps, note, put, stroke, ROUND};
 use super::{format, place, Action, SIDE};
-use app::{plural, Maps, State};
+use app::{plural, Log, Maps, State};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, ScrollArea, Sense, StrokeKind, Ui,
 };
@@ -32,7 +33,8 @@ impl XpPage {
                 Frame::new().inner_margin(Margin { left: SIDE, right: SIDE, top: 10, bottom: 8 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let road = Road::of(&maps.looks, &maps.played);
-                    hero(ui, road.as_ref(), &state.settings.hotkey_add, now);
+                    let tells_levels = maps.log == Log::Read && maps.played.tells_deaths;
+                    hero(ui, road.as_ref(), tells_levels, &state.settings.hotkey_add, now);
                     let mut levels = road.map_or(Vec::new(), |road| maps.played.took(&road));
                     levels.retain(|took| took.maps > 0);
                     before(ui, &levels);
@@ -54,7 +56,7 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         Some(format!("This session {sign}{} in {took}", percent(gain.levels().abs())))
     };
     one_line(ui, Layout::left_to_right(Align::Center), |ui| {
-        if let Some(line) = said(state).or_else(|| problem(state)) {
+        if let Some(line) = said(state).or_else(|| problem(state)).or_else(|| unread(state)) {
             line.show_with_link(ui, state, actions);
         } else {
             note(ui, gained(&state.maps).unwrap_or_else(|| "The levels come from the log of the game".into()), t.dim);
@@ -62,12 +64,12 @@ fn footer(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
     })
 }
 
-/// The next level.
-fn hero(ui: &mut Ui, road: Option<&Road>, hotkey: &str, now: i64) {
+/// The next level. `tells_levels`: the log can be read, and it is one of an English game.
+fn hero(ui: &mut Ui, road: Option<&Road>, tells_levels: bool, hotkey: &str, now: i64) {
     let t = theme();
     let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), HERO_HEIGHT), Sense::hover());
     let is_last = road.and_then(|road| Experience::at(road.level)).is_some_and(|start| start.left() == 0);
-    let needs_look = !is_last && road.is_none_or(|road| road.look.is_none() || road.deaths_since > 0);
+    let needs_look = !is_last && road.is_none_or(|road| road.is_due || road.deaths_since > 0);
     let strip = card.with_min_y(card.bottom() - STRIP_HEIGHT);
     let below = CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 };
     let p = ui.painter();
@@ -111,7 +113,9 @@ fn hero(ui: &mut Ui, road: Option<&Road>, hotkey: &str, now: i64) {
     let blocks = Rect::from_min_size(pos2(inside.left(), inside.top() + 77.0), vec2(inside.width(), 24.0));
     let Some(road) = road else {
         headline("Which level?", "");
-        left(first, "The next new level tells it, or one look at the experience", t.dim);
+        let words =
+            if tells_levels { "The next new level tells it, or one look at the experience" } else { "One look at the experience tells it" };
+        left(first, words, t.dim);
         p.rect_filled(blocks, 3, t.inset);
         return;
     };
@@ -145,7 +149,8 @@ fn hero(ui: &mut Ui, road: Option<&Road>, hotkey: &str, now: i64) {
     let words = match (road.look, road.ahead) {
         _ if is_last => String::new(),
         (_, Some(_)) => format!("{played} {on} level {}, {} in maps", road.level, span(road.seconds)),
-        (None, _) => format!("One look tells how many are left to level {}", road.level + 1),
+        _ if road.is_due => format!("One look tells how many are left to level {}", road.level + 1),
+        (None, _) => "After a few more maps one look tells how many are left".into(),
         _ => "After a few more maps another look tells how many are left".into(),
     };
     left(second, &words, t.dim);

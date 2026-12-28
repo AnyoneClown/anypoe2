@@ -1,11 +1,12 @@
 //! One map: what has happened in it and when, and how it went the other times.
 
 use super::{bosses, card, day_name, deaths, died, inside, name, spot, stats, DAYS};
+use crate::format::ago;
 use crate::theme::{regular, semibold, theme};
 use crate::widgets::{elided, icon_button, pieces, put, stroke, Icon};
 use app::Maps;
 use eframe::egui::{pos2, vec2, Align2, Color32, Rect, ScrollArea, Sense, Ui};
-use journal::{clock, since, span, time, usual, Happened, Run};
+use journal::{clock, since, time, usual, Happened, Run};
 
 const LINE_HEIGHT: f32 = 26.0;
 /// Where the dots are.
@@ -69,7 +70,7 @@ fn title(ui: &mut Ui, run: &Run, running: Option<u32>, usual: Option<u32>, now: 
     let words = format!("Area level {}, {when} {} – {until}", run.level, time(run.started));
     p.text(pos2(rect.left() + 2.0, below), Align2::LEFT_CENTER, words, regular(13.0), t.dim);
     let usual = match usual {
-        _ if !run.is_map => "not an ordinary map".into(),
+        _ if !run.is_map => "not a usual map".into(),
         Some(usual) => format!("your usual {}", clock(usual)),
         None => String::new(),
     };
@@ -176,9 +177,12 @@ fn others(ui: &mut Ui, run: &Run, same: &[&Run], usual: Option<u32>, tells_death
     }
     let other = same.get(pointed?)?;
     let died = if other.deaths > 0 { format!(", {}", app::plural(other.deaths as usize, "death")) } else { String::new() };
-    let words = format!("{}, {}: {}{died}", day_name(other.started, now), time(other.started), clock(other.seconds));
-    let ago = span((now - other.ended).max(0) as u32);
-    response.clone().on_hover_text_at_pointer(format!("{words}\n{ago} ago"));
+    let day = match day_name(other.started, now).as_str() {
+        day @ ("Today" | "Yesterday") => day.to_lowercase(),
+        day => format!("on {day}"),
+    };
+    let words = format!("{} {day}, {}{died}", clock(other.seconds), time(other.started));
+    response.clone().on_hover_text_at_pointer(format!("{words}\n{}", ago(now - other.ended)));
     (response.clicked() && other.started != run.started).then_some(other.started)
 }
 

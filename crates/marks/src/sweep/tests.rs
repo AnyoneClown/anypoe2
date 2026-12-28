@@ -3,8 +3,10 @@
 use super::*;
 use crate::answers::Answer;
 use crate::copying::{Copying, Outcome};
-use crate::layout::Container;
+use crate::layout::{Container, Tabs};
 use crate::testing::{of, waystone, FULL_HD};
+use crate::{Known, Marks};
+use item::{good, Class};
 use settings::StashTab;
 
 const COLUMNS: i32 = 12;
@@ -357,6 +359,55 @@ fn nothing_is_copied_in_the_world() {
     let mut play = Play::new();
     let middle = (FULL_HD.width / 2, FULL_HD.height / 2);
     assert_eq!((play.step(170, middle), play.step(400, middle)), (Step::Wait, Step::Wait));
+}
+
+/// The cursor goes along twelve stacks in the ninth row of this tab, with this many cells in a second. Returns how many of
+/// them have their price in the end.
+fn swept(chosen: StashTab, real: StashTab, speed: f32, is_tablet_priced: bool) -> usize {
+    let tabs = Tabs { waystones: Tab::new(StashTab::Waystones, false), tablets: Tab::new(chosen, false), shop: false };
+    let omens = ["omen-of-whittling", "omen-of-chance"].map(|omen| good::all().iter().position(|good| good.trade == omen));
+    let stack = |id| Item::Known(Known { class: Class::Good, is_distinct: false, good: omens[id as usize % 2], ..waystone(id) });
+    let layout = Layout::of(FULL_HD, Tab::new(real, false));
+    let grid = layout.grid(Container::Stash).unwrap();
+    let (whole, side) = (grid.whole(), grid.whole().width as f32 / grid.size().0 as f32);
+    let at = |column: f32, row: f32| (whole.left + (column * side) as i32, whole.top + (row * side) as i32);
+    let cursor = |ms: u64| at(0.5 + ms as f32 * speed / 1000.0, 8.5);
+    let (start, mut marks) = (Instant::now(), Marks::default());
+    let time = |ms: u64| start + Duration::from_millis(ms);
+    if is_tablet_priced {
+        marks.answer_at(FULL_HD, &tabs, at(0.5, 2.5), Item::Known(Known { class: Class::Tablet, ..waystone(99) }));
+    }
+    let mut sweep = Sweep::begin(cursor(0), start);
+    sweep.skip(stack(0));
+    marks.answer_at(FULL_HD, &tabs, cursor(0), stack(0));
+    let mut pressed = None;
+    for ms in 0..(11400.0 / speed) as u64 {
+        let point = cursor(ms);
+        if let Some((_, item)) = pressed.take_if(|(at, _)| *at == ms) {
+            if let Some(point) = sweep.answer(item, point, time(ms), &marks.cells(FULL_HD, &tabs)) {
+                marks.sweep_at(FULL_HD, &tabs, point, item);
+            }
+        }
+        if ms % 10 == 0 && sweep.step(point, true, time(ms), &marks.cells(FULL_HD, &tabs)) == Step::Press {
+            pressed = Some((ms + 16, stack(((point.0 - whole.left) as f32 / side) as u64)));
+        }
+    }
+    (0..12).filter(|id| marks.stack_at(FULL_HD, at(*id as f32 + 0.5, 8.5)).is_some_and(|(_, shown)| shown == *id)).count()
+}
+
+#[test]
+fn a_row_of_a_normal_tab_is_swept_as_quickly_by_somebody_with_a_quad_tab() {
+    for speed in [4.0, 8.0] {
+        let [normal, quad] = [StashTab::Normal, StashTab::Quad].map(|chosen| swept(chosen, StashTab::Normal, speed, false));
+        assert!(quad == normal && quad > 10, "{speed} cells a second: {quad} of 12 prices instead of {normal}");
+    }
+}
+
+#[test]
+fn every_stack_of_a_quad_tab_gets_its_price_once_a_tablet_has_one() {
+    for speed in [2.0, 4.0] {
+        assert_eq!(swept(StashTab::Quad, StashTab::Quad, speed, true), 12, "{speed} cells a second");
+    }
 }
 
 #[test]

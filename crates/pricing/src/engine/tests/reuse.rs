@@ -105,3 +105,43 @@ fn one_listing_of_each_seller_does_not_answer_a_narrower_search() {
     let r = price(&mut e, good);
     assert_eq!((e.market.searches, r.estimate.comparables[0].ex), (3, 19.0));
 }
+
+/// Whoever wants the price of only three sellers does not want one that depends on what was priced before.
+#[test]
+fn a_few_known_listings_do_not_hide_that_one_of_them_is_bait() {
+    let (weak, good) = ([20, 20, 0, 0, 0], [40, 40, 0, 0, 0]);
+    let prices = [10.0, 24.0, 26.0, 26.0, 27.0, 27.0, 28.0, 28.0, 29.0, 30.0];
+    let equal = prices.iter().enumerate().flat_map(|(i, ex)| sellers(&format!("s{i}"), 1, *ex, good));
+    // The first ten of all of them have three that fit both.
+    let listings: Vec<Listing> = equal.chain(sellers("weak", 7, 20.0, weak)).collect();
+    let three = Settings { sample: 3, ..Settings::default() };
+    let price = |before: bool| {
+        let mut e = engine(listings.clone());
+        if before {
+            e.price(&stone(weak), None, &three).unwrap();
+            assert_eq!(e.market.fetches, 1);
+        }
+        let r = e.price(&stone(good), None, &three).unwrap();
+        (r.estimate.price.unwrap().amount, r.estimate.confidence)
+    };
+    assert_eq!((price(true), price(false)), ((26, Confidence::High), (26, Confidence::High)));
+}
+
+/// The same with the five sellers of whoever has not changed the setting.
+#[test]
+fn two_baits_are_recognised_whatever_was_priced_before() {
+    let (weak, good) = ([20, 20, 0, 0, 0], [40, 40, 0, 0, 0]);
+    let prices = [16.0, 16.0, 40.0, 60.0, 60.0, 61.0, 62.0, 63.0, 64.0, 65.0];
+    let equal = prices.iter().enumerate().flat_map(|(i, ex)| sellers(&format!("s{i}"), 1, *ex, good));
+    // The first ten of all of them have five that fit both.
+    let listings: Vec<Listing> = equal.chain(sellers("weak", 5, 30.0, weak)).collect();
+    let price = |before: bool| {
+        let mut e = engine(listings.clone());
+        if before {
+            e.price(&stone(weak), None, &Settings::default()).unwrap();
+        }
+        let r = e.price(&stone(good), None, &Settings::default()).unwrap();
+        (r.estimate.price.unwrap().amount, r.estimate.confidence)
+    };
+    assert_eq!((price(true), price(false)), ((60, Confidence::High), (60, Confidence::High)));
+}

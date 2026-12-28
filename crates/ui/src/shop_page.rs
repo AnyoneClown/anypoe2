@@ -4,9 +4,9 @@ use super::details::Details;
 use super::footer::{one_line, problem, said, trouble, Line};
 use super::list::badge;
 use super::theme::{rarity_color, regular, semibold, theme};
-use super::widgets::{button, elided, icon_button, note, pieces, price, put, segmented, stroke, Icon, Tone, ROUND};
+use super::widgets::{button, elided, follow_keyboard, icon_button, note, pieces, price, put, segmented, stroke, Icon, Tone, ROUND};
 use super::{format, proxies, show_details, Action, SIDE};
-use app::{plural, Check, Sale, State, Status, Verdict, Ware};
+use app::{plural, Check, Entry, Sale, State, Status, Verdict, Ware};
 use eframe::egui::style::ScrollAnimation;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, Frame, Layout, Margin, Rect, Response, RichText, ScrollArea, Sense, StrokeKind, Ui, UiBuilder,
@@ -48,14 +48,19 @@ impl ShopPage {
         (self.picked, self.scrolls) = (id, id.is_some());
     }
 
+    /// The ware whose details are open.
+    pub(super) fn picked<'a>(&self, state: &'a State) -> Option<&'a Entry> {
+        let picked = state.shop.wares.iter().map(|ware| &ware.entry).find(|entry| Some(entry.id) == self.picked);
+        picked.filter(|_| self.tab == Tab::Wares)
+    }
+
     /// Returns the place of the line with the messages.
     pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let chrome = Frame::new().fill(t.chrome).inner_margin(Margin::symmetric(SIDE, 9));
         let bottom = egui::Panel::bottom("shop").frame(chrome).show_separator_line(false);
         let line = bottom.show(ui, |ui| self.footer(ui, state, actions)).inner;
-        let picked = state.shop.wares.iter().map(|ware| &ware.entry).find(|entry| Some(entry.id) == self.picked);
-        if let Some(entry) = picked.filter(|_| self.tab == Tab::Wares) {
+        if let Some(entry) = self.picked(state) {
             show_details(ui, &mut self.details, entry, state, actions);
         }
         let scrolls = std::mem::take(&mut self.scrolls);
@@ -114,10 +119,14 @@ impl ShopPage {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let is_ready = !state.settings.account.trim().is_empty() && !matches!(state.shop.check, Check::Wanted | Check::Running);
-            let hint = "Looks at everything you sell and compares the prices with similar listings.\n\
-                        It uses only the searches the list does not need: ten items take about\n\
-                        a minute, and a hundred take about twenty minutes.";
+            let has_account = has_account(state);
+            let is_ready = has_account && !matches!(state.shop.check, Check::Wanted | Check::Running);
+            let hint = if has_account {
+                "Looks at everything you sell and compares the prices with similar listings. \
+                 It uses only the searches the list does not need: ten items take about a minute, and a hundred take about twenty minutes."
+            } else {
+                "Write your account on the Search tab of the settings first"
+            };
             if button(ui, Some(Icon::Refresh), "Check", Tone::Accent, is_ready).on_hover_text(hint).clicked() {
                 actions.push(Action::CheckShop);
             }
@@ -148,22 +157,30 @@ fn say(ui: &mut Ui, title: &str, text: &str) {
         ui.add_space((ui.available_height() * 0.5 - 60.0).max(12.0));
         ui.label(RichText::new(title).font(semibold(17.0)).color(t.text));
         ui.add_space(2.0);
-        ui.set_max_width(340.0);
-        note(ui, text, t.dim);
+        // It has its own place, because this one is as wide as the page already.
+        ui.allocate_ui_with_layout(vec2(340.0, 0.0), Layout::top_down(Align::Center), |ui| note(ui, text, t.dim));
+    });
+}
+
+fn has_account(state: &State) -> bool {
+    !state.settings.account.trim().is_empty()
+}
+
+/// Without the account there is nothing to look at.
+fn ask_for_account(ui: &mut Ui, actions: &mut Vec<Action>) {
+    say(ui, "Whose shop is it?", "Write the name of your account, like Name#1234, on the Search tab of the settings.");
+    ui.vertical_centered(|ui| {
+        ui.add_space(8.0);
+        if button(ui, Some(Icon::Settings), "Open the settings", Tone::Accent, true).clicked() {
+            actions.push(Action::EnterAccount);
+        }
     });
 }
 
 /// `picked`: the ware whose details are open.
 fn wares(ui: &mut Ui, state: &State, picked: Option<u64>, scrolls: bool, actions: &mut Vec<Action>) {
-    if state.settings.account.trim().is_empty() {
-        say(ui, "Whose shop is it?", "Write the name of your account, like Name#1234, on the first page of the settings.");
-        ui.vertical_centered(|ui| {
-            ui.add_space(8.0);
-            if button(ui, Some(Icon::Settings), "Open the settings", Tone::Accent, true).clicked() {
-                actions.push(Action::EnterAccount);
-            }
-        });
-        return;
+    if !has_account(state) {
+        return ask_for_account(ui, actions);
     }
     if state.shop.wares.is_empty() {
         return match state.shop.checked_at {
@@ -253,6 +270,9 @@ fn ware_row(ui: &mut Ui, ware: &Ware, is_picked: bool, state: &State, rates: &Ra
 fn sales(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let t = theme();
     if of_league(state).next().is_none() {
+        if !has_account(state) {
+            return ask_for_account(ui, actions);
+        }
         return say(
             ui,
             "No sales yet",
@@ -294,6 +314,7 @@ fn row(
 ) -> (Rect, Response) {
     let t = theme();
     let (full, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
+    follow_keyboard(&response);
     let rect = full.shrink2(vec2(SIDE as f32, 0.0));
     if !ui.is_rect_visible(full) {
         return (rect, response);

@@ -21,6 +21,8 @@ What trade is asked about the items in crates/item/tests/unique_items.txt when S
 {"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}},"trade_filters":{"filters":{"collapse":{"option":"true"}}}},"name":"The Last Flame","stats":[{"filters":[{"id":"sanctum.stat_1583320325","value":{"min":77}}],"type":"and"}],"status":{"option":"securable"},"type":"Incense Relic"},"sort":{"price":"asc"}}
 === Unidentified, Exact
 {"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"identified":{"option":"false"}}},"trade_filters":{"filters":{"collapse":{"option":"true"}}},"type_filters":{"filters":{"rarity":{"option":"unique"}}}},"stats":[{"filters":[],"type":"and"}],"status":{"option":"securable"},"type":"Wrapped Sandals"},"sort":{"price":"asc"}}
+=== UnidentifiedTimeless, Exact
+{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"identified":{"option":"false"}}},"trade_filters":{"filters":{"collapse":{"option":"true"}}},"type_filters":{"filters":{"rarity":{"option":"unique"}}}},"stats":[{"filters":[],"type":"and"}],"status":{"option":"securable"},"type":"Timeless Jewel"},"sort":{"price":"asc"}}
 === GermanNew, Pseudo
 {"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}},"trade_filters":{"filters":{"collapse":{"option":"true"}}},"type_filters":{"filters":{"rarity":{"option":"unique"}}}},"stats":[{"filters":[{"id":"pseudo.pseudo_total_mana","value":{"min":72}}],"type":"and"}],"status":{"option":"securable"},"type":"Ruby Ring"},"sort":{"price":"asc"}}
 === New, Pseudo

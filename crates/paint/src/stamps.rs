@@ -20,6 +20,8 @@ use trade::currency_names;
 
 /// A cell that was not needed this many times in a row is forgotten.
 const KEPT_FOR: u32 = 8;
+/// Cells below this height are those of a quad tab, unless the screen has very many pixels.
+const SMALL: i32 = 40;
 
 /// Pixels as Windows wants them: 0xAARRGGBB with the colours already multiplied by the alpha.
 #[derive(Default)]
@@ -388,6 +390,8 @@ struct Line<'a> {
     label: &'a Label,
     unit: &'a str,
     orb: Option<Arc<ColorImage>>,
+    /// How large the orb is, compared with the number.
+    orb_size: f32,
 }
 
 impl<'a> Line<'a> {
@@ -399,7 +403,7 @@ impl<'a> Line<'a> {
         let orb = pictures::picture(&label.currency);
         let name = currency_names(&label.currency).0;
         let unit = if orb.is_some() { name.split_once(' ').map_or("", |(letter, _)| letter) } else { name };
-        Self { label, unit, orb }
+        Self { label, unit, orb, orb_size: Self::ORB }
     }
 
     fn before_unit(&self, big: f32) -> f32 {
@@ -411,7 +415,7 @@ impl<'a> Line<'a> {
     }
 
     fn width(&self, big: f32) -> f32 {
-        let orb = if self.orb.is_some() { big * (Self::GAP + Self::ORB) } else { 0.0 };
+        let orb = if self.orb.is_some() { big * (Self::GAP + self.orb_size) } else { 0.0 };
         letters(Weight::Semibold, &self.label.amount, big, 0.0, 0.0).1
             + self.before_unit(big)
             + letters(Weight::Semibold, self.unit, big * Self::UNIT, 0.0, 0.0).1
@@ -423,7 +427,7 @@ impl<'a> Line<'a> {
         let (unit, end) = letters(Weight::Semibold, self.unit, big * Self::UNIT, end + self.before_unit(big), baseline);
         if let Some(orb) = &self.orb {
             // Its middle is at the middle of the digits.
-            let (side, middle) = (big * Self::ORB, baseline - big * 0.35);
+            let (side, middle) = (big * self.orb_size, baseline - big * 0.35);
             let size = side.round() as i32;
             let orb = orbs.entry((self.label.currency.clone(), size)).or_insert_with(|| scaled(orb, size));
             picture.put(orb, (end + big * Self::GAP).round() as i32, (middle - side / 2.0).round() as i32);
@@ -448,8 +452,12 @@ fn draw_cell(stamp: &Stamp, t: &Theme, orbs: &mut HashMap<(String, i32), Picture
     picture.frame([left + edge, top + edge, right - edge, bottom - edge], 1, Color32::from_black_alpha(140));
 
     // As large as fits.
-    let line = Line::of(label);
-    let big = size * 0.32;
+    let mut line = Line::of(label);
+    let mut big = size * 0.32;
+    if height < SMALL {
+        // There the number is hard to read, so it gets some of the room of the orb. It still fits on the dark strip.
+        (big, line.orb_size) = (size * 0.38, 0.8);
+    }
     let wanted = line.width(big);
     let room = (right - left - 2 * edge) as f32 - size * 0.06;
     let shrink = (room / wanted.max(1.0)).min(1.0);
@@ -500,6 +508,16 @@ mod tests {
         // To the right of the number, in the lower part of the cell.
         assert!(places.iter().all(|(x, y)| *x >= 35 && *y >= 35));
         assert!(reds("35", "unknown").is_empty());
+    }
+
+    #[test]
+    fn in_a_small_cell_the_orb_leaves_more_room_for_the_number() {
+        pictures::set_pictures(vec![red()]);
+        for (cell, wanted) in [(26, 0.25..0.33), (35, 0.25..0.33), (40, 0.36..0.4), (53, 0.36..0.4), (105, 0.36..0.4)] {
+            let picture = draw(cell, cell, &[stamp("35", "red", 0, cell)], ThemeName::Ember);
+            let side = (picture.pixels.iter().filter(|p| **p == 0xffff0000).count() as f32).sqrt() / cell as f32;
+            assert!(wanted.contains(&side), "{cell}: {side}");
+        }
     }
 
     #[test]

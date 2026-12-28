@@ -70,6 +70,12 @@ fn uniques() -> &'static [Unique] {
     })
 }
 
+/// The type that this line names, for one that no other item has: that of the timeless jewels. An unidentified one tells nothing
+/// but its type.
+pub(super) fn type_called(line: &str) -> Option<&'static str> {
+    uniques().iter().flat_map(|unique| &unique.types).copied().find(|kind| *kind == line)
+}
+
 /// The unique item with this name and this line below it.
 pub(super) fn named(language: usize, name: &str, line: &str) -> Naming {
     // The game shows some names in English whatever its language is.

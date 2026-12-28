@@ -6,15 +6,17 @@ pub(super) mod drag;
 mod place;
 
 use super::game::{area, client_rect, find_game, game_is_active};
-use super::tray;
+use super::{tray, wide};
 use app::Shared;
 use drag::dragging;
 use marks::Area;
-use place::{dpi_at, panel_width, wanted, Place};
+use place::{dpi_at, free_screen, inside, panel_width, wanted, Place};
 use settings::Settings;
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Panel width in logical pixels, the same as in Exiled Exchange 2.
@@ -29,7 +31,7 @@ static NEXT_PROC: AtomicIsize = AtomicIsize::new(0);
 static EDITING: AtomicBool = AtomicBool::new(false);
 /// While this is true, nothing makes the panel visible; see `start_hidden`.
 static KEPT_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// The program that was active before the settings were opened.
+/// What was active before the settings were opened. The panel itself, if somebody has opened it outside the game.
 static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
 /// The active window the panel was put behind; one more pass follows, see `update_z_order`.
 static BEHIND: AtomicIsize = AtomicIsize::new(0);
@@ -38,7 +40,7 @@ static LOOK: Mutex<Look> = Mutex::new(Look { scale: 100, opacity: 100, free_posi
 /// where the panel has got to.
 static PLACED: Mutex<Option<(Place, u32, Place)>> = Mutex::new(None);
 
-/// What has to be saved when Windows shuts down.
+/// For what is done outside the game, and when Windows shuts down.
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
 /// The part of the settings the window itself depends on.
@@ -55,6 +57,11 @@ fn look() -> MutexGuard<'static, Look> {
 
 fn placed() -> MutexGuard<'static, Option<(Place, u32, Place)>> {
     PLACED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `None`: there is no panel yet.
+pub(super) fn shared() -> Option<&'static Arc<Shared>> {
+    SHARED.get()
 }
 
 /// Whatever is done with it may wait for the thread it belongs to.
@@ -79,10 +86,20 @@ pub fn attach_panel(hwnd: isize, shared: &Arc<Shared>, icon: fn(u32) -> Vec<u8>)
     unsafe {
         NEXT_PROC.store(SetWindowLongPtrW(hwnd as HWND, GWLP_WNDPROC, panel_proc as *const () as isize), SeqCst);
         refresh_style();
+        // Otherwise a program that runs as administrator would not hear of another start without these rights.
+        ChangeWindowMessageFilterEx(hwnd as HWND, show_message(), MSGFLT_ALLOW, null_mut());
     }
     let settings = shared.lock().settings.clone();
     apply_settings(&settings);
+    take_place(); // it may be shown by the window library, which knows nothing of the game and of the taskbar
     tray::add_icon(hwnd as HWND, icon);
+}
+
+/// The message by which another start of the program asks this one for its panel. Every program may send it, so it tells
+/// nothing else and nothing more comes of it.
+pub(super) fn show_message() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(wide("WaystonePricerShow").as_ptr()) })
 }
 
 /// Leaves the panel hidden at the start. The window library shows it after the first picture, unless it has done that
@@ -93,8 +110,6 @@ pub fn start_hidden(show: impl FnOnce()) {
     KEPT_HIDDEN.store(true, SeqCst);
     show();
     KEPT_HIDDEN.store(false, SeqCst);
-    // Another start of the program shows the panel where it is, and until the game is active nobody else moves it.
-    take_place();
 }
 
 /// The window library rewrites the extended style when it shows the panel, so the flags are put in place while the style is
@@ -114,6 +129,12 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
         }
         // Windows shuts down. The panel does not hear of it, and the program ends as soon as this has been answered.
         WM_ENDSESSION if wparam != 0 => save(),
+        _ if message == show_message() => {
+            if let Some(shared) = shared() {
+                bring_up(shared);
+            }
+            return 0;
+        }
         _ if tray::follow(hwnd, message, wparam, lparam) => return 0,
         _ => {}
     }
@@ -147,7 +168,7 @@ unsafe fn refresh_style() {
 
 /// To type text into the panel, it needs the focus; at any other time it does not take it.
 pub fn set_editing(editing: bool) {
-    EDITING.store(editing, SeqCst);
+    let was_editing = EDITING.swap(editing, SeqCst);
     let hwnd = panel();
     if hwnd.is_null() {
         return;
@@ -156,7 +177,10 @@ pub fn set_editing(editing: bool) {
         refresh_style();
         let front = GetForegroundWindow();
         if editing {
-            PREVIOUS.store(if front == hwnd { 0 } else { front as isize }, SeqCst);
+            // Whoever goes from one field to another has the panel active already.
+            if !was_editing {
+                PREVIOUS.store(front as isize, SeqCst);
+            }
             SetForegroundWindow(hwnd);
         } else if front == hwnd {
             give_focus_back();
@@ -164,12 +188,21 @@ pub fn set_editing(editing: bool) {
     }
 }
 
-/// To the program that was active before the settings were opened.
 unsafe fn give_focus_back() {
-    let previous = PREVIOUS.swap(0, SeqCst) as HWND;
-    let back = if IsWindow(previous) != 0 { Some(previous) } else { find_game() };
-    if let Some(back) = back {
+    if let Some(back) = next_active(PREVIOUS.swap(0, SeqCst) as HWND, panel(), find_game) {
         SetForegroundWindow(back);
+    }
+}
+
+/// Who gets the focus from the panel: the program that was active before the settings were opened, or the game when nobody
+/// knows. `None`: the panel was active by itself, outside the game, and stays so.
+fn next_active(previous: HWND, panel: HWND, game: impl FnOnce() -> Option<HWND>) -> Option<HWND> {
+    if previous == panel {
+        None
+    } else if unsafe { IsWindow(previous) } != 0 {
+        Some(previous)
+    } else {
+        game()
     }
 }
 
@@ -217,8 +250,42 @@ pub fn hide() {
     }
 }
 
+/// Hides the panel for a player who does not want to see it. The popup goes with it, or the next one would take the panel
+/// for one that is still open.
+pub(super) fn put_away(shared: &Shared) {
+    let has_popup = shared.lock().popup.is_some();
+    if has_popup {
+        shared.lock().close_popup();
+    }
+    hide();
+    if has_popup {
+        shared.changed();
+    }
+}
+
+/// It is not hidden, but it may lie behind another program.
 pub(super) fn is_visible() -> bool {
     unsafe { IsWindowVisible(panel()) != 0 && IsIconic(panel()) == 0 }
+}
+
+/// The player sees the panel, and no other window lies over most of it.
+pub(super) fn is_in_sight() -> bool {
+    let hwnd = panel();
+    let is_on_top = |x, y| unsafe {
+        let point = POINT { x, y };
+        let is_on_screen = !MonitorFromPoint(point, MONITOR_DEFAULTTONULL).is_null();
+        is_on_screen.then(|| GetAncestor(WindowFromPoint(point), GA_ROOT) == hwnd)
+    };
+    is_visible() && is_mostly(window_place(), is_on_top)
+}
+
+/// Whether this is so at most of nine points spread over the place: something small may lie over one of them, such as a
+/// message of Windows. `None`: the point is not on any screen.
+fn is_mostly((x, y, width, height): Place, is_so: impl Fn(i32, i32) -> Option<bool>) -> bool {
+    let spread = |from: i32, size: i32| [1, 3, 5].map(|part| from + size * part / 6);
+    let points = spread(x, width).into_iter().flat_map(|x| spread(y, height).map(|y| (x, y)));
+    let answers: Vec<bool> = points.filter_map(|(x, y)| is_so(x, y)).collect();
+    answers.iter().filter(|is_so| **is_so).count() * 2 > answers.len()
 }
 
 pub(super) fn is_at((x, y): (i32, i32)) -> bool {
@@ -248,15 +315,34 @@ pub(super) fn show() {
 
 fn take_place() {
     if let Some(game) = find_game().and_then(client_rect) {
-        stand(&game);
+        return stand(&game);
+    }
+    // Windows puts a new window anywhere, also where its lower part is off the screen. While the player sees the panel, it
+    // stays where it is.
+    let (hwnd, now) = (panel(), window_place());
+    let Some(wanted) = free_screen(hwnd).map(|screen| inside(now, &screen)) else { return };
+    if wanted != now && !is_in_sight() {
+        let (x, y, width, height) = wanted;
+        unsafe { SetWindowPos(hwnd, null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) };
     }
 }
 
 /// Shows the panel to somebody who has asked for it outside the game. Without the focus it would soon lie behind the
-/// active program.
-pub(super) fn bring_up() {
+/// active program. If the popup of an item has come to a hidden panel, it does not take the panel away any more.
+pub(super) fn bring_up(shared: &Shared) {
+    let is_alone = shared.lock().popup.is_some_and(|popup| popup.is_alone);
+    if is_alone {
+        if let Some(popup) = &mut shared.lock().popup {
+            popup.is_alone = false;
+        }
+        shared.changed();
+    }
+    let (hwnd, was_visible) = (panel(), is_visible());
     show();
-    unsafe { SetForegroundWindow(panel()) };
+    if !was_visible {
+        PREVIOUS.store(hwnd as isize, SeqCst); // the settings in it may have been left open in the game
+    }
+    unsafe { SetForegroundWindow(hwnd) };
 }
 
 /// Puts the panel in its place over the game, unless it is there already. It must not jump away from under
@@ -358,6 +444,63 @@ mod tests {
         assert_eq!(place_after(front, false, false), front);
         assert_eq!([(true, false), (false, true), (true, true)].map(|(a, b)| place_after(front, a, b)), [HWND_NOTOPMOST; 3]);
         assert_eq!(["Progman", "WorkerW", "POEWindowClass", "CabinetWClass", ""].map(is_desktop_class), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_panel_opened_outside_the_game_keeps_the_focus() {
+        // These two are always there, and the third one never is.
+        let (panel, other, gone) = unsafe { (GetDesktopWindow(), GetShellWindow(), 1 as HWND) };
+        let game = 7 as HWND;
+        assert_eq!(next_active(panel, panel, || Some(game)), None);
+        assert_eq!(next_active(null_mut(), panel, || Some(game)), Some(game), "the game was active in the meantime");
+        assert_eq!(next_active(gone, panel, || Some(game)), Some(game));
+        assert_eq!(next_active(gone, panel, || None), None);
+        if !other.is_null() {
+            assert_eq!(next_active(other, panel, || Some(game)), Some(other));
+        }
+    }
+
+    #[test]
+    fn a_covered_panel_is_not_in_sight() {
+        let is_in = |rect: &RECT, x, y| (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y);
+        let screen = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let is_seen = |y, [left, top, right, bottom]: [i32; 4]| {
+            let other = RECT { left, top, right, bottom };
+            is_mostly((-600, y, 460, 900), |x, y| is_in(&screen, x, y).then(|| !is_in(&other, x, y)))
+        };
+        let nothing = [0; 4];
+        assert!(is_seen(100, nothing));
+        assert!(!is_seen(100, [-1920, 0, 0, 1080]), "a maximized window");
+        assert!(!is_seen(100, [-500, 0, 0, 1080]), "only its edge can be seen");
+        assert!(is_seen(100, [-300, 700, 0, 1080]), "a message in the corner");
+        // Its lower part is below the screen, or all of it.
+        assert!(is_seen(700, nothing) && !is_seen(700, [-1920, 0, 0, 1080]));
+        assert!(!is_seen(2000, nothing));
+    }
+
+    #[test]
+    fn the_popup_goes_away_with_the_panel() {
+        let shared = Shared::new(Settings::default());
+        shared.lock().open_popup(1, false);
+        put_away(&shared);
+        assert_eq!(shared.lock().popup, None);
+        let revision = shared.revision();
+        put_away(&shared);
+        assert_eq!(shared.revision(), revision, "nothing is different, so nothing is written");
+    }
+
+    #[test]
+    fn a_panel_the_player_has_asked_for_stays_when_its_popup_is_closed() {
+        let shared = Shared::new(Settings::default());
+        shared.lock().open_popup(1, true);
+        show();
+        assert!(shared.lock().popup.is_some_and(|popup| popup.is_alone), "the hotkey has only shown the popup");
+        bring_up(&shared);
+        assert_eq!(shared.lock().popup, Some(app::Popup { id: 1, is_alone: false }));
+        let revision = shared.revision();
+        bring_up(&shared);
+        assert_eq!(shared.revision(), revision, "nothing is different, so nothing is written");
+        assert!(!shared.lock().close_popup());
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub fn each(ex: f64, rates: Option<&Rates>) -> String {
 /// What the price of so many things is in another currency: Divine Orbs in Exalted Orbs and the other way round. Of
 /// those that are worth very little it tells how many are needed for an Exalted Orb.
 pub fn same(price: &Price, count: u32, rates: &Rates) -> Option<String> {
-    if count == 1 && price.ex > 0.0 && price.ex < 0.7 {
+    if count == 1 && price.ex > 0.0 && 1.0 / price.ex >= 1.5 {
         return Some(format!("{:.0} for 1 ex", 1.0 / price.ex));
     }
     price.other(rates).map(|other| format!("{} {}", other.text(), currency_names(&other.currency).0))
@@ -183,6 +183,7 @@ mod tests {
         assert_eq!((same(600.0, "divine").unwrap(), same(120.0, "exalted").unwrap()), ("600 ex".into(), "0.4 div".into()));
         assert_eq!((same(600.0, "chaos").unwrap(), same(1.0, "exalted")), ("600 ex".into(), None));
         assert_eq!(same(0.05, "exalted").unwrap(), "20 for 1 ex");
+        assert_eq!((same(0.6, "exalted").unwrap(), same(0.68, "exalted")), ("2 for 1 ex".into(), None), "not one for one");
         assert_eq!(super::same(&price(0.05, "exalted"), 5, &rates), None, "this is the price of all of them");
         assert_eq!(
             (value(3.0, Some(&rates)), value(450.0, Some(&rates)), value(450.0, None)),

@@ -29,6 +29,12 @@ pub const OPACITY: RangeInclusive<i32> = 60..=100;
 pub struct Settings {
     // ---- search ----
     pub league: String,
+    /// The program has chosen it by itself, because there was no current one between two leagues. So it goes on in the next
+    /// one that begins. Whoever has chosen it stays there.
+    pub league_is_stand_in: bool,
+    /// What the player is told when the program has gone on in another league, until they have read it. They may close the
+    /// program without having looked at the panel.
+    pub league_message: String,
     /// Your account (`Name` or `Name#1234`), so that an item is not compared with your own listings.
     pub account: String,
     pub listing_status: ListingStatus,
@@ -125,6 +131,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             league: String::new(),
+            league_is_stand_in: false,
+            league_message: String::new(),
             account: String::new(),
             listing_status: ListingStatus::default(),
             listed_within: ListedWithin::default(),
@@ -206,6 +214,8 @@ impl Settings {
     /// of them, or the look of the panel. A setting that is not named here always counts.
     pub fn searches_like(&self, other: &Self) -> bool {
         let same = Self {
+            league_is_stand_in: other.league_is_stand_in,
+            league_message: other.league_message.clone(),
             price_target: other.price_target,
             price_currency: other.price_currency,
             undercut: other.undercut,

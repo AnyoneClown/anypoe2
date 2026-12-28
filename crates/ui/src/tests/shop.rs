@@ -70,6 +70,10 @@ fn a_sale_can_be_taken_back() {
     let row = screen.find("Second Stone");
     screen.click_at(egui::pos2(434.0, row.y + 10.0));
     assert!(screen.state().shop.sales.is_empty() && screen.sees("No sales yet"));
+    // It was the wrong row.
+    assert!(screen.sees("Removed Second Stone") && !screen.sees("≈ 5 ex"));
+    screen.click("Undo");
+    assert!(screen.sees("Second Stone") && screen.sees("≈ 5 ex") && !screen.sees("Undo"));
 }
 
 #[test]
@@ -91,6 +95,23 @@ fn without_an_account_there_is_nothing_to_check() {
     assert!(screen.sees("Your account"), "it only leaves the field");
     screen.click("Cancel");
     assert!(screen.sees("Whose shop is it?"), "it goes back to where it was opened");
+}
+
+#[test]
+fn both_halves_of_the_shop_ask_for_the_account() {
+    let mut screen = shop(&[offer("First Stone", 40.0), offer("Second Stone", 5.0)]);
+    screen.state().settings.account = String::new();
+    for tab in ["Sales", "For sale"] {
+        screen.click(tab);
+        assert!(screen.sees("Whose shop is it?") && screen.sees("Open the settings"), "{tab}");
+        assert!(screen.sees("Write the name of your account, like Name#1234, on the Search tab of the settings."));
+    }
+    // What was sold is still there without one, and then only the hint tells why nothing can be checked.
+    screen.state().show_shop(vec![offer("First Stone", 40.0)], unix_now());
+    screen.click("Sales");
+    assert!(screen.sees("Second Stone") && !screen.sees("Whose shop is it?"));
+    screen.hover(screen.find("Check"));
+    assert!(screen.sees("Write your account on the Search tab of the settings first"), "{:?}", screen.texts);
 }
 
 #[test]
@@ -163,6 +184,14 @@ fn a_picked_row_stays_in_sight() {
     assert!(is_there(&screen), "in the row and in the details");
     screen.scroll(egui::pos2(200.0, 200.0), 2000.0);
     assert!(screen.sees("Stone 0") && !is_there(&screen), "{:?}", screen.texts);
+}
+
+#[test]
+fn the_keyboard_reaches_every_row_in_sight() {
+    let offers: Vec<Offer> = (0..20).map(|n| offer(&format!("Stone {n}"), 100.0 - n as f64)).collect();
+    let mut screen = shop(&offers);
+    screen.click("Stone 1");
+    assert!(screen.stops(Key::Tab, Modifiers::NONE) > 25);
 }
 
 #[test]

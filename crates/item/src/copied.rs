@@ -19,11 +19,13 @@ pub fn copied(item: &Value) -> Option<String> {
     };
     sections.push(all("properties").filter_map(property).collect::<Vec<_>>().join("\n"));
     sections.push(item["ilvl"].as_u64().map(|level| format!("Item Level: {level}")).unwrap_or_default());
-    for (key, usual) in [("implicitMods", "Implicit"), ("explicitMods", "Prefix")] {
+    // Trade may tell what an item has got in another way in a list of its own, and in the game it stands with the others.
+    let explicit = ["fracturedMods", "explicitMods", "desecratedMods"];
+    for (keys, usual) in [(&["implicitMods"][..], "Implicit"), (&explicit, "Prefix")] {
         // Trade tells every line of a modifier on its own, and other modifiers may stand between them. The game writes them
         // under one header.
         let mut modifiers: Vec<(&str, String)> = Vec::new();
-        for modifier in all(key) {
+        for modifier in keys.iter().flat_map(|key| all(key)) {
             let Some(text) = modifier["description"].as_str().map(without_links) else { continue };
             let of = &modifier["mods"][0];
             let name = of["name"].as_str().unwrap_or_default();
@@ -51,6 +53,7 @@ pub fn copied(item: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::{listed, parse, Rarity};
+    use serde_json::json;
 
     fn rows(json: &str) -> Vec<Value> {
         let json: Value = serde_json::from_str(json).unwrap();
@@ -89,6 +92,25 @@ mod tests {
         // Trade tells the second line of this one after three others.
         let both = "\"of the Unwavering\" }\nMonsters have 72% increased Ailment Threshold\nMonsters have 67% increased Stun Threshold\n";
         assert!(text.contains(both), "{text}");
+    }
+
+    /// Made up: nobody has seen such an answer about a waystone yet. What is worn is read from these lists too.
+    #[test]
+    fn a_modifier_in_a_list_of_its_own_is_there_too() {
+        let modifier = |text: &str, name: &str, tier: &str| json!({"description": text, "mods": [{"name": name, "tier": tier}]});
+        let explicit: Vec<Value> = (0..7).map(|n| modifier(&format!("Line {n}"), &format!("Name {n}"), "P1")).collect();
+        let mut stone =
+            json!({"rarity": "Rare", "name": "X", "typeLine": "Waystone (Tier 15)", "explicitMods": explicit, "corrupted": true});
+        let before = copied(&stone).unwrap();
+        for (key, kind) in [("desecratedMods", "Suffix"), ("fracturedMods", "Prefix")] {
+            stone[key] = json!([modifier("Players are [Curse|Cursed] with Enfeeble", "of the Abyss", &kind[..1])]);
+            let text = copied(&stone).unwrap();
+            assert!(text.contains(&format!("{{ {kind} Modifier \"of the Abyss\" }}\nPlayers are Cursed with Enfeeble\n")), "{text}");
+            let item = parse(&text).unwrap();
+            assert_eq!((item.mods, item.mod_lines.len(), item.target().eight_mods), (Some(8), 8, true));
+            stone[key] = json!([]);
+        }
+        assert_eq!(copied(&stone).unwrap(), before);
     }
 
     #[test]

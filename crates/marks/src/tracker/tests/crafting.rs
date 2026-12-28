@@ -1,6 +1,7 @@
 //! Items that were changed or taken: an old price never stands over what lies there now.
 
 use super::*;
+use crate::Tabs;
 
 #[test]
 fn a_crafted_waystone_never_gets_its_old_price_back() {
@@ -104,6 +105,16 @@ fn a_crafted_waystone_never_gets_its_old_price_back() {
     store(&mut marks, 1, 2);
     assert_eq!(entries(&marks), [(0, 1), (1, 2), (2, 3)]);
 
+    // The same, and then the orbs are used before anything is copied. What was changed has no price until it is copied too.
+    for first in [0, 2, 5] {
+        let mut marks = priced();
+        marks.on_keys(WALK);
+        craft(&mut marks, first);
+        (0..2).for_each(|column| craft(&mut marks, column));
+        store(&mut marks, 2, 3);
+        assert_eq!(entries(&marks), [(2, 3)], "{first}");
+    }
+
     // One was taken for a map, and another lies there now.
     let mut marks = priced();
     marks.on_keys(ESCAPE);
@@ -113,6 +124,108 @@ fn a_crafted_waystone_never_gets_its_old_price_back() {
     assert_eq!(entries(&marks), [(1, 2), (2, 3)]);
     store(&mut marks, 0, 11);
     assert_eq!(entries(&marks), [(0, 11), (1, 2), (2, 3)]);
+}
+
+#[test]
+fn a_held_key_clicks_only_on_items() {
+    let tabs = Tabs { waystones: Tab::new(StashTab::Normal, false), tablets: Tab::new(StashTab::Quad, false), shop: true };
+    let at = |column| middle(tabs.waystones, (column, 3));
+    let known = |id| Item::Known(waystone(id));
+    let bag = |column| {
+        let layout = Layout::of(FULL_HD, tabs.waystones);
+        let grid = layout.grid(Container::Inventory).unwrap();
+        let (whole, place) = (grid.whole(), grid.place((column, 0)));
+        (whole.left + place.left + 9, whole.top + place.top + 9)
+    };
+    let hold = |marks: &mut Marks, point| {
+        left_click(marks, &tabs, point, false);
+        marks.on_held_click(FULL_HD, &tabs, point);
+    };
+    // Nobody has seen how the stash was opened, and it is closed before anything is copied.
+    for end in [None, Some(ESCAPE), Some(WALK)] {
+        let mut marks = Marks::default();
+        for column in 0..4 {
+            marks.put_at(FULL_HD, &tabs, at(column), known(column as u64));
+            marks.put_at(FULL_HD, &tabs, bag(column), known(column as u64 + 10));
+        }
+        marks.on_keys(ESCAPE);
+        (0..3).for_each(|column| hold(&mut marks, at(column)));
+        (0..3).for_each(|column| hold(&mut marks, bag(column)));
+        end.into_iter().for_each(|key| marks.on_keys(key));
+        marks.put_at(FULL_HD, &tabs, at(3), known(3));
+        assert_eq!((entries(&marks), marks.inventory()), (vec![(3, 3)], vec![13]), "{end:?}");
+    }
+    // What is seen to be open is changed like by any other click: the price in the inventory stays for a while.
+    let (state, now) = (state(&["A", "B"]), Instant::now());
+    let mut marks = Marks::default();
+    marks.put_at(FULL_HD, &tabs, bag(0), known(1));
+    marks.put_at(FULL_HD, &tabs, bag(1), known(2));
+    hold(&mut marks, bag(0));
+    assert_eq!(shown(&mut marks, &state, now), [(0, true), (1, false)]);
+}
+
+/// The same with the inventory, which the stash and the merchants open and close unnoticed.
+#[test]
+fn a_price_never_stands_over_another_item_of_the_inventory() {
+    const CELLS: usize = 6;
+    let now = Instant::now();
+    let mut seed = 7u64;
+    let mut random = |below: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let (mut drawn, mut known) = (0, 0);
+    for session in 0..2000 {
+        let mut marks = Marks::default();
+        let mut last_id = CELLS as u64;
+        let mut bag: [Option<u64>; CELLS] = std::array::from_fn(|column| Some(column as u64 + 1));
+        let (mut open, mut by_stash, mut priced, mut story) = (false, false, Vec::new(), Vec::new());
+        for _ in 0..60 {
+            let column = random(CELLS);
+            let action = random(if open { 12 } else { 4 });
+            story.push((open, column, action));
+            match (open, action) {
+                // A step.
+                (false, 0) => click(&mut marks, (column as i32, 0), false, now),
+                (false, 1) => {
+                    marks.on_keys(INVENTORY);
+                    (open, by_stash) = (true, false);
+                }
+                (false, _) => {
+                    marks.on_click(Target::World, false, now); // here is the stash
+                    (open, by_stash) = (true, true);
+                }
+                (true, 0) => {
+                    // Whoever walks away from the stash closes both.
+                    marks.on_keys([ESCAPE, INVENTORY, SPACE, WALK][random(if by_stash { 4 } else { 3 })]);
+                    open = false;
+                }
+                (true, 1) => {
+                    bag[column] = None;
+                    click(&mut marks, (column as i32, 0), true, now);
+                }
+                (true, 2..=4) => {
+                    last_id += 1;
+                    bag[column] = Some(last_id);
+                    click(&mut marks, (column as i32, 0), false, now);
+                }
+                _ => {
+                    if let Some(id) = bag[column] {
+                        put(&mut marks, (column as i32, 0), id);
+                        priced.push(id);
+                        known += bag.iter().flatten().filter(|id| priced.contains(id)).count();
+                        drawn += marks.inventory().len();
+                    }
+                }
+            }
+            // The last one that was clicked keeps its price for a while.
+            let taken = marks.taken.map(|(cell, _)| cell);
+            for mark in marks.board.marks.iter().filter(|mark| Some(mark.cell) != taken) {
+                assert_eq!(bag[mark.cell.0 as usize], Some(mark.item.id), "{session}: {story:?}");
+            }
+        }
+    }
+    assert!(drawn * 10 > known * 9, "{drawn} of {known}");
 }
 
 /// Plays long sessions with three tabs of the stash, in which everything can be noticed.

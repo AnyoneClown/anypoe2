@@ -165,6 +165,49 @@ fn only_what_can_be_read_and_forgotten_has_a_link_to_put_it_away() {
     assert_eq!(screen.state().troubles.keys().copied().collect::<Vec<_>>(), [Trouble::ListDamaged]);
 }
 
+/// Everything has to be priced again in the other league, and on such a day trade is often down.
+#[test]
+fn the_message_about_the_league_hides_no_reason_why_there_are_no_prices() {
+    let mut screen = Screen::with_stones(Settings { league: "Standard".into(), ..Settings::default() });
+    let message = "Now comparing in Standard";
+    screen.state().troubles.insert(Trouble::LeagueOver, format!("{message}: Runes is over"));
+    screen.state().settings.league_message = format!("{message}: Runes is over");
+    let first = |screen: &mut Screen| {
+        screen.wait();
+        screen.footer()[0].clone()
+    };
+    assert_eq!(first(&mut screen), "Pricing, 2 left");
+    screen.state().trade_problem = Some("no connection (no answer in time)".into());
+    assert_eq!(first(&mut screen), "No connection, trying again");
+    screen.hover(screen.find("No connection, trying again"));
+    assert!(screen.sees("Now comparing in Standard: Runes is over") && !screen.sees("OK"), "{:?}", screen.texts);
+    // The same on a page where nobody waits for a price.
+    screen.click("Regex");
+    assert!(screen.sees("No connection") && !screen.sees(message));
+
+    // A key is worth less: the message leaves with a click, and then the key is told.
+    screen.state().trade_problem = None;
+    screen.state().hotkey_problem = Some("Another program is using Ctrl+Q. Close it.".into());
+    screen.wait();
+    assert!(screen.sees(message));
+    screen.click("OK");
+    assert!(screen.sees("Another program is using Ctrl+Q") && !screen.sees(message) && !screen.sees("OK"));
+    assert_eq!(screen.state().settings.league_message, "", "it does not come back with the next start");
+}
+
+#[test]
+fn the_league_that_is_compared_in_now_can_be_read_beside_the_total() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.state().entries.retain(|entry| !entry.is_queued());
+    let start = "Now comparing in HC Keepers of the Flame";
+    screen.state().troubles.insert(Trouble::LeagueOver, format!("{start}: HC Conquerors of Wraeclast is over"));
+    screen.wait();
+    let place = screen.texts.iter().find(|(text, _)| text.starts_with("Now comparing")).unwrap().1;
+    let font = crate::theme::regular(12.5);
+    let whole = screen.context.fonts_mut(|fonts| fonts.layout_no_wrap(start.into(), font, egui::Color32::WHITE).size().x);
+    assert!(screen.sees("1 priced") && place.width() > whole - 1.0, "{} of {whole} points", place.width());
+}
+
 #[test]
 fn only_what_has_failed_is_a_warning() {
     let mut screen = Screen::with_stones(Settings::default());

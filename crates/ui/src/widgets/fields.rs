@@ -1,7 +1,7 @@
 //! What the popup of a rare item is made of: fields for numbers, flat buttons and small switches, as they are in the price
 //! check of Exiled Exchange 2.
 
-use super::{icon, stroke, Icon};
+use super::{follow_keyboard, icon, stroke, Icon};
 use crate::theme::{regular, theme};
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
@@ -80,7 +80,7 @@ impl NumberField<'_> {
             .id(id)
             .font(regular(14.0))
             .text_color(t.text)
-            .hint_text(eframe::egui::RichText::new(hint).font(regular(13.0)).color(t.faint.gamma_multiply(0.75)))
+            .hint_text(eframe::egui::RichText::new(hint).font(regular(13.0)).color(t.faint))
             .align(Align2::CENTER_CENTER)
             .margin(Margin::symmetric(2, 0))
             .clip_text(true)
@@ -88,6 +88,7 @@ impl NumberField<'_> {
         // Not `put`, which would have what comes next begin right below the field.
         let place = UiBuilder::new().max_rect(rect).layout(Layout::centered_and_justified(Direction::TopDown));
         let response = ui.new_child(place).add(edit);
+        follow_keyboard(&response);
         // The response says no while the game is in front, and then nobody would ask for the keyboard.
         let has_focus = |ui: &Ui| ui.memory(|memory| memory.has_focus(id));
         let mut result = Typed { has_focus: has_focus(ui), is_left: response.lost_focus(), ..Typed::default() };

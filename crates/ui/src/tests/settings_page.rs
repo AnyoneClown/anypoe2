@@ -134,8 +134,70 @@ fn a_private_league_needs_its_number() {
     screen.click("Private league…");
     assert!(screen.sees("The name of a private league ends with its number, for example (PL12345)"));
     assert!(screen.sees("Exactly as it is written on the trade site"));
+    // The name of the public one is not in the way of the new one.
+    screen.click("Friends (PL12345)");
+    screen.frame(vec![Event::Paste("Friends (PL1)".into())]);
+    screen.wait();
+    assert!(screen.sees("Friends (PL1)"), "{:?}", screen.texts);
     screen.click("Cancel");
     assert_eq!(screen.state().settings.league, "Standard");
+    // One that is private already stays.
+    screen.state().settings.league = "Friends (PL1)".into();
+    screen.open_settings("Search");
+    screen.click("Private league…");
+    screen.click_at(screen.find("Private league…"));
+    assert!(screen.sees("Friends (PL1)"));
+}
+
+#[test]
+fn a_league_that_is_detected_later_does_not_get_into_the_field_of_a_private_one() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.open_settings("Search");
+    screen.click("Detected automatically");
+    screen.click("Private league…");
+    screen.app.change_settings(|s| s.league = "Standard".into());
+    screen.wait();
+    assert!(screen.sees("Friends (PL12345)"), "the field is still empty: {:?}", screen.texts);
+    screen.click("Cancel");
+    assert_eq!(screen.state().settings.league, "Standard");
+}
+
+/// The program is in Standard only because there is no other league now, and it leaves for the next one.
+#[test]
+fn only_whoever_chooses_the_league_stays_in_it() {
+    let mut screen = Screen::with_stones(Settings { league: "Standard".into(), league_is_stand_in: true, ..Default::default() });
+    let is_stand_in = |screen: &Screen| screen.state().settings.league_is_stand_in;
+    screen.open_settings("Pricing");
+    screen.click("Reset to defaults");
+    screen.click("Quick sale");
+    screen.click("Save");
+    assert!(is_stand_in(&screen), "that has nothing to do with the league");
+    for (button, leaves) in [("Cancel", true), ("Save", false)] {
+        screen.open_settings("Search");
+        screen.click("Standard");
+        screen.click("Standard"); // in the list that has opened
+        screen.click(button);
+        assert_eq!((is_stand_in(&screen), screen.state().settings.league.as_str()), (leaves, "Standard"));
+    }
+}
+
+/// The page is open while the league ends, and the player wants to stay where the program has gone.
+#[test]
+fn a_league_that_comes_while_the_page_is_open_can_be_chosen_too() {
+    for (is_clicked, leaves) in [(false, true), (true, false)] {
+        let mut screen = Screen::with_stones(Settings { league: "Runes".into(), ..Default::default() });
+        screen.open_settings("Search");
+        screen.app.change_settings(|s| s.league = "Standard".into());
+        screen.app.change_settings(|s| s.league_is_stand_in = true);
+        screen.wait();
+        if is_clicked {
+            screen.click("Standard");
+            screen.click("Standard"); // in the list that has opened
+        }
+        screen.click("Save");
+        let state = screen.state();
+        assert_eq!((state.settings.league.as_str(), state.settings.league_is_stand_in), ("Standard", leaves));
+    }
 }
 
 /// The columns of the list, the marks in the details and the tab of the proxies take effect at once.
@@ -152,6 +214,7 @@ fn what_changes_behind_the_page_stays_changed() {
         (s.proxies, s.own_connection) = (vec!["http://10.0.0.1:80".into()], false);
         (s.free_position, s.details_open) = (Some([10, 20]), false);
     });
+    screen.state().settings.league_message = "Now comparing in Hardcore: Runes is over".into();
     screen.wait();
     let expected = Settings { price_target: settings::PriceTarget::Quick, ..screen.state().settings.clone() };
     screen.click("Search");
@@ -200,6 +263,47 @@ fn every_switch_is_one_stop_of_the_keyboard() {
     screen.key(Key::ArrowRight, Modifiers::NONE);
     let draft = &screen.app.settings.as_ref().unwrap().draft;
     assert_eq!((draft.skip_bait, draft.sample), (false, 6));
+    // The arrows are for the slider alone, and Tab still leaves it.
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    screen.key(Key::ArrowLeft, Modifiers::NONE);
+    screen.key(Key::Tab, Modifiers::NONE);
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    screen.key(Key::Space, Modifiers::NONE);
+    let draft = &screen.app.settings.as_ref().unwrap().draft;
+    assert_eq!((draft.skip_bait, draft.sample), (true, 7));
+}
+
+#[test]
+fn every_slider_goes_on_with_every_press() {
+    for (tab, sliders) in [("Search", 6), ("Pricing", 2), ("Panel", 2)] {
+        let mut screen = Screen::new(Settings::default());
+        screen.size.y = 1600.0; // what is not on the screen has no place in the order of the keyboard
+        screen.open_settings(tab);
+        let press = |screen: &mut Screen, key: Key| {
+            screen.key(key, Modifiers::NONE);
+            let d = &screen.app.settings.as_ref().unwrap().draft;
+            let values = [d.similarity, d.undercut, d.sample, d.scale, d.opacity].into_iter().chain(d.ignore_below.values().copied());
+            (values.collect::<Vec<_>>(), screen.context.memory(|memory| memory.focused()))
+        };
+        let mut found = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            let (mut before, at) = press(&mut screen, Key::Tab);
+            // One that is at its end already goes only the other way.
+            for key in [Key::ArrowLeft, Key::ArrowRight] {
+                let (first, second) = (press(&mut screen, key), press(&mut screen, key));
+                if let Some(slider) = before.iter().zip(&first.0).position(|(old, new)| old != new) {
+                    assert_eq!(second.1, at, "{tab}: the second press has left the slider");
+                    found.insert(slider);
+                    break;
+                }
+                before = second.0;
+                screen.context.memory_mut(|memory| at.into_iter().for_each(|at| memory.request_focus(at)));
+                screen.wait();
+            }
+        }
+        assert_eq!(found.len(), sliders, "{tab}: {found:?}");
+    }
 }
 
 #[test]

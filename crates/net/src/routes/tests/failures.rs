@@ -30,6 +30,25 @@ fn an_address_that_fails_is_left_alone_until_its_check() {
     assert_eq!((routes.network().problem(), routes.next_check()), (None, None));
 }
 
+/// The tab tells the player to open the trade site and to see why it refuses them. Whoever has done that does not want to
+/// wait for hours.
+#[test]
+fn the_own_connection_is_checked_again_when_the_player_asks_for_it() {
+    let routes = working(true, &["10.0.0.1:80"]);
+    let reply = |name: &str| answer(if name == OWN_NAME { 403 } else { 200 }, &[]);
+    for expected in [300, 1800, 7200] {
+        while state(&routes.network(), OWN_NAME).health == Health::Works {
+            assert!(search(&routes, &reply).1.is_ok());
+        }
+        assert_eq!(down(&routes, OWN_NAME).0, expected, "it is still refused, so the pause goes on growing");
+        routes.check_all();
+        assert_eq!((check_once(&routes, |_| Ok(())), routes.next_check()), (2, None));
+    }
+    // While it works, nothing has to be found out about it, and it is not out of use for a moment.
+    routes.check_all();
+    assert_eq!((state(&routes.network(), OWN_NAME).health.clone(), check_once(&routes, |_| Ok(()))), (Health::Works, 1));
+}
+
 #[test]
 fn trouble_on_the_side_of_trade_is_not_the_fault_of_the_address() {
     let routes = working(true, &["10.0.0.1:80"]);

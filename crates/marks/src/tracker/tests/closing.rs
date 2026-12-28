@@ -19,9 +19,14 @@ fn count(marks: &mut Marks, state: &State) -> usize {
 
 /// The player has come to a map or to the hideout this many seconds ago.
 fn travel(state: &mut State, seconds: i64, is_map: bool) {
-    let runs = vec![Run { is_map: true, ..Run::default() }];
+    travel_from(state, seconds, is_map, true);
+}
+
+/// The same, and whether the last place where something was played is a map. A tower and the arena of a boss are none.
+fn travel_from(state: &mut State, seconds: i64, is_inside: bool, is_map: bool) {
+    let runs = vec![Run { is_map, ..Run::default() }];
     let moved = Some(state.maps.now() - seconds);
-    state.maps.played = Played { runs, is_inside: is_map, moved, ..Played::default() }.into();
+    state.maps.played = Played { runs, is_inside, moved, ..Played::default() }.into();
 }
 
 #[test]
@@ -88,22 +93,42 @@ fn another_area_closes_only_what_was_open_before() {
 fn in_a_map_there_is_no_stash_to_search_and_nobody_to_sell_to() {
     let now = Instant::now();
     let search: [fn(&mut Marks); 2] = [|m| m.on_keys(SEARCH), |m| m.on_click(Target::Search, false, Instant::now())];
-    for (is_map, left) in [(true, 0), (false, 2)] {
+    // In a map, in a tower or the arena of a boss, and in the hideout after each of them.
+    for (is_inside, is_map, left) in [(true, true, 0), (true, false, 0), (false, true, 2), (false, false, 2)] {
         for begin in search {
             let (mut state, mut marks) = priced();
-            travel(&mut state, 9, is_map);
+            travel_from(&mut state, 9, is_inside, is_map);
             assert_eq!(count(&mut marks, &state), 2);
             begin(&mut marks);
             marks.on_keys(INVENTORY);
-            assert_eq!(count(&mut marks, &state), left, "is a map: {is_map}");
+            assert_eq!(count(&mut marks, &state), left, "is inside: {is_inside}, is a map: {is_map}");
         }
         // A skill of the second row is used where a priced item lies when the inventory is open.
         let (mut state, mut marks) = priced();
-        travel(&mut state, 9, is_map);
+        travel_from(&mut state, 9, is_inside, is_map);
         count(&mut marks, &state);
         marks.on_keys(SPACE);
         click(&mut marks, (0, 0), true, now);
-        assert_eq!(count(&mut marks, &state), left, "is a map: {is_map}");
+        assert_eq!(count(&mut marks, &state), left, "is inside: {is_inside}, is a map: {is_map}");
+    }
+}
+
+#[test]
+fn a_skill_in_a_map_takes_no_price_from_the_stash() {
+    let tabs = Tabs { tablets: Tab::new(StashTab::Quad, false), ..Tabs::of(&Settings::default()) };
+    let mut state = state(&["A", "B", "C"]);
+    let mut marks = Marks::default();
+    for (id, column) in (1..).zip(0..3) {
+        marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (column, 0)), Item::Known(waystone(id)));
+    }
+    for (is_inside, wanted) in [(true, vec![0, 1, 2]), (false, vec![2])] {
+        marks.on_keys(ESCAPE);
+        travel(&mut state, 0, is_inside);
+        marks.tidy(&state, Instant::now());
+        // With Ctrl it is a skill of the second row, and elsewhere it takes something out of the stash.
+        (0..2).for_each(|column| left_click(&mut marks, &tabs, middle(tabs.waystones, (column, 0)), true));
+        marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (2, 0)), Item::Known(waystone(3)));
+        assert_eq!(stored(&mut marks, &state), wanted, "is in a map: {is_inside}");
     }
 }
 

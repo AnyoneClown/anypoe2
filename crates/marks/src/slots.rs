@@ -73,10 +73,21 @@ pub(super) struct Stack {
 }
 
 /// The tab that may be open.
-#[derive(Clone, Copy)]
-enum Kind {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Kind {
     Special(usize),
+    /// Or a quad one, which nobody can tell from it.
     Normal,
+}
+
+/// What the stacks tell together.
+pub(super) struct Found {
+    /// The kind of the tab they lie in. `None`: nothing tells it.
+    pub kind: Option<Kind>,
+    /// That tab is certainly in no folder: one of them would lie above the cells then, or between them.
+    pub is_outside: bool,
+    /// The cell of each on the screen. `None` for those whose cell is not known.
+    pub cells: Vec<Option<Area>>,
 }
 
 struct Guess {
@@ -102,28 +113,38 @@ impl Guess {
     }
 }
 
-/// The cells of these stacks on the screen. All of them lie in the same tab. `None` for those whose cell is not known.
-pub(super) fn cells(game: Area, stacks: &[Stack], uses_folders: bool) -> Vec<Option<Area>> {
+/// Where these stacks lie. All of them are in the same tab.
+pub(super) fn find(game: Area, stacks: &[Stack], uses_folders: bool) -> Found {
+    let unknown = || Found { kind: None, is_outside: false, cells: vec![None; stacks.len()] };
     let tells = |stack: &&Stack| stack.good.is_some_and(|good| !may_lie_elsewhere(good));
     if !stacks.iter().any(|stack| tells(&stack)) {
-        return vec![None; stacks.len()];
+        return unknown();
     }
     let kinds = (0..table().tabs.len()).map(Kind::Special).chain([Kind::Normal]);
-    let guesses = kinds.flat_map(|kind| {
-        [false, true].map(|in_folder| Guess { kind, in_folder, layout: Layout::of(game, Tab::new(StashTab::Normal, in_folder)) })
-    });
+    let guess = |kind, in_folder| Guess { kind, in_folder, layout: Layout::of(game, Tab::new(StashTab::Normal, in_folder)) };
+    let guesses = kinds.flat_map(|kind| [false, true].map(|in_folder| guess(kind, in_folder)));
     let misfit = |guess: &Guess| {
         let unusual = if guess.in_folder == uses_folders { 0.0 } else { UNUSUAL };
         unusual + stacks.iter().filter(tells).map(|stack| guess.cell(stack).map_or(NOWHERE, |(_, misfit)| misfit)).sum::<f32>()
     };
-    let Some(best) = guesses.min_by(|a, b| misfit(a).total_cmp(&misfit(b))) else { return vec![None; stacks.len()] };
-    stacks.iter().map(|stack| Some(best.cell(stack)?.0)).collect()
+    let Some(best) = guesses.min_by(|a, b| misfit(a).total_cmp(&misfit(b))) else { return unknown() };
+    let other = guess(best.kind, true);
+    let is_only_here = |stack: &Stack| best.cell(stack).is_some() && other.cell(stack).is_none();
+    Found {
+        kind: Some(best.kind),
+        is_outside: stacks.iter().filter(tells).any(is_only_here),
+        cells: stacks.iter().map(|stack| Some(best.cell(stack)?.0)).collect(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::FULL_HD;
+
+    fn cells(game: Area, stacks: &[Stack], uses_folders: bool) -> Vec<Option<Area>> {
+        find(game, stacks, uses_folders).cells
+    }
 
     fn place(trade: &str) -> usize {
         good::all().iter().position(|good| good.trade == trade).unwrap_or_else(|| panic!("{trade}"))
@@ -215,6 +236,24 @@ mod tests {
             let found = cells(FULL_HD, &[(3, 3), (4, 3), (5, 3)].map(edge), in_folder);
             assert_eq!(found, [(3, 3), (4, 3), (5, 3)].map(|cell| Some(normal(cell, in_folder))));
         }
+    }
+
+    #[test]
+    fn what_kind_of_tab_it_is_follows_from_the_cells() {
+        let at = |cell, in_folder| stack("omen-of-whittling", normal(cell, in_folder).middle());
+        let found = |stacks: &[Stack]| {
+            let found = find(FULL_HD, stacks, false);
+            (matches!(found.kind, Some(Kind::Normal)), found.kind.is_none(), found.is_outside)
+        };
+        // Where the names of the tabs in a folder would be, no stack lies.
+        assert_eq!(found(&[at((3, 0), false)]), (true, false, true));
+        assert_eq!(found(&[at((3, 0), true)]), (true, false, false));
+        assert_eq!(found(&[at((3, 5), false)]), (true, false, false), "it may lie there in both");
+        for in_folder in [false, true] {
+            let orb = stack("divine", slot("Currency", "divine", in_folder).middle());
+            assert_eq!(found(&[orb]), (false, false, !in_folder));
+        }
+        assert_eq!(found(&[stack("uncut-skill-gem-19", (200, 400))]), (false, true, false));
     }
 
     #[test]

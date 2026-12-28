@@ -280,8 +280,10 @@ impl Engine {
         if spec.has_currency() {
             return Ok(result);
         }
+        // The settings say how many sellers a price comes from, and from what the player has chosen comes none.
+        let sample = if spec.is_chosen() { ENOUGH } else { job.settings.sample as usize };
         for _ in 0..MOST_BELOW {
-            let middle = result.estimate.middle(job.settings.sample as usize).filter(|_| is_too_many(result.total));
+            let middle = result.estimate.middle(sample).filter(|_| is_too_many(result.total));
             let Some(ex) = middle.filter(|ex| *ex > CHEAP as f64) else { break };
             // If only a few cost less, these count too.
             let known = result.listings;
@@ -363,10 +365,12 @@ impl Engine {
         let Some(cached) = known else {
             // Listings come cheapest first, so if there are enough suitable ones among those already
             // downloaded for a wider search, they are the cheapest suitable ones and no new search is
-            // needed.
+            // needed. Among fewer than these nobody can tell which one is bait, and a search of its own
+            // would show more of them. One seller more than usual, because five of them give away only
+            // one bait, and two would set the price.
             for c in wider {
                 let suitable = c.suitable(spec);
-                if judge(&suitable, c.found_at).is_settled(sample) || c.is_complete() && c.shown == shown {
+                if judge(&suitable, c.found_at).is_settled(sample.max(ENOUGH + 1)) || c.is_complete() && c.shown == shown {
                     return Ok((finish(suitable, None, c.found_at, c.shown.up_to.is_some()), false));
                 }
             }

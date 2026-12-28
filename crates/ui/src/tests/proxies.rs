@@ -64,6 +64,68 @@ fn proxies_are_added_and_removed() {
     assert!(screen.sees("Press Add on the Proxies tab, or clear the field there"), "the rest stays in the field");
 }
 
+/// Nothing brings a login back, so the bin asks like `Remove all`, and about the line that was clicked.
+#[test]
+fn one_proxy_is_removed_with_the_second_click() {
+    let proxies = ["http://me:secret@10.0.0.1:80", "http://10.0.0.2:80", "https://example.com/list"].map(String::from).to_vec();
+    let mut screen = Screen::new(Settings { proxies: proxies.clone(), ..Default::default() });
+    screen.open_settings("Proxies");
+    let bin = |screen: &Screen, line: &str| egui::pos2(SIZE.x - 23.0, screen.find(line).y + 5.0);
+    let [first, second] = ["10.0.0.1:80: loading…", "10.0.0.2:80: loading…"].map(|line| bin(&screen, line));
+    let left = |screen: &Screen| screen.state().settings.proxies.clone();
+    screen.double_click(first);
+    assert!(screen.sees("Click again to remove 10.0.0.1:80"), "{:?}", screen.texts);
+    assert_eq!(left(&screen), proxies);
+    // The answer is about the line it was asked about.
+    screen.time += crate::actions::HASTY;
+    screen.click_at(second);
+    assert!(screen.sees("Click again to remove 10.0.0.2:80"));
+    assert_eq!(left(&screen), proxies);
+    screen.time += crate::actions::HASTY;
+    screen.click_at(second);
+    assert!(!screen.texts.iter().any(|(text, _)| text.starts_with("Click again")));
+    assert_eq!(left(&screen), [proxies[0].clone(), proxies[2].clone()]);
+    // The next line is there now, and it is asked about too.
+    screen.time += crate::actions::HASTY;
+    screen.click_at(second);
+    assert!(screen.sees("Click again to remove the list from example.com"));
+    screen.time += NOTICE_TIME.as_secs_f64();
+    screen.click_at(second);
+    assert_eq!(left(&screen).len(), 2, "the first click was too long ago");
+}
+
+#[test]
+fn what_is_said_about_an_address_agrees_with_itself() {
+    let later = Instant::now() + Duration::from_secs(154);
+    let route = |host: usize, health, used, limited_until| RouteStatus {
+        source: format!("http://10.0.0.{host}:80"),
+        name: format!("10.0.0.{host}:80"),
+        health,
+        limited_until,
+        usage: vec![net::Usage { max: 30, allowed: 24, period: 300, ends: vec![later; used] }],
+    };
+    let down = Health::Down { until: later, why: "no connection (no answer in time)".into() };
+    let used_up = route(1, Health::Works, 24, Some(later));
+    let routes = vec![used_up.clone(), route(2, down, 0, None)];
+    let proxies = routes.iter().map(|route| route.source.clone()).collect();
+    let mut screen = Screen::new(Settings { proxies, own_connection: false, ..Default::default() });
+    screen.state().network = Network { routes, ..Default::default() };
+    screen.open_settings("Proxies");
+    assert!(screen.sees("1 works, 1 at the limit"), "{:?}", screen.texts);
+    assert!(screen.sees("24 of 30 searches in 5 min, the rest is kept free"));
+    assert!(screen.texts.iter().any(|(text, _)| text.starts_with("No connection (no answer in time). Next check in 2:3")));
+    screen.state().network.routes = vec![route(1, Health::Works, 23, None), route(2, Health::Works, 2, None)];
+    screen.wait();
+    assert!(screen.sees("2 work") && screen.sees("23 of 30 searches in 5 min"));
+    // The status below the list tells the same.
+    screen.click("Cancel");
+    assert!(screen.state().add(&stone("First Stone")));
+    screen.state().network.routes = vec![used_up];
+    screen.wait();
+    screen.hover(screen.find("Pricing, 1 left"));
+    assert!(screen.sees("24 of 30 searches in 5 min, the rest is kept free"), "{:?}", screen.texts);
+}
+
 #[test]
 fn the_state_of_the_proxies_moves_nothing() {
     let proxies = ["http://10.0.0.1:80", "http://10.0.0.2:80"].map(String::from).to_vec();

@@ -3,10 +3,10 @@
 //! Exiled Exchange 2, in our colours.
 
 use super::offers::{offers, search_row};
-use super::rows::rows;
+use super::rows::{rows, Done};
 use super::Details;
 use crate::theme::{rarity_color, regular, theme};
-use crate::widgets::{elided, flat, gear_tile, icon, small_switch, stroke, Icon, NumberField, FLAT};
+use crate::widgets::{elided, flat, gear_tile, icon, pieces, small_switch, stroke, Icon, NumberField, FLAT};
 use crate::{footer, Action, SIDE};
 use app::{Entry, State};
 use eframe::egui::{
@@ -16,7 +16,8 @@ use eframe::egui::{
 use item::gear::{digits, traits, Check, Chip, Gear, Preset, Row};
 use item::{Item, Limits, Rarity};
 use net::encode;
-use pricing::{slack_of, Choice, Picked, Terms};
+use pricing::{slack_of, Choice, Picked, QuerySpec, Terms};
+use settings::Settings;
 
 /// Space on both sides of the page, and on top of it.
 const EDGE: i8 = 16;
@@ -129,10 +130,11 @@ impl Details {
         self.typing = false;
 
         let count = draft.choice.count();
-        self.typing |= head(ui, &entry.item, gear, &mut draft.choice, count, view);
+        let done = head(ui, &entry.item, gear, &mut draft.choice, count, view, &state.settings);
+        self.typing |= done.has_focus;
+        let mut is_entered = done.is_entered;
         let has_rows = has_rows(gear);
         let is_folded = view.is_folded || !has_rows;
-        let mut is_entered = false;
         if !is_folded {
             ui.add_space(4.0);
             if gear.checks.len() > 1 {
@@ -160,7 +162,7 @@ impl Details {
             ui.advance_cursor_after_rect(Rect::from_min_size(place.min, vec2(page.width(), height)));
             let done = list.inner;
             self.typing |= done.has_focus;
-            is_entered = done.is_entered;
+            is_entered |= done.is_entered;
             fold(ui, check, view);
             ui.add_space(GAP);
         } else {
@@ -213,16 +215,16 @@ fn view_terms(view: &mut View, gear: &Gear, terms: Terms) {
 
 // ---------- the head ----------
 
-/// The line with what is searched for, and the chips below it. The picture stands beside both. Returns whether somebody is
-/// typing in one of the chips.
-fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View) -> bool {
+/// The line with what is searched for, and the chips below it. The picture stands beside both. Returns what somebody does in
+/// the fields of the chips.
+fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View, settings: &Settings) -> Done {
     let page = ui.max_rect();
     let top = ui.cursor().top();
     let left = page.left() + PICTURE + GAP;
     let bar = Rect::from_min_max(pos2(left, top), pos2(page.right(), top + FLAT));
-    name_bar(ui, bar, item, gear, choice);
+    name_bar(ui, bar, item, gear, choice, settings);
     let start = pos2(left, bar.bottom() + GAP);
-    let (mut bottom, typing) = chips(ui, start, page.right(), gear, choice, count, view);
+    let (mut bottom, done) = chips(ui, start, page.right(), gear, choice, count, view);
     if let Some(notice) = notice(gear, choice) {
         let text = ui.painter().layout(notice.into(), regular(13.0), theme().warn, page.right() - left);
         let height = text.size().y;
@@ -231,10 +233,17 @@ fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize
     }
     let picture = Rect::from_min_max(pos2(page.left(), top), pos2(page.left() + PICTURE, bottom));
     gear_tile(ui.painter(), picture, gear);
-    let about = if item.name == gear.base { gear.base.clone() } else { format!("{}\n{}", item.name, gear.base) };
-    ui.interact(picture, ui.scope_id().with("picture"), Sense::hover()).on_hover_text(about);
+    ui.interact(picture, ui.scope_id().with("picture"), Sense::hover()).on_hover_text(whole_name(item, gear));
     ui.allocate_rect(Rect::from_min_max(page.min, pos2(page.right(), bottom + 12.0)), Sense::hover());
-    typing
+    done
+}
+
+fn whole_name(item: &Item, gear: &Gear) -> String {
+    if item.name == gear.base {
+        gear.base.clone()
+    } else {
+        format!("{}\n{}", item.name, gear.base)
+    }
 }
 
 /// Without its name a unique item is compared with others that may have nothing in common with it.
@@ -250,9 +259,23 @@ fn notice(gear: &Gear, choice: &Choice) -> Option<&'static str> {
     })
 }
 
-/// `Category: Boots`, or the type alone when only the same will do, or the name of a unique item. And whether it may be
-/// corrupted.
-fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choice) {
+/// What the label about the corruption does. Of most items corrupted ones are searched for together with the others, so its
+/// words alone would promise too much.
+fn corruption_hint(item: &Item, gear: &Gear, choice: &Choice, settings: &Settings) -> &'static str {
+    let asked = |choice: &Choice| QuerySpec::with_limits(item, choice.limits(gear), settings).corrupted;
+    let other = Choice { other_corruption: !choice.other_corruption, ..choice.clone() };
+    match (asked(choice), asked(&other)) {
+        (Some(false), None) => "Click to find corrupted ones too",
+        (None, Some(_)) => "Finds others too. Click to leave out the corrupted ones",
+        (Some(false), Some(_)) => "Click to find only corrupted ones",
+        (Some(true), _) => "Click to find only ones that are not corrupted",
+        (None, None) => "Finds corrupted ones and others, because yours is sanctified",
+    }
+}
+
+/// `Category: Boots`, or the type alone when only the same will do, or the name of a unique item with its type. And whether it
+/// may be corrupted.
+fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choice, settings: &Settings) {
     let t = theme();
     ui.painter().rect_filled(bar, 4, t.inset);
     let facts = &gear.facts;
@@ -273,9 +296,12 @@ fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choic
             (false, false) => t.faint,
         };
         ui.painter().galley_with_override_text_color(place.center() - galley.size() / 2.0, galley, ink);
-        if response.on_hover_text("Click to search for the other ones").clicked() {
+        if response.clicked() {
             choice.other_corruption = !choice.other_corruption;
         }
+        response.on_hover_ui(|ui| {
+            ui.label(corruption_hint(item, gear, choice, settings));
+        });
         right = place.left();
     }
     // A type that is too new for this version cannot be asked for.
@@ -288,7 +314,14 @@ fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choic
         _ => category.as_str(),
     };
     let ink = if is_unique { rarity_color(Rarity::Unique) } else { t.text };
-    let galley = elided(ui.painter(), text, regular(14.0), ink, right - bar.left() - 24.0);
+    let room = right - bar.left() - 18.0;
+    let galley = if gear.unique_name().is_some() && gear.kind.is_some() {
+        // Only this type is searched for, and most unique items have more than one.
+        pieces(ui.painter(), regular(14.0), &[(text, ink), ("  ·  ", t.dim), (&gear.base, t.dim)], room)
+    } else {
+        elided(ui.painter(), text, regular(14.0), ink, room)
+    };
+    let is_cut = galley.elided;
     let place = Rect::from_min_size(bar.min, vec2(galley.size().x + 18.0, bar.height()));
     let is_choice = gear.kind.is_some() && !gear.has_only_type() && !is_unique;
     let sense = if is_choice { Sense::CLICK } else { Sense::hover() };
@@ -304,6 +337,8 @@ fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choic
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             choice.picks_mut().is_exact = !is_exact;
         }
+    } else if is_cut {
+        response.on_hover_text(whole_name(item, gear));
     }
 }
 
@@ -351,11 +386,11 @@ fn class_name(category: &str) -> &str {
     }
 }
 
-/// Puts the chips beside each other, in as many lines as they need. Returns where the last line ends, and whether somebody is
-/// typing in one of them.
-fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View) -> (f32, bool) {
+/// Puts the chips beside each other, in as many lines as they need. Returns where the last line ends, and what somebody does in
+/// their fields.
+fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut Choice, count: usize, view: &mut View) -> (f32, Done) {
     let mut at = start;
-    let mut typing = false;
+    let mut done = Done::default();
     let mut place = |width: f32| {
         if at.x > start.x && at.x + width > right {
             at = pos2(start.x, at.y + FLAT + GAP);
@@ -373,7 +408,9 @@ fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut C
         let own = chip.value.map(|value| digits(value).len().max(2));
         let field = own.map_or(0.0, |letters| (1.2 + letters as f32) * 8.4);
         let rect = place(words.size().x + 14.0 + field + if own.is_some() { 3.0 } else { 0.0 });
-        typing |= one_chip(ui, rect, (i, chip), picked, words, field);
+        let here = one_chip(ui, rect, (i, chip), picked, words, field);
+        done.has_focus |= here.has_focus;
+        done.is_entered |= here.is_entered;
     }
     let total = check.rows.len();
     if has_rows(gear) {
@@ -396,7 +433,7 @@ fn chips(ui: &mut Ui, start: egui::Pos2, right: f32, gear: &Gear, choice: &mut C
             view.is_folded = !view.is_folded;
         }
     }
-    (at.y + FLAT, typing)
+    (at.y + FLAT, done)
 }
 
 /// One that counts when it is off says the opposite then.
@@ -415,7 +452,7 @@ fn one_chip(
     picked: &mut Picked,
     words: std::sync::Arc<egui::Galley>,
     field: f32,
-) -> bool {
+) -> Done {
     let t = theme();
     let button = rect.with_max_x(rect.right() - field);
     let response = ui.interact(button, ui.scope_id().with(("chip", id)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
@@ -426,7 +463,7 @@ fn one_chip(
     ui.painter().rect(rect, 4, t.inset, stroke(1.0, if is_marked { t.accent } else { t.line }), StrokeKind::Inside);
     ui.painter().galley(pos2(rect.left() + 7.0, rect.center().y - words.size().y / 2.0), words, t.text);
     if chip.value.is_none() {
-        return false;
+        return Done::default();
     }
     // Of the level somebody needs less is better, and of everything else more.
     let is_most = traits()[chip.place].lower_is_better;
@@ -451,7 +488,7 @@ fn one_chip(
         picked.is_on = false;
         *(if is_most { &mut picked.most } else { &mut picked.least }) = chip.value;
     }
-    typed.has_focus
+    Done { has_focus: typed.has_focus, is_entered: typed.is_entered }
 }
 
 fn value_of(picked: &Picked, is_most: bool) -> Option<i32> {
@@ -473,7 +510,7 @@ fn tabs(ui: &mut Ui, gear: &Gear, choice: &mut Choice) {
     ui.painter().hline(line.left()..=x, bottom, stroke(1.0, t.line));
     for (i, check) in gear.checks.iter().enumerate() {
         let text = if check.preset == Preset::Base { "Base item" } else { "Pseudo" };
-        let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), t.text);
+        let galley = ui.painter().layout_no_wrap(text.into(), regular(14.0), Color32::PLACEHOLDER);
         let place = Rect::from_min_max(pos2(x, line.top()), pos2(x + galley.size().x + 18.0, line.bottom()));
         let response = ui.interact(place, ui.scope_id().with(("tab", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
         let is_open = choice.check == i;

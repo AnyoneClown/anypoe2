@@ -2,8 +2,8 @@
 //! here takes effect at once: only a proxy in use can show whether it works.
 
 use super::settings_page::controls::{section, switch};
-use super::theme::{regular, theme};
-use super::widgets::{button, elided, icon_button, link, note, put, stroke, Icon, Tone, ROUND};
+use super::theme::{example_ink, regular, theme};
+use super::widgets::{button, elided, follow_keyboard, icon_button, link, note, put, stroke, Icon, Tone, ROUND};
 use super::{format, Action};
 use app::State;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Margin, Rect, RichText, Sense, StrokeKind, Ui};
@@ -58,7 +58,8 @@ impl Proxies {
             let limited = working.iter().filter(|r| time_left(r.limited_until).is_some()).count();
             ui.horizontal(|ui| {
                 let limited = if limited > 0 { format!(", {limited} at the limit") } else { String::new() };
-                note(ui, format!("{} work{limited}", working.len()), t.dim);
+                let word = if working.len() == 1 { "works" } else { "work" };
+                note(ui, format!("{} {word}{limited}", working.len()), t.dim);
                 // At the edge, or the text would move one of them to the place of the other.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if proxies.len() > 1 && link(ui, "Remove all").clicked() {
@@ -104,9 +105,10 @@ impl Proxies {
         let field = egui::TextEdit::multiline(&mut self.pasted)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
-            .hint_text(RichText::new(EXAMPLE).color(t.faint.gamma_multiply(0.7)))
+            .hint_text(RichText::new(EXAMPLE).color(example_ink(t)))
             .margin(Margin::symmetric(8, 6));
-        egui::ScrollArea::vertical().id_salt("pasted").max_height(140.0).show(ui, |ui| ui.add(field));
+        let pasted = egui::ScrollArea::vertical().id_salt("pasted").max_height(140.0).show(ui, |ui| ui.add(field)).inner;
+        follow_keyboard(&pasted);
         if let Some(why) = self.refused {
             note(ui, why, t.bad);
         }
@@ -164,7 +166,7 @@ fn describe(route: &RouteStatus) -> (String, Color32, Option<String>) {
         Health::Checking => ("Checking…".into(), t.dim, None),
         Health::Down { until, why } => {
             let next = time_left(Some(*until)).map(|left| format!(". Next check in {}", format::countdown(left))).unwrap_or_default();
-            ("Not working".into(), t.bad, Some(format!("{why}{next}")))
+            ("Not working".into(), t.bad, Some(format!("{}{next}", format::capitalized(why))))
         }
         Health::Works => match time_left(route.limited_until) {
             Some(left) => (format!("Limit reached, {} left", format::countdown(left)), t.warn, None),
@@ -180,7 +182,10 @@ fn tightest(usage: &[Usage]) -> Option<&Usage> {
 }
 
 fn used(usage: &Usage) -> String {
-    format!("{} of {} searches in {}", usage.used(Instant::now()), usage.max, format::period(usage.period))
+    let used = usage.used(Instant::now()) as u32;
+    // Otherwise the address would seem to wait although it could go on.
+    let free = if (usage.allowed..usage.max).contains(&used) { ", the rest is kept free" } else { "" };
+    format!("{used} of {} searches in {}{free}", usage.max, format::period(usage.period))
 }
 
 fn row(ui: &mut Ui, route: &RouteStatus, indent: f32) {

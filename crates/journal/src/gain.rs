@@ -19,8 +19,9 @@ pub struct Look {
 pub struct Gain {
     pub from: Look,
     pub to: Look,
-    /// Only the ordinary ones, and without the one the player is in, unless there is no other.
+    /// Only the ordinary ones, and without the one in which the player has looked, unless there is no other.
     pub maps: usize,
+    /// Only those between the looks. One before the first of them was told by it.
     pub deaths: u32,
     /// The time of playing: that in the maps and the short breaks between them.
     pub seconds: u32,
@@ -78,10 +79,17 @@ impl Gain {
         let current = played.is_inside.then(|| runs.len().wrapping_sub(1));
         let end = |number: usize| if Some(number) == current { i64::MAX } else { runs[number].ended };
         let who = played.reached_by(&to).map(|reached| reached.who);
-        let is_between = |number: &usize| end(*number) > from.at && runs[*number].started < to.at && runs[*number].is_of(who);
+        let going = |number: usize| played.inside_since.filter(|_| Some(number) == current);
+        // One that was left before the first look may have been entered once more after the last one.
+        let is_between = |number: &usize| {
+            let mut times = runs[*number].times(going(*number), played);
+            runs[*number].is_of(who) && times.any(|(since, until)| until > from.at && since < to.at)
+        };
         let all: Vec<usize> = (0..runs.len()).filter(is_between).collect();
         let [first, ..] = all[..] else { return None };
-        if Some(first) == current && from.at >= runs[first].started && to.at - from.at < AGAIN {
+        // Whether the player was in it when they looked. Where they are now must not change what a look has told.
+        let has_player = |number: usize| runs[number].has_player(to.at, going(number), played);
+        if has_player(first) && from.at >= runs[first].started && to.at - from.at < AGAIN {
             return None;
         }
         // Every part of the time is over at the latest when the next one begins.
@@ -89,19 +97,24 @@ impl Gain {
         for number in &all {
             let run = &runs[*number];
             let (start, end) = (run.started.max(until), end(*number).clamp(until, to.at));
-            let going = played.inside_since.filter(|_| Some(*number) == current).map_or(0, |since| (to.at - since).max(0));
+            let going = going(*number).map_or(0, |since| (to.at - since).max(0));
+            let after: i64 = run.stays.iter().map(|(since, until)| (until - to.at.max(*since)).max(0)).sum();
+            let inside = (run.seconds as i64 - after).max(0) + going;
             // What was done outside in the meantime is a break like the others.
-            seconds += (start - until).min(SHORT_BREAK) + (end - start).clamp(0, run.seconds as i64 + going + SHORT_BREAK);
+            seconds += (start - until).min(SHORT_BREAK) + (end - start).clamp(0, inside + SHORT_BREAK);
             until = end.max(start);
         }
         seconds += (to.at - until).clamp(0, SHORT_BREAK);
         let maps = all.iter().filter(|number| runs[**number].is_map).count();
-        let is_in_map = current.is_some_and(|number| runs[number].is_map && all.contains(&number));
+        let is_in_map = all.iter().any(|number| runs[*number].is_map && has_player(*number));
+        let deaths = all.iter().flat_map(|number| runs[*number].deaths_at(going(*number)));
         Some(Self {
             from,
             to,
             maps: if is_in_map && maps > 1 { maps - 1 } else { maps },
-            deaths: all.iter().map(|number| runs[*number].deaths).sum(),
+            // A death while nobody was there has the moment of the last key, which may be that of a look. Then the next look
+            // tells it, and only that one.
+            deaths: deaths.filter(|at| (from.at..to.at).contains(at)).count() as u32,
             seconds: seconds as u32,
         })
     }
@@ -174,7 +187,9 @@ pub(crate) fn can_be_one(from: &Look, to: &Look, played: &Played) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Reached, Run};
+    use crate::line::Event;
+    use crate::played::Reader;
+    use crate::{Happened, Moment, Reached, Road, Run};
 
     const MINUTE: i64 = 60;
 
@@ -202,7 +217,14 @@ mod tests {
 
     /// A map from this minute to that one.
     fn map(from: i64, to: i64) -> Run {
-        Run { started: from * MINUTE, ended: to * MINUTE, seconds: ((to - from) * MINUTE) as u32, is_map: true, ..Run::default() }
+        let (started, ended) = (from * MINUTE, to * MINUTE);
+        Run { started, ended, seconds: (ended - started) as u32, is_map: true, stays: vec![(started, ended)], ..Run::default() }
+    }
+
+    /// The player has died in it in this minute.
+    fn die(run: &mut Run, minute: i64) {
+        run.deaths += 1;
+        run.moments.push(Moment { at: (minute * MINUTE - run.started) as u32, what: Happened::Death });
     }
 
     fn played(runs: &[Run], is_inside: bool) -> Played {
@@ -263,10 +285,96 @@ mod tests {
 
     #[test]
     fn a_death_takes_experience_and_no_level() {
-        let runs = [Run { deaths: 1, ..map(2, 6) }];
+        let mut runs = [map(2, 6)];
+        die(&mut runs[0], 5);
         let gain = of(&[look(0, 95.3), look(7, 95.2)], &runs, false).unwrap();
         assert!(close(gain.levels(), -0.1) && gain.points() < 0 && gain.deaths == 1);
         assert_eq!((gain.per_map(), gain.per_hour(), gain.to_next()), (None, None, None));
+    }
+
+    #[test]
+    fn a_death_that_was_told_already_is_not_told_again() {
+        let mut runs = [map(2, 10), map(11, 15)];
+        die(&mut runs[0], 5);
+        let told = |looks: &[Look], runs: &[Run]| of(looks, runs, false).map(|gain| (gain.maps, gain.deaths));
+        assert_eq!(told(&[look(0, 95.3), look(6, 95.2)], &runs), Some((1, 1)));
+        assert_eq!(told(&[look(0, 95.3), look(6, 95.2), look(10, 95.3)], &runs), Some((1, 0)));
+        assert_eq!(told(&[look(0, 95.3), look(6, 95.2), look(16, 95.4)], &runs), Some((2, 0)));
+        // The player dies once more in the same map, after they have looked.
+        die(&mut runs[0], 8);
+        assert_eq!(told(&[look(0, 95.3), look(6, 95.2), look(10, 95.1)], &runs), Some((1, 1)));
+        assert_eq!(told(&[look(0, 95.3), look(10, 95.1)], &runs), Some((1, 2)));
+        assert_eq!(told(&[look(0, 95.3), look(10, 95.1), look(16, 95.2)], &runs), Some((1, 0)));
+    }
+
+    #[test]
+    fn a_death_while_the_player_was_away_is_told_once() {
+        let mut reader = Reader::default();
+        reader.read(0, Event::Area { id: "MapAugury", level: 80, seed: 7 });
+        reader.read(1, Event::Loaded);
+        // They have looked and gone to the door, and the game notices it a quarter of an hour later.
+        reader.read(8 * MINUTE, Event::Died("Me"));
+        reader.read(20 * MINUTE, Event::Idle(true));
+        reader.read(30 * MINUTE, Event::Idle(false));
+        let told = |looks: &[Look]| Gain::of(looks, &reader.played).map(|gain| (gain.points() < 0, gain.deaths));
+        let looks = [look(3, 95.2), look(5, 95.3), look(31, 95.2), look(35, 95.3)];
+        assert_eq!([2, 3, 4].map(|count| told(&looks[..count])), [Some((false, 0)), Some((true, 1)), Some((false, 0))]);
+        let since = |looks: &[Look]| Road::of(looks, &reader.played).unwrap().deaths_since;
+        assert_eq!([2, 3].map(|count| since(&looks[..count])), [1, 0]);
+    }
+
+    #[test]
+    fn a_death_before_a_long_silence_is_told_once() {
+        let mut reader = Reader::default();
+        reader.read(0, Event::Area { id: "MapAugury", level: 80, seed: 7 });
+        reader.read(1, Event::Loaded);
+        // They have looked after it, and then the computer has slept.
+        reader.read(5 * MINUTE, Event::Died("Me"));
+        reader.read(60 * MINUTE, Event::Other);
+        let deaths = |looks: &[Look]| Gain::of(looks, &reader.played).map(|gain| gain.deaths);
+        let looks = [look(3, 95.3), look(6, 95.2), look(65, 95.3)];
+        assert_eq!([2, 3].map(|count| deaths(&looks[..count])), [Some(1), Some(0)]);
+        assert_eq!(Road::of(&looks[..2], &reader.played).unwrap().deaths_since, 0);
+    }
+
+    #[test]
+    fn a_map_entered_once_more_after_two_looks_was_not_played_between_them() {
+        let mut played = played(&[map(2, 6)], false);
+        let looks = [look(7, 95.3), look(12, 95.3)];
+        let told = |played: &Played| (Gain::of(&looks, played), Gain::since(&looks, played, 0));
+        assert_eq!(told(&played), (None, None));
+        (played.is_inside, played.inside_since) = (true, Some(13 * MINUTE));
+        assert_eq!(told(&played), (None, None), "nothing was gained in no map");
+        (played.is_inside, played.inside_since) = (false, None);
+        played.runs[0] = Run { stays: vec![(2 * MINUTE, 6 * MINUTE), (13 * MINUTE, 16 * MINUTE)], seconds: 7 * 60, ..map(2, 16) };
+        assert_eq!(told(&played), (None, None));
+        // A look after that is another matter.
+        assert_eq!(Gain::of(&[looks[1], look(17, 95.4)], &played).map(|gain| gain.maps), Some(1));
+    }
+
+    #[test]
+    fn a_look_tells_the_same_whatever_the_player_does_after_it() {
+        let before = [map(2, 6), map(7, 11)];
+        let and = |run: Run| [&before[..], &[run]].concat();
+        // They look after two minutes in the third map.
+        let looks = [look(0, 95.1), look(15, 95.3)];
+        let going = Run { started: 13 * MINUTE, ended: 13 * MINUTE, is_map: true, ..Run::default() };
+        let gain = of(&looks, &and(going), true).unwrap();
+        assert_eq!((gain.maps, gain.seconds), (2, (2 + 4 + 1 + 4 + 2 + 2) * 60));
+        // Then nobody was there for an hour in the middle of the map, and now it is finished.
+        let left = Run { stays: vec![(13 * MINUTE, 20 * MINUTE), (80 * MINUTE, 85 * MINUTE)], seconds: 12 * 60, ..map(13, 85) };
+        assert_eq!(of(&looks, &and(left), false), Some(gain));
+        // They had pressed twice.
+        assert_eq!(of(&[looks[0], look(14, 95.3), looks[1]], &and(map(13, 18)), false), Some(gain));
+
+        // They look in the hideout, and go back into the same map after that.
+        let looks = [look(0, 95.1), look(80, 95.3)];
+        let gain = of(&looks, &and(map(13, 16)), false).unwrap();
+        assert_eq!((gain.maps, gain.seconds), (3, (2 + 4 + 1 + 4 + 2 + 3 + 5) * 60));
+        let back = Run { ended: 90 * MINUTE, ..map(13, 16) };
+        assert_eq!(of(&looks, &and(back), true), Some(gain));
+        let left = Run { stays: vec![(13 * MINUTE, 16 * MINUTE), (90 * MINUTE, 99 * MINUTE)], seconds: 12 * 60, ..map(13, 99) };
+        assert_eq!(of(&looks, &and(left), false), Some(gain));
     }
 
     #[test]

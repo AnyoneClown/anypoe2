@@ -14,9 +14,9 @@ mod sweep;
 use super::clipboard::KeptText;
 use super::clock::ClockWindow;
 use super::game::{client_rect, cursor, find_game, game_area, game_is_active};
-use super::prices::{mouse_news, MouseNews, Prices};
+use super::prices::{is_held, mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
-use super::{panel, wide};
+use super::{panel, tray, wide};
 use app::{Added, Shared};
 use click::Clicking;
 use copy::is_over_panel;
@@ -50,6 +50,7 @@ const TIMER_TIP: usize = 4;
 const TIMER_CLOCK: usize = 5;
 const TIMER_SWEEP: usize = 6;
 const TIMER_CLICK: usize = 7;
+const TIMER_ESCAPE: usize = 8;
 /// Escape, while the popup of a rare item is open. The numbers before it are those of the commands.
 const HOTKEY_ESCAPE: usize = Command::ALL.len();
 /// The key that clicks, while Shift is held.
@@ -65,6 +66,9 @@ const TIP_MS: u32 = 100;
 const CLOCK_MS: u32 = 200;
 /// How often the cursor is looked at while a hotkey is held. Windows has no timer that is quicker.
 const SWEEP_MS: u32 = 10;
+/// Nobody holds Escape for longer to close a popup. If Windows still says so, it may have missed the release, and the game
+/// must not wait for it.
+const LONGEST_ESCAPE: Duration = Duration::from_secs(2);
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
 /// The input thread has been told about a change, and has not looked at it yet.
@@ -126,6 +130,10 @@ struct Input {
     has_clock: bool,
     /// The popup of a rare item is open, and Escape belongs to it.
     takes_escape: bool,
+    /// When it was closed, or the game has got the keyboard back, while the same press of Escape is still held.
+    popup_closed: Option<Instant>,
+    /// When the player was last seen typing into the panel, until the game has the keyboard again.
+    typed: Option<Instant>,
     /// The player knows already that the chosen kind of the stash tab is wrong,
     warned_about_tab: bool,
     /// and that another program has taken the main hotkey.
@@ -176,6 +184,8 @@ pub fn run_input(shared: Arc<Shared>) {
             clock: ClockWindow::new(),
             has_clock: false,
             takes_escape: false,
+            popup_closed: None,
+            typed: None,
             warned_about_tab: false,
             warned_about_hotkey: false,
         };
@@ -196,6 +206,7 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
                 (WM_TIMER, TIMER_CLOCK) => input.update_clock(game_is_active()),
+                (WM_TIMER, TIMER_ESCAPE) => input.follow_popup(),
                 (WM_HOTKEY, HOTKEY_ESCAPE) => input.on_escape(),
                 (WM_HOTKEY, HOTKEY_SHIFT_CLICK) => input.on_hotkey(Command::Click),
                 (WM_INPUT, _) => {
@@ -224,6 +235,7 @@ impl Input {
     /// Nobody knows what is still right after a mistake, so the last press and all the prices are forgotten.
     fn start_over(&mut self) {
         self.end_clicks(); // before anything that may wait, because the button may be down
+        self.release_escape(); // the next look takes it again if the popup is still open
         self.copying = Copying::default();
         self.sweep = None;
         self.adds_up = false;
@@ -294,6 +306,7 @@ impl Input {
         }
         self.follow_panel();
         self.follow_popup();
+        tray::follow_update(&self.shared);
         self.update_prices(active);
         self.update_tip();
         self.update_clock(active);
@@ -320,12 +333,34 @@ impl Input {
     /// While the popup of a rare item can be seen, Escape closes only that. The game does not get the key, or it would close
     /// the stash too, and the player wants to look at the next item in it.
     fn follow_popup(&mut self) {
-        let is_open = game_is_active() && panel::is_visible() && !panel::is_editing() && self.shared.lock().popup.is_some();
-        if is_open && !self.takes_escape {
+        let is_active = game_is_active();
+        let is_open = is_active && panel::is_visible() && !panel::is_editing() && self.shared.lock().popup.is_some();
+        let is_back = is_back_with_escape(&mut self.typed, is_active, panel::is_editing(), is_held(VK_ESCAPE), Instant::now());
+        if (is_open || is_back) && !self.takes_escape {
             self.takes_escape = unsafe { RegisterHotKey(null_mut(), HOTKEY_ESCAPE as i32, MOD_NOREPEAT, VK_ESCAPE as u32) != 0 };
-        } else if !is_open && std::mem::take(&mut self.takes_escape) {
-            unsafe { UnregisterHotKey(null_mut(), HOTKEY_ESCAPE as i32) };
         }
+        if is_open {
+            if self.popup_closed.take().is_some() {
+                unsafe { KillTimer(self.window, TIMER_ESCAPE) };
+            }
+        } else if self.takes_escape {
+            let closed = *self.popup_closed.get_or_insert_with(Instant::now);
+            // Without a timer nobody would look again soon.
+            let is_kept = keeps_escape(is_active, is_held(VK_ESCAPE), closed.elapsed())
+                && unsafe { SetTimer(self.window, TIMER_ESCAPE, SWEEP_MS, None) } != 0;
+            if !is_kept {
+                self.release_escape();
+            }
+        }
+    }
+
+    /// The game gets the key again.
+    fn release_escape(&mut self) {
+        unsafe {
+            KillTimer(self.window, TIMER_ESCAPE);
+            UnregisterHotKey(null_mut(), HOTKEY_ESCAPE as i32);
+        }
+        (self.takes_escape, self.popup_closed) = (false, None);
     }
 
     fn on_escape(&mut self) {
@@ -406,7 +441,65 @@ impl Input {
         let is_free = !self.copying.is_waiting() && !is_over_panel(point);
         let stack = if is_free { self.prices.marks.stack_at(game, point) } else { None };
         if let Some(tip) = self.hover.look(game, stack, self.tip.tip(), Instant::now()) {
-            self.show_tip(tip);
+            self.show_tip(tip.within(self.prices.marks.cell_at(game, point)));
         }
+    }
+}
+
+/// Whether the game does not get Escape yet, this long after the popup was closed. The keyboard repeats a key that is held, and
+/// the same press would close the stash too.
+fn keeps_escape(is_active: bool, is_held: bool, closed_for: Duration) -> bool {
+    is_active && is_held && closed_for < LONGEST_ESCAPE
+}
+
+/// Whether the game has just got the keyboard back from the panel while Escape is held. The panel hears of the press at once:
+/// it leaves the field and closes the popup, and the rest of the same press would go to the game. `typed` is when the player
+/// was last seen typing into the panel.
+fn is_back_with_escape(typed: &mut Option<Instant>, is_active: bool, is_typing: bool, is_held: bool, now: Instant) -> bool {
+    if is_active {
+        return typed.take().is_some_and(|typed| keeps_escape(is_active, is_held, now.duration_since(typed)));
+    }
+    if is_typing {
+        *typed = Some(now);
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_press_that_closes_the_popup_does_not_close_the_stash_too() {
+        let ms = Duration::from_millis;
+        // The first repeat comes after a quarter of a second or later.
+        assert!([0, 250, 500, 1500].into_iter().all(|after| keeps_escape(true, true, ms(after))));
+        assert!(!keeps_escape(true, false, ms(90)), "the next press is for the game");
+        assert!(!keeps_escape(false, true, ms(90)), "another program is active");
+        assert!(!keeps_escape(true, true, LONGEST_ESCAPE), "the game gets the key back whatever Windows says");
+    }
+
+    #[test]
+    fn the_press_that_leaves_a_field_of_the_panel_does_not_close_the_stash_either() {
+        let begun = Instant::now();
+        let at = |ms: u64| begun + Duration::from_millis(ms);
+        // The input thread looks when another window gets active, and once a second.
+        let typing = |seen: &[u64]| {
+            let mut typed = None;
+            assert!(!seen.iter().any(|ms| is_back_with_escape(&mut typed, false, true, true, at(*ms))), "the panel needs the key");
+            typed
+        };
+        let is_back = |typed: &mut Option<Instant>, held, ms| is_back_with_escape(typed, true, false, held, at(ms));
+
+        let mut typed = typing(&[0, 1000, 2000]);
+        assert!(!is_back_with_escape(&mut typed, false, false, true, at(2990)), "the panel gives the keyboard back just now");
+        assert!(is_back(&mut typed, true, 3000));
+        assert!(!is_back(&mut typed, true, 3010), "from here on `keeps_escape` tells when it is over");
+
+        let mut typed = typing(&[0]);
+        assert!(!is_back(&mut typed, false, 500), "the player has clicked into the game");
+        assert!(!is_back(&mut typed, true, 600), "so the next press is for the game");
+        assert!(!is_back(&mut typing(&[0]), true, 60_000), "that was long ago, and another program was active since then");
+        assert!(!is_back(&mut None, true, 0), "nobody was typing");
     }
 }

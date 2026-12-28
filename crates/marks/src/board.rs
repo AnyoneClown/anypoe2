@@ -83,8 +83,8 @@ impl Board {
 
     /// Something new may be priced in a tab before it is recognised. Then it has two pages, and they
     /// become one. When they contradict each other, something has happened unnoticed, and the newer
-    /// page is more likely to be right.
-    pub fn join(&mut self, new: u32, known: u32) {
+    /// page is more likely to be right. Returns whether they are one now.
+    pub fn join(&mut self, new: u32, known: u32) -> bool {
         let differs = |m: &Mark| self.stored(new, m.cell).is_some_and(|id| id != m.item.id);
         let outdated: Vec<Cell> = self.marks_of(known).filter(|m| differs(m)).map(|m| m.cell).collect();
         self.marks.retain(|m| m.place != Place::Page(known) || !outdated.contains(&m.cell));
@@ -93,6 +93,7 @@ impl Board {
             self.marks.retain(|m| m.place != Place::Page(known) || !cells.contains(&m.cell));
             self.marks.iter_mut().filter(|m| m.place == Place::Page(new)).for_each(|m| m.place = Place::Page(known));
         }
+        outdated.is_empty()
     }
 
     /// Different items lie in the same cell of the two pages, so these are two tabs.

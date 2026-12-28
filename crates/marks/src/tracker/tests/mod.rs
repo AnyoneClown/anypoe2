@@ -50,6 +50,18 @@ fn click_elsewhere(marks: &mut Marks, now: Instant) {
     marks.on_click(Target::Nothing, false, now);
 }
 
+/// A left click at this point of the screen, told to the marks in the same order as by `Prices` of `win`.
+fn left_click(marks: &mut Marks, tabs: &Tabs, (x, y): (i32, i32), ctrl: bool) {
+    let open = marks.tab();
+    for tab in tabs.all().filter(|tab| *tab != open) {
+        if let Target::Cell(Container::Stash, cell) = Layout::of(FULL_HD, tab).target(x, y) {
+            marks.on_unknown_click(tab, cell, ctrl);
+        }
+    }
+    marks.on_loose_click(FULL_HD, (x, y), !ctrl);
+    marks.on_click(Layout::of(FULL_HD, open).target(x, y), ctrl, Instant::now());
+}
+
 /// The left edges of the marks, and which of them is taken.
 fn shown(marks: &mut Marks, state: &State, now: Instant) -> Vec<(i32, bool)> {
     shown_in(marks, state, now, Container::Inventory)

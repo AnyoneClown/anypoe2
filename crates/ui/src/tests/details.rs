@@ -89,6 +89,23 @@ fn changing_the_limits_moves_nothing() {
     }
 }
 
+/// The next answer has another number of listings.
+#[test]
+fn the_second_tab_stays_when_an_answer_comes() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let place = |screen: &Screen| screen.texts.iter().find(|(text, _)| text == "Modifiers 1").unwrap().1;
+    let before = place(&screen);
+    for count in (1..10).map(|digit| 111 * digit).chain([77, 1, 0]) {
+        let mut state = screen.state();
+        let found = &mut state.entries[0].result.as_mut().unwrap().estimate.comparables;
+        *found = vec![found[0].clone(); count];
+        drop(state);
+        screen.wait();
+        assert!(screen.sees(&format!("Listings {count}")), "{:?}", screen.texts);
+        assert_eq!(place(&screen), before, "{count}");
+    }
+}
+
 #[test]
 fn a_modifier_is_marked_as_dangerous() {
     let mut screen = Screen::with_stones(Settings::default());
@@ -111,6 +128,49 @@ fn a_failed_refresh_tells_why_and_can_be_repeated() {
     assert!(screen.texts.iter().any(|(text, _)| text.starts_with("Trade answered 400")));
     screen.click_at(place);
     assert!(screen.state().entries[0].is_queued());
+}
+
+#[test]
+fn the_age_of_a_price_looks_like_a_link_when_it_is_one() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let mut look = |age: i64, text: &str| {
+        screen.state().entries[0].priced_at = Some(unix_now() - age);
+        screen.wait();
+        screen.hover(screen.find(text));
+        let pointer = screen.find(text);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events: vec![Event::PointerMoved(pointer)],
+            ..Default::default()
+        };
+        let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+        output.textures_delta.clear();
+        output.platform_output.cursor_icon
+    };
+    assert_eq!(look(60, "1 min ago"), egui::CursorIcon::Default, "it is only told");
+    assert_eq!(look(1500, "25 min ago"), egui::CursorIcon::PointingHand, "a click searches again");
+}
+
+#[test]
+fn a_line_stands_above_the_details_at_any_height() {
+    for height in (600..=900).step_by(10).map(|height| height as f32).chain([981.8]) {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.size.y = height;
+        screen.wait();
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen.size)), ..Default::default() };
+        let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+        output.textures_delta.clear();
+        let name = screen.texts.iter().find(|(text, _)| text == "Third Stone").unwrap().1;
+        // What is on the edge of a panel is cut off there.
+        let is_line = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            Shape::LineSegment { points: [from, to], stroke } => {
+                let is_there = from.y > name.top() - 20.0 && to.y < name.top() && to.x - from.x == SIZE.x;
+                is_there && from.y - stroke.width / 2.0 >= clipped.clip_rect.top()
+            }
+            _ => false,
+        };
+        assert!(output.shapes.iter().any(is_line), "{height}");
+    }
 }
 
 /// The price of the newest waystone is that of weaker ones, and somebody sells an equal one.
@@ -287,4 +347,158 @@ fn the_best_currency_for_a_stack_is_named_when_it_matters() {
     assert_eq!(show(5, [50.0, 20.0, 0.0], [6000.0, 8.0, 0.0]), (false, false, false), "both are the same");
     assert_eq!(show(5, [50.0, 2.0, 0.0], [5000.0, 8.0, 0.0]), (false, false, false), "two trades may be luck");
     assert_eq!(show(1, [50.0, 20.0, 0.0], [5000.0, 8.0, 0.0]), (true, false, true), "nobody gets 0.4 div");
+}
+
+/// No trial gives more than its best one, so a search for more would find nothing.
+#[test]
+fn a_trial_is_not_asked_for_more_points_than_there_are() {
+    for (name, level, most) in [("Djinn Barya", 79, 4), ("Inscribed Ultimatum", 79, 3), ("Djinn Barya", 50, 4)] {
+        let mut screen = Screen::new(Settings { details_open: true, ..Settings::default() });
+        assert!(screen.state().add(&format!("Item Class: Trial Coins\nRarity: Normal\n{name}\n--------\nArea Level: {level}\n")));
+        let id = screen.state().entries[0].id;
+        screen.price(id, 20.0);
+        let own = screen.state().entries[0].item.measures()[0].1;
+        // The tile takes the whole line, and the sign is near its end.
+        let plus = Pos2::new(SIZE.x - 30.0, screen.find(&format!("≥ {own}")).y);
+        for points in own + 1..own + 6 {
+            screen.click_at(plus);
+            assert!(screen.sees(&format!("≥ {}", points.min(most))), "{name} {points}: {:?}", screen.texts);
+        }
+        assert_eq!(screen.sees("Search again"), own != most);
+    }
+}
+
+/// A stack of three that was exchanged for every currency.
+fn with_stack() -> Screen {
+    let mut screen = Screen::new(Settings { details_open: true, ..Settings::default() });
+    let rates = Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]);
+    let mut state = screen.state();
+    state.rates = Some(rates);
+    assert!(state.add("Item Class: Omen\nRarity: Currency\nOmen of Chance\n--------\nStack Size: 3/10\n"));
+    let (item, settings) = (state.entries[0].item.clone(), state.settings.clone());
+    let traded = trade::Traded::fixed([50.0, 20.0, 40.0], [5000.0, 8.0, 3000.0]);
+    let result = pricing::PriceResult::exchanged(
+        &item,
+        pricing::Stack { count: 3, traded, hours: 1, ..Default::default() },
+        &rates,
+        &settings,
+        unix_now(),
+    );
+    state.entries[0].set_result(result, pricing::Conditions::new(&item, None, &settings), &settings);
+    state.entries[0].status = Status::Done;
+    drop(state);
+    screen.wait();
+    screen
+}
+
+/// What is painted later at the place of this text. If there are several, the first one is that of the details, because
+/// they are drawn before the rows.
+fn painted_over(screen: &mut Screen, text: &str) -> Vec<Rect> {
+    let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen.size)), ..Default::default() };
+    let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+    output.textures_delta.clear();
+    let is_it = |shape: &Shape| matches!(shape, Shape::Text(drawn) if drawn.galley.text() == text);
+    let first = output.shapes.iter().position(|clipped| is_it(&clipped.shape)).unwrap_or_else(|| panic!("{text:?} is not there"));
+    let place = output.shapes[first].shape.visual_bounding_rect();
+    // A text without letters says that it is everywhere.
+    let is_empty = |shape: &Shape| matches!(shape, Shape::Text(drawn) if drawn.galley.text().is_empty());
+    let later = output.shapes[first + 1..].iter().filter(|clipped| !is_empty(&clipped.shape));
+    let places = later.map(|clipped| clipped.shape.visual_bounding_rect().intersect(clipped.clip_rect));
+    places.filter(|rect| rect.is_positive() && rect.intersect(place).is_positive()).collect()
+}
+
+/// The details of a tablet the player sells, which has a price too.
+fn in_the_shop() -> Screen {
+    let mut screen = Screen::new(Settings { account: "Me#1234".into(), ..Settings::default() });
+    let mut state = screen.state();
+    let (settings, rates) = (state.settings.clone(), Rates::fixed(&[("divine", 300.0), ("chaos", 10.0)]));
+    state.rates = Some(rates);
+    let offer = trade::Offer { id: "1".into(), text: TABLET.into(), amount: 40.0, currency: "exalted".into(), listed_at: None, spot: None };
+    state.show_shop(vec![offer], unix_now());
+    let entry = &mut state.shop.wares[0].entry;
+    let listing = |i: usize| Listing {
+        seller: format!("Seller {i}"),
+        amount: 20.0 + i as f64,
+        currency: "chaos".into(),
+        instant: true,
+        values: entry.item.measures(),
+        ..Listing::default()
+    };
+    let (result, conditions) = found(&entry.item, (0..12).map(listing), &rates, &settings, 0);
+    entry.set_result(result, conditions, &settings);
+    entry.status = Status::Done;
+    drop(state);
+    screen.click("Shop");
+    screen.click("Breach Tablet");
+    screen
+}
+
+const HEIGHTS: [f32; 7] = [540.0, 600.0, 640.0, 690.0, 720.0, 750.0, 820.0];
+
+#[test]
+fn a_low_panel_never_hides_the_name_or_the_price() {
+    for height in HEIGHTS {
+        let mut waits = Screen::with_stones(Settings::default());
+        waits.click("Second Stone");
+        let all = [
+            (Screen::with_stones(Settings::default()), ["Third Stone", "22", "Reliable", "Item Rarity"]),
+            (Screen::with_tablet(Settings::default()), ["Planar Challenge", "22", "Reliable", "Uses left"]),
+            (with_stack(), ["Omen of Chance", "1.2", "Reliable", "What you get for it"]),
+            (in_the_shop(), ["Planar Challenge", "22", "Reliable", "Uses left"]),
+            (waits, ["Second Stone", "Queued", "The newest item is priced first", "Second Stone"]),
+        ];
+        for (mut screen, texts) in all {
+            screen.size.y = height;
+            screen.wait();
+            for text in texts {
+                assert_eq!(painted_over(&mut screen, text), [], "{text:?} at {height}");
+            }
+        }
+    }
+}
+
+/// The names of the tabs, and that of a limit above them.
+#[test]
+fn another_tab_moves_nothing_in_a_low_panel() {
+    for height in HEIGHTS {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.size.y = height;
+        screen.wait();
+        // There are twelve listings and one modifier, and the tabs are as high as they get.
+        screen.scroll(egui::pos2(200.0, screen.find("Listings 12").y), -40.0);
+        let picture = screen.texts.clone();
+        screen.click("Modifiers 1");
+        assert!(screen.sees("Monsters are 15% Armoured"));
+        assert_eq!(screen.moved(&picture), Vec::<String>::new(), "at {height}");
+        screen.click("Listings 12");
+        assert_eq!(screen.moved(&picture), Vec::<String>::new(), "at {height}");
+    }
+}
+
+#[test]
+fn everything_in_the_details_can_be_reached_in_a_low_panel() {
+    for height in HEIGHTS {
+        let mut of_stone = Screen::with_stones(Settings::default());
+        of_stone.click("Modifiers 1");
+        let mut of_tablet = Screen::with_tablet(Settings::default());
+        of_tablet.click("Modifiers 4");
+        let all = [
+            (Screen::with_stones(Settings::default()), "31"),
+            (Screen::with_tablet(Settings::default()), "31"),
+            (of_stone, "Monsters are 15% Armoured"),
+            (of_tablet, "Something that was added to the game yesterday"),
+            (with_stack(), "chaos"),
+            (in_the_shop(), "31"),
+        ];
+        for (mut screen, last) in all {
+            screen.size.y = height;
+            screen.wait();
+            let footer = height - 74.0;
+            screen.scroll(egui::pos2(200.0, footer - 20.0), -3000.0);
+            // The one at the bottom, because a row of the list may have the same words.
+            let places = screen.texts.iter().filter(|(text, _)| text == last).map(|(_, place)| *place);
+            let place = places.max_by(|a, b| a.bottom().total_cmp(&b.bottom())).unwrap_or_else(|| panic!("{last:?} at {height}"));
+            assert!(place.height() > 14.0 && place.bottom() < footer, "{last:?} at {height}: {place}");
+        }
+    }
 }

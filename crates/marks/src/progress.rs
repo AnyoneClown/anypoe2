@@ -84,7 +84,7 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use journal::{Played, Run};
+    use journal::{Happened, Moment, Played, Run};
 
     /// Level 95 begins at 2,876,116,901 and ends at 3,111,280,300.
     const START: u64 = 2_876_116_901;
@@ -92,9 +92,13 @@ mod tests {
     fn state(looks: &[(i64, u64)], maps: u32, deaths: u32) -> Maps {
         let mut state = Maps::default();
         looks.iter().for_each(|(at, points)| state.look(*at, Experience::new(*points).unwrap()));
-        let run = |i: i64| Run { started: 60 + i * 300, ended: 260 + i * 300, seconds: 200, is_map: true, ..Run::default() };
+        let run = |i: i64| {
+            let (started, ended) = (60 + i * 300, 260 + i * 300);
+            Run { started, ended, seconds: 200, stays: vec![(started, ended)], is_map: true, ..Run::default() }
+        };
         let mut runs: Vec<Run> = (0..maps as i64).map(run).collect();
         runs[0].deaths = deaths;
+        runs[0].moments = (0..deaths).map(|i| Moment { at: 100 + i, what: Happened::Death }).collect();
         state.played = Played { runs, tells_deaths: true, ..Played::default() }.into();
         state
     }
@@ -128,6 +132,16 @@ mod tests {
         assert_eq!(card.rows, [("One map", "3.6%".into()), ("Next level", "≈ 18 maps, 1 h 34 min".into())]);
         assert_eq!((card.state.as_str(), card.note.as_str()), ("98 M an hour", "looked 42 min ago"));
         assert!((card.bar[0] - 0.0638).abs() < 1e-3 && (card.bar[1] - 0.352).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_death_is_told_by_one_card_and_not_by_the_next_one() {
+        // They die after a hundred seconds in the first map, look, and finish it. The next map has only begun.
+        let card = |looks: &[(i64, u64)]| Progress::of(&state(looks, 2, 1)).unwrap();
+        let died = [(0, START + 80_000_000), (200, START + 70_000_000)];
+        assert_eq!((card(&died).beside.as_str(), card(&died).died.as_str()), ("in 1 map", "1 death"));
+        let next = card(&[died[0], died[1], (300, START + 75_000_000)]);
+        assert_eq!((next.headline.as_str(), next.beside.as_str(), next.died.as_str()), ("+2.1%", "in 1 map", ""));
     }
 
     #[test]

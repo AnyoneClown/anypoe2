@@ -65,8 +65,8 @@ pub(super) struct Queue {
     /// Temporary failures in a row, and until when to stay silent because of them.
     failures: usize,
     pub(super) silent_until: Option<Instant>,
-    /// How often the player had picked something by then.
-    picks: u64,
+    /// How often the player had asked for something by then.
+    asks: u64,
     /// Refused requests in a row. Whoever keeps sending them is let in even later.
     refusals: usize,
     failed_at: Option<Instant>,
@@ -84,17 +84,14 @@ impl Queue {
             // The one it has waited for may have been removed, or has to wait itself.
             Waits::Others => self.asked.is_empty(),
         };
-        let ready = state.everything().filter(|e| needs_search(e) && is_ready(e.waits));
-        // What is for sale comes after the whole list.
-        // The newest item comes first: it is the one the player is looking at.
-        ready.min_by_key(|e| e.waits == Waits::Others).map(|e| e.id)
+        in_order(state).filter(|e| is_ready(e.waits)).min_by_key(|e| e.waits == Waits::Others).map(|e| e.id)
     }
 
     /// When a request of this kind can be sent, if it is not now.
     fn address_at(&self, state: &State, kind: Kind) -> Option<Instant> {
-        // Whoever presses the key during a long pause may know that the connection is back, so it is tried once more
-        // after the shortest one.
-        let soon = self.failed_at.filter(|_| state.picks != self.picks).map(|at| at + pause(&RETRY_PAUSES, 0));
+        // Whoever presses the key during a long pause, or clicks to search for something, may know that the connection is
+        // back, so it is tried once more after the shortest one.
+        let soon = self.failed_at.filter(|_| state.asks != self.asks).map(|at| at + pause(&RETRY_PAUSES, 0));
         let silent_until = if soon.is_some() { self.silent_until.min(soon) } else { self.silent_until };
         self.full_until[kind as usize].max(silent_until)
     }
@@ -202,8 +199,8 @@ impl Queue {
             return Err(Waits::Address(kind));
         }
         let most = if self.works { MOST_AT_ONCE } else { 1 };
-        let is_newest = state.everything().find(|e| needs_search(e)).is_some_and(|e| e.id == id);
-        if self.asked.len() >= most || !is_newest && self.is_spared(state, market, id, &question) {
+        let is_first = in_order(state).next().is_some_and(|e| e.id == id);
+        if self.asked.len() >= most || !is_first && self.is_spared(state, market, id, &question) {
             return Err(Waits::Others);
         }
         if kind == Kind::Search && state.is_for_sale(id) && self.spare_at(market).is_some() {
@@ -241,7 +238,7 @@ impl Queue {
     /// of items waits for, and another item may come to one that answers this question too: it takes a moment
     /// to find out. But with enough addresses to search for everything at once, nobody has to wait.
     ///
-    /// The newest item may need several searches, one after another, so the last free ones are kept for it.
+    /// The first item may need several searches, one after another, so the last free ones are kept for it.
     /// Without them it would have to wait for the limit, sometimes for minutes.
     fn is_spared(&self, state: &State, market: &impl Market, id: u64, question: &Question) -> bool {
         let queued = || state.everything().filter(|e| needs_search(e));
@@ -291,7 +288,7 @@ impl Queue {
             TradeError::Temporary(text) => {
                 // If the others have worked since then, it is a failure of its own all the same.
                 if is_new || self.failures == 0 {
-                    (self.silent_until, self.picks) = (Some(now + pause(&RETRY_PAUSES, self.failures)), state.picks);
+                    (self.silent_until, self.asks) = (Some(now + pause(&RETRY_PAUSES, self.failures)), state.asks);
                     self.failures += 1;
                 }
                 problem = Some(text);
@@ -332,6 +329,14 @@ impl Queue {
 /// It waits for its price, and for one that has to be searched for: see `goods` for the others.
 fn needs_search(entry: &Entry) -> bool {
     entry.is_queued() && entry.item.good().is_none()
+}
+
+/// Everything that has to be searched for, the first one first: what the player waits for, then what is only priced again with
+/// many others, and what is for sale after the whole list. The newest item comes before the others of its kind, because it is
+/// the one the player is looking at.
+fn in_order(state: &State) -> impl Iterator<Item = &Entry> {
+    let list = |can_wait: bool| state.entries.iter().filter(move |e| e.can_wait == can_wait);
+    list(false).chain(list(true)).chain(state.shop.wares.iter().map(|ware| &ware.entry)).filter(|e| needs_search(e))
 }
 
 /// There is a mistake in this program.

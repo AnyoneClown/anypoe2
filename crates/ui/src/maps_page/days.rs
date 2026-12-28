@@ -1,7 +1,7 @@
 //! The last thirty days: how many maps and deaths there were on every one of the last ones, which level goes best, and
 //! what was in the maps.
 
-use super::{card, day_name, deaths, died, spot, stats, within, DAYS};
+use super::{card, day_name, deaths, died, stats, within, DAYS};
 use crate::theme::{regular, semibold, theme};
 use crate::widgets::{stroke, ROUND};
 use app::{plural, Maps};
@@ -35,9 +35,14 @@ pub(super) fn days(ui: &mut Ui, maps: &Maps, now: i64) {
             usual: level.usual,
             deadly: level.deadly,
         });
-        let hint =
-            "The level of the monsters. The tier is that of a plain waystone:\nan irradiated map of the tier below has the same level.";
-        table(ui, "Area level", hint, &rows.collect::<Vec<_>>(), tells_deaths);
+        let rows: Vec<_> = rows.collect();
+        let mut hint: String =
+            "The level of the monsters. The tier is that of a plain waystone:\nan irradiated map of the tier below has the same level."
+                .into();
+        if rows.len() < all.len() {
+            hint += "\nA level with fewer than five maps is left out.";
+        }
+        table(ui, "Area level", &hint, &rows, tells_deaths);
         let met = by_met(runs);
         let rows = met.iter().map(|met| Row {
             name: met.name.into(),
@@ -46,7 +51,7 @@ pub(super) fn days(ui: &mut Ui, maps: &Maps, now: i64) {
             usual: met.usual,
             deadly: met.deadly,
         });
-        let hint = "Only what the log has told: a character has spoken, or you have gone down into an abyss.\n\
+        let hint = "Only what the log has told: a character has spoken, or you have gone down into an abyss. \
                     There may have been more of them than are counted here.";
         table(ui, "What was in them", hint, &rows.collect::<Vec<_>>(), tells_deaths);
     });
@@ -58,7 +63,12 @@ fn summary(ui: &mut Ui, runs: &[Run], tells_deaths: bool, now: i64) {
     let seconds: u32 = runs.iter().map(|run| run.seconds).sum();
     let inside = card(ui, 230.0);
     let all = [
-        (count.to_string(), if count == 1 { "map" } else { "maps" }, "", t.text),
+        (
+            count.to_string(),
+            if count == 1 { "map" } else { "maps" },
+            "In the last 30 days. The bars below are only the last 14 of them.",
+            t.text,
+        ),
         (usual(runs).map_or("–".into(), clock), "usual map", "Half of the maps were quicker, and half were slower", t.text),
         (span(seconds), "in maps", "With the towers, the last bosses and everything else that is entered like a map", t.text),
         died(deaths(runs), tells_deaths),
@@ -89,7 +99,7 @@ fn chart(ui: &Ui, place: Rect, runs: &[Run], now: i64) {
         let column = Rect::from_min_size(pos2(place.left() + number as f32 * step, place.top()), vec2(step, place.height()));
         let x = column.center().x;
         let is_today = number + 1 == counts.len();
-        let response = spot(ui, column, ("day", number));
+        let response = ui.interact(column, ui.scope_id().with(("day", number)), Sense::hover());
         let ink = if response.hovered() || is_today { t.accent } else { t.accent.lerp_to_gamma(t.surface, 0.5) };
         let height = maps as f32 / most * ABOVE;
         if maps > 0 {

@@ -64,11 +64,31 @@ fn the_same_hotkey_twice_cannot_be_saved() {
     screen.open_settings("Hotkeys");
     screen.click("Not set");
     screen.key(Key::Q, Modifiers { ctrl: true, command: true, ..Default::default() });
-    assert!(screen.sees("Two actions have the same hotkey"));
+    let problem = "Same hotkey: “Add an item” and “Open the search on trade”";
+    assert!(screen.sees(problem), "{:?}", screen.texts);
     screen.click("Save");
     assert!(screen.sees("Settings"), "the page stays open");
     screen.click("Remove");
-    assert!(!screen.sees("Two actions have the same hotkey"));
+    assert!(!screen.sees(problem));
+}
+
+/// Both may be far from each other on the tab, so their names are needed.
+#[test]
+fn any_two_actions_with_the_same_hotkey_are_named_on_one_line() {
+    let mut screen = Screen::new(Settings::default());
+    screen.open_settings("Search");
+    let usual = Settings::default();
+    for (number, first) in settings::Command::ALL.into_iter().enumerate() {
+        for second in &settings::Command::ALL[number + 1..] {
+            let draft = &mut screen.app.settings.as_mut().unwrap().draft;
+            *draft = usual.clone();
+            (*first.hotkey_mut(draft), *second.hotkey_mut(draft)) = ("F9".into(), "F9".into());
+            screen.wait();
+            let text = format!("Same hotkey: “{}” and “{}”", first.words().0, second.words().0);
+            let place = screen.texts.iter().find(|(shown, _)| *shown == text).unwrap_or_else(|| panic!("{text}")).1;
+            assert!(place.height() < 20.0 && place.width() < SIZE.x - 22.0, "{text}: {place}");
+        }
+    }
 }
 
 #[test]

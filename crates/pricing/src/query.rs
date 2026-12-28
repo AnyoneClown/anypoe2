@@ -88,10 +88,8 @@ impl QuerySpec {
         let strict = Self::with_limits(item, own.clone(), settings);
         let mut steps = Vec::new();
         if item.piece().is_some() {
-            // One is like another, so there are no weaker ones. But some of them cannot be bought right away from anybody.
-            let is_instant = settings.listing_status == ListingStatus::Securable;
-            let in_person = is_instant.then(|| Self { in_person: true, ..strict.clone() });
-            return std::iter::once(strict).chain(in_person).collect();
+            // One is like another, so there are no weaker ones.
+            return strict.or_in_person(settings);
         }
         if settings.widen_search {
             let has_extras = own.iter().any(|(measure, _)| is_extra(item, *measure));
@@ -101,6 +99,14 @@ impl QuerySpec {
         steps.insert(0, strict);
         steps.dedup();
         steps
+    }
+
+    /// This search, and then the same one with those who have to be there: some of what is sold only on the trade site cannot
+    /// be bought right away from anybody.
+    fn or_in_person(self, settings: &Settings) -> Vec<Self> {
+        let is_instant = settings.listing_status == ListingStatus::Securable;
+        let in_person = is_instant.then(|| Self { in_person: true, ..self.clone() });
+        std::iter::once(self).chain(in_person).collect()
     }
 
     /// Everything that matters must have at least `percent` of the item's own value, except for
@@ -559,9 +565,10 @@ pub struct Conditions {
     sample: i32,
 }
 
-/// What to search for, one after another. Limits chosen by hand are used as they are.
+/// What to search for, one after another. Limits chosen by hand are used as they are, but they say nothing about the sellers.
 pub(super) fn steps(item: &Item, custom: Option<&[(Measure, i32)]>, settings: &Settings) -> Vec<QuerySpec> {
     match custom {
+        Some(limits) if item.piece().is_some() => QuerySpec::with_limits(item, limits.to_vec(), settings).or_in_person(settings),
         Some(limits) => vec![QuerySpec::with_limits(item, limits.to_vec(), settings)],
         // Only the player knows what matters on it, and nothing is searched for until they have told.
         None if item.gear().is_some() => vec![QuerySpec::with_limits(item, Limits::new(), settings)],
@@ -576,7 +583,24 @@ impl Conditions {
     }
 
     pub fn new(item: &Item, custom: Option<&[(Measure, i32)]>, settings: &Settings) -> Self {
-        Self { steps: steps(item, custom, settings), kind: (settings.listing_status, settings.listed_within), sample: settings.sample }
+        let steps = steps(item, custom, settings);
+        let (mut kind, mut sample) = ((settings.listing_status, settings.listed_within), settings.sample);
+        // What the player has chosen is always shown from as many sellers, and its own terms come before the settings.
+        if let Some(wanted) = &steps[0].wanted {
+            sample = 0;
+            if wanted.status.is_some() {
+                kind.0 = Default::default();
+            }
+            if wanted.listed.is_some() {
+                kind.1 = Default::default();
+            }
+        }
+        Self { steps, kind, sample }
+    }
+
+    /// Whether the same is searched for. Who sells it and since when counts only where that was chosen by hand.
+    pub fn is_same_search(&self, other: &Self) -> bool {
+        self.steps == other.steps
     }
 }
 

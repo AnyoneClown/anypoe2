@@ -24,11 +24,11 @@ impl Command {
     /// The title and the hint on the settings page.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Add => ("Add an item", "Prices the waystone, tablet, boss key or stack of currency under the cursor, or all you move it over while you hold the key. On a rare item it asks what a similar one must have. On the experience bar it tells how much you have gained"),
+            Self::Add => ("Add an item", "Prices the waystone, tablet, boss key or stack of currency under the cursor, or all you move it over while you hold the key. On a rare or unique item it asks what a similar one must have. On the experience bar it tells how much you have gained"),
             Self::Total => ("Total of the inventory", "What the waystones and tablets you have priced in it are worth together"),
             Self::Toggle => ("Show or hide the panel", "Together with the prices over the items"),
             Self::Clock => ("Clock of the map", "Puts it where the cursor is, or takes it away"),
-            Self::Click => ("Click while it is held", "To use a currency on many items: right-click it, hold Shift and this key, and move over the items. It clicks only over the inventory and the stash"),
+            Self::Click => ("Click while it is held", "To use a currency on many items: right-click it, hold Shift and this key, and move over the items. It clicks only over the inventory, the stash and the shop"),
             Self::Trade => ("Open the search on trade", "For the item selected in the list"),
             Self::Clear => ("Clear the list", "It can be undone for a few seconds"),
         }

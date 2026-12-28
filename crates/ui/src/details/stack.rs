@@ -5,7 +5,7 @@ use crate::theme::{regular, semibold, theme};
 use crate::widgets::{button, price, stroke, Icon, Tone};
 use crate::{format, Action};
 use app::{Entry, State};
-use eframe::egui::{pos2, vec2, Align2, Sense, Ui};
+use eframe::egui::{pos2, vec2, Align2, ScrollArea, Sense, Ui};
 use pricing::{Confidence, PriceResult, Stack};
 use trade::currency_names;
 
@@ -27,7 +27,9 @@ pub(super) fn exchanged(ui: &mut Ui, entry: &Entry, result: &PriceResult, stack:
     summary(ui, entry, result, stack, state, actions);
     if stack.traded.pairs().next().is_some() {
         ui.add_space(4.0);
-        offers(ui, stack, state);
+        // A low panel has no room for all of it.
+        let area = ScrollArea::vertical().id_salt(("exchanged", entry.id)).auto_shrink([false; 2]).min_scrolled_height(0.0);
+        area.show(ui, |ui| offers(ui, stack, state));
     }
 }
 

@@ -208,15 +208,15 @@ fn load_rates(load: &dyn Fn(i64) -> LoadedHour) -> Result<Rates, TradeError> {
     let mut found: Option<Rates> = None;
     let mut error = TradeError::Temporary("no currency rates".into());
     for back in 1..=RATE_HOURS {
-        let loaded = load(hour - back * 3600).map(|(rates, _)| rates);
-        // Without a working connection the older hours will not load either.
-        let offline = matches!(loaded, Err(TradeError::Temporary(_) | TradeError::Limited(_)));
-        match (loaded, &mut found) {
+        match (load(hour - back * 3600).map(|(rates, _)| rates), &mut found) {
+            // Without a working connection the older hours will not load either. What is known until now would count as
+            // all there is for an hour, so it is no answer: the next try is soon, and it goes on from here.
+            (Err(e @ (TradeError::Temporary(_) | TradeError::Limited(_))), _) => return Err(e),
             (Ok(rates), None) => found = Some(rates),
             (Ok(older), Some(rates)) => rates.fill_from(&older),
             (Err(e), _) => error = e,
         }
-        if offline || found.as_ref().is_some_and(Rates::is_complete) {
+        if found.as_ref().is_some_and(Rates::is_complete) {
             break;
         }
     }
@@ -244,7 +244,7 @@ fn passes_check(response: Response) -> Result<(), TradeError> {
         return Ok(()); // the trouble is on the side of trade, and the address has reached it
     }
     let body = receive(response).map_err(|e| TradeError::Temporary(reason(&e)))?;
-    parse_json(&judge(status, body)?).map(drop)
+    parse_json(&judge(Server::Trade, status, body)?).map(drop)
 }
 
 fn parse_json(text: &str) -> Result<Value, TradeError> {
@@ -291,6 +291,27 @@ mod tests {
         // Trade sends nothing in the place of a listing that does not exist any more.
         assert!(parse_page(r#"{"result":[null]}"#).is_ok_and(|page| parse_offers(&page).is_empty()));
         assert_eq!(parse_page(r#"{"error":{"code":1,"message":"Resource not found"}}"#), Err(unreadable()));
+    }
+
+    #[test]
+    fn rates_that_lack_a_currency_are_no_answer_while_the_connection_is_gone() {
+        let offline = TradeError::Temporary("no answer in time".into());
+        let known = |rates: &[(&str, f64)]| -> LoadedHour { Ok((Rates::fixed(rates), Arc::default())) };
+        // What these hours answer, the newest first, and how many of them were asked for.
+        let rates = |hours: Vec<LoadedHour>| {
+            let asked = std::cell::Cell::new(0);
+            let answer = load_rates(&|_| hours[asked.replace(asked.get() + 1)].clone());
+            (answer.map(|rates| (rates.get("divine"), rates.get("chaos"))), asked.get())
+        };
+        let (divine, chaos) = (known(&[("divine", 300.0)]), known(&[("chaos", 10.0)]));
+        // Whoever asks again soon gets the rest, and an hour that was read is not loaded twice.
+        assert_eq!(rates(vec![divine.clone(), Err(offline.clone()), chaos.clone()]), (Err(offline.clone()), 2));
+        assert_eq!(rates(vec![known(&[]), Err(offline.clone()), divine.clone()]), (Err(offline.clone()), 2));
+        // One hour that cannot be read says nothing about the others.
+        let unreadable = Err(TradeError::Rejected("unreadable".into()));
+        assert_eq!(rates(vec![divine.clone(), unreadable, chaos, Err(offline)]), (Ok((Some(300.0), Some(10.0))), 3));
+        // In a quiet league nobody may have exchanged one of them for hours.
+        assert_eq!(rates(vec![divine; 6]), (Ok((Some(300.0), None)), 6));
     }
 
     /// How many hours are being loaded, and how many are kept.

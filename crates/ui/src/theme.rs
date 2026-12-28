@@ -54,6 +54,21 @@ pub fn tablet_color(base: &str) -> Color32 {
     })
 }
 
+/// The colour of the damage of one element.
+pub fn element_color(name: &str) -> Option<Color32> {
+    Some(rgb(match name {
+        "Fire" => 0xff9a80,
+        "Cold" => 0x7cc0ff,
+        "Lightning" => 0xffe95c,
+        _ => return None,
+    }))
+}
+
+/// What an empty field shows as an example: fainter than what is typed there, but not too faint to read.
+pub fn example_ink(t: &Theme) -> Color32 {
+    t.faint.gamma_multiply(0.85)
+}
+
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
 }
@@ -122,7 +137,7 @@ pub fn apply(context: &egui::Context, name: ThemeName) {
         v.extreme_bg_color = t.inset;
         v.text_edit_bg_color = Some(t.inset);
         v.override_text_color = None;
-        v.selection.bg_fill = t.accent.gamma_multiply(0.35);
+        v.selection.bg_fill = t.selected;
         v.selection.stroke = Stroke::new(1.0_f32, t.accent);
         for (w, fill, border, text) in [
             (&mut v.widgets.noninteractive, t.background, t.line, t.dim),
@@ -175,6 +190,29 @@ mod tests {
                 }
             }
             assert!(contrast(t.on_accent, t.accent) >= 4.5);
+            // These are drawn a little fainter than the others.
+            let examples = [t.inset].map(|background| (example_ink(t), background));
+            let units = [t.text, t.faint].map(|ink| crate::widgets::unit_ink(ink, t));
+            let rows = [t.background, t.surface, t.hover, t.selected, t.inset];
+            for (ink, background) in examples.into_iter().chain(units.into_iter().flat_map(|ink| rows.map(|row| (ink, row)))) {
+                let ratio = contrast(background.blend(ink), background);
+                assert!(ratio >= 4.5, "{:?}: {ink:?} on {background:?} is only {ratio:.2}", t.name);
+            }
+        }
+    }
+
+    /// The option that is on in a list of choices, and the selected text in a field.
+    #[test]
+    fn what_is_chosen_is_readable() {
+        let context = egui::Context::default();
+        for t in THEMES {
+            apply(&context, t.name);
+            let visuals = context.global_style().visuals.clone();
+            let (ink, wash) = (visuals.selection.stroke.color, visuals.selection.bg_fill);
+            for under in [visuals.window_fill, visuals.extreme_bg_color] {
+                let ratio = contrast(ink, under.blend(wash));
+                assert!(ratio >= 4.5, "{:?}: only {ratio:.2}", t.name);
+            }
         }
     }
 
@@ -183,6 +221,18 @@ mod tests {
         let colors: std::collections::HashSet<Color32> = item::table::types().iter().map(|t| tablet_color(t.name())).collect();
         assert_eq!(colors.len(), item::table::types().len());
         assert!(!colors.contains(&tablet_color("Another Tablet")));
+    }
+
+    /// They stand on small buttons. These get lighter when somebody points at them, and then the word is as bright as any other.
+    #[test]
+    fn every_element_is_readable_on_its_button() {
+        for t in THEMES {
+            for name in ["Fire", "Cold", "Lightning"] {
+                let ratio = contrast(element_color(name).unwrap(), t.hover);
+                assert!(ratio >= 4.5, "{:?}: {name} is only {ratio:.2}", t.name);
+            }
+            assert!(contrast(t.text, t.line) >= 4.5, "{:?}", t.name);
+        }
     }
 
     #[test]

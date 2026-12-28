@@ -11,6 +11,8 @@ use update::Release;
 /// The first prices are more important than this.
 const FIRST_AFTER: Duration = Duration::from_secs(10);
 const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// When there was no answer: the computer has just woken up, for example, and its network has not.
+const AGAIN_AFTER: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Update {
@@ -30,18 +32,21 @@ pub fn run_updates(shared: Arc<Shared>) {
     let _ = catch_unwind(update::clean);
     sleep(FIRST_AFTER);
     loop {
-        look_for_update(&shared, update::latest);
-        sleep(EVERY);
+        sleep(look_for_update(&shared, update::latest));
     }
 }
 
-/// A mistake in it is like an answer that does not come: it is tried again the next time.
-fn look_for_update(shared: &Shared, latest: impl Fn() -> Result<Option<Release>, String>) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if let Ok(Some(release)) = latest() {
+/// Returns how long to wait before the next time. A mistake in it would only be made again soon, so it waits as after an answer.
+fn look_for_update(shared: &Shared, latest: impl Fn() -> Result<Option<Release>, String>) -> Duration {
+    let look = AssertUnwindSafe(|| {
+        let answer = latest();
+        let pause = if answer.is_ok() { EVERY } else { AGAIN_AFTER };
+        if let Ok(Some(release)) = answer {
             shared.offer_update(release);
         }
-    }));
+        pause
+    });
+    catch_unwind(look).unwrap_or(EVERY)
 }
 
 impl Shared {
@@ -107,6 +112,16 @@ mod tests {
         look_for_update(&shared, || panic!("made up"));
         assert_eq!(shared.lock().update, Update::None);
         look_for_update(&shared, || Ok(Some(release("1.0.0"))));
+        assert_eq!(shared.lock().update, Update::Ready(release("1.0.0")));
+    }
+
+    #[test]
+    fn without_an_answer_it_is_asked_again_soon() {
+        let shared = Shared::new(Settings::default());
+        assert_eq!(look_for_update(&shared, || Err("no connection".into())), AGAIN_AFTER);
+        assert_eq!(shared.lock().update, Update::None);
+        assert_eq!(look_for_update(&shared, || Ok(None)), EVERY, "this is the newest one");
+        assert_eq!(look_for_update(&shared, || Ok(Some(release("1.0.0")))), EVERY);
         assert_eq!(shared.lock().update, Update::Ready(release("1.0.0")));
     }
 

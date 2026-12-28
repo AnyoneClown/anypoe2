@@ -132,8 +132,9 @@ pub struct Tab {
 impl Tab {
     /// Every tab of the shop is a normal one, and all of them are in a folder called Shop.
     pub const SHOP: Self = Self { kind: StashTab::Normal, in_folder: true, in_shop: true, is_loose: false };
-    /// The tab of the currency, and those of everything else that is exchanged.
-    pub const GOODS: Self = Self { kind: StashTab::Off, in_folder: false, in_shop: false, is_loose: true };
+    /// The tab of the currency, and those of everything else that is exchanged. It counts as one in a folder, which has
+    /// one more row of names, until the stacks tell that it is in none.
+    pub const GOODS: Self = Self { kind: StashTab::Off, in_folder: true, in_shop: false, is_loose: true };
 
     pub fn new(kind: StashTab, in_folder: bool) -> Self {
         Self { kind, in_folder, in_shop: false, is_loose: false }
@@ -250,8 +251,7 @@ impl Layout {
             StashTab::Normal => Some(grid(left + CELLS * unit, CONTENT + folder, 700.0 / 9.0, 12, 12)),
             StashTab::Quad => Some(grid(left + CELLS * unit, CONTENT + folder, 350.0 / 9.0, 24, 24)),
         };
-        // Nobody knows whether the tab of the currency is in a folder, which has one more row of names.
-        let names = if tab.is_loose { Some(top + (CONTENT + FOLDER) * unit) } else { stash.map(|stash| stash.top) };
+        let names = if tab.is_loose { Some(top + (CONTENT + folder) * unit) } else { stash.map(|stash| stash.top) };
         // The shop has no list of its tabs.
         let end = if tab.in_shop { PANEL } else { TAB_LIST };
         Self { game, left, top, right, unit, end, inventory: grid(right - 960.0 * unit, 875.0, 78.0, 12, 5), stash, names }

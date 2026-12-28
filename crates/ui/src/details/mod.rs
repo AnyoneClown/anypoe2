@@ -13,17 +13,17 @@ mod stack;
 mod tiles;
 
 use super::theme::{rarity_color, regular, semibold, theme};
-use super::widgets::{button, elided, good_tile, icon_button, link, note, pieces, put, segmented, tablet_tile, Icon, Tone};
-use super::{place, Action};
+use super::widgets::{button, elided, good_tile, icon_button, link, note, pieces, put, segmented_with, tablet_tile, Icon, Tone};
+use super::{place, Action, SIDE};
 use app::{plural, Entry, State};
 use card::{about_search, summary, waiting};
-use eframe::egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, Sense, Ui, Vec2};
+use eframe::egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, ScrollArea, Sense, Ui, Vec2};
 use item::{Item, Kind, Limits, Rarity};
-use listings::listings;
+use listings::{listings, HEAD, ROW};
 use modifiers::modifiers;
 use pricing::PriceResult;
 use std::collections::BTreeMap;
-use tiles::{places, tile_rows, Tile, GAP, TILE};
+use tiles::{places, tiles_height, Tile};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Tab {
@@ -46,11 +46,15 @@ pub(super) struct Details {
 
 /// The name of the item and what is said about it, or the picture of a tablet beside them.
 const HEADER: f32 = 46.0;
+/// The line with the two tabs.
+const TABS: f32 = 28.0;
+/// With room for fewer listings than this, the limits and the tabs scroll together with them.
+const LEAST_ROWS: f32 = 3.0;
 
 impl Details {
     /// The same for every item, with a price or without, so that nothing moves when the price comes.
     pub(super) fn height(window: f32) -> f32 {
-        ((window - crate::tabs::HEIGHT) * 0.55).clamp(250.0, 470.0)
+        ((window - crate::tabs::HEIGHT) * 0.55).clamp(250.0, 470.0).round()
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, entry: &Entry, state: &State, actions: &mut Vec<Action>) {
@@ -61,13 +65,36 @@ impl Details {
             return stack::exchanged(ui, entry, result, stack, state, actions);
         }
         summary(ui, entry, result, state, actions);
-        let changed = self.limits(ui, entry, result);
 
+        // The name and the price stay where they are. Below them only the table scrolls, but a low panel has hardly any room
+        // for it, and there all of it scrolls together.
+        let (room, gap) = (ui.available_height(), ui.spacing().item_spacing.y);
+        let above_tabs = tiles_height(&entry.item).map_or(0.0, |tiles| tiles + gap);
+        if room >= above_tabs + TABS + gap + HEAD + LEAST_ROWS * ROW {
+            return self.compared(ui, entry, result, state, false, actions);
+        }
+        let inside = ui.available_rect_before_wrap();
+        // Up to the edge of the panel, or the bar would lie on the tiles and take their clicks.
+        place(ui, inside.min, inside.size() + vec2(SIDE as f32, 0.0), Layout::top_down(Align::Min), |ui| {
+            let area = ScrollArea::vertical().id_salt(("details", entry.id)).auto_shrink([false; 2]).min_scrolled_height(0.0);
+            area.show(ui, |ui| {
+                ui.set_max_width(inside.width());
+                // However little there is on the other tab, the tabs stay under the mouse.
+                ui.set_min_height(above_tabs + room);
+                self.compared(ui, entry, result, state, true, actions);
+            });
+        });
+    }
+
+    /// The limits, and what the item was compared with. `scrolls`: with everything in it, so nothing has to by itself.
+    fn compared(&mut self, ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, scrolls: bool, actions: &mut Vec<Action>) {
+        let changed = self.limits(ui, entry, result);
         ui.horizontal(|ui| {
             let found = result.estimate.comparables.len();
             let (listings, modifiers) = (format!("Listings {found}"), format!("Modifiers {}", entry.item.mod_lines.len()));
             let options = [(Tab::Listings, listings.as_str()), (Tab::Modifiers, modifiers.as_str())];
-            if let Some(tab) = segmented(ui, &options, self.tab, None) {
+            // The next answer may bring more or fewer of them, and no digit is wider than a 4.
+            if let Some(tab) = segmented_with(ui, &options, self.tab, None, "Listings 444") {
                 self.tab = tab;
             }
             // This place is always here, so changing a limit moves nothing.
@@ -98,8 +125,8 @@ impl Details {
             });
         });
         match self.tab {
-            Tab::Listings => listings(ui, entry, result, state),
-            Tab::Modifiers => modifiers(ui, entry, &state.settings, actions),
+            Tab::Listings => listings(ui, entry, result, state, scrolls),
+            Tab::Modifiers => modifiers(ui, entry, &state.settings, scrolls, actions),
         }
     }
 
@@ -113,9 +140,8 @@ impl Details {
             _ => current.clone(),
         };
         let measures = item.measures();
-        if !measures.is_empty() {
-            let rows = tile_rows(item) as f32;
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), TILE * rows + GAP * (rows - 1.0)), Sense::hover());
+        if let Some(height) = tiles_height(item) {
+            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
             for ((measure, own), rect) in measures.iter().zip(places(area, &measures)) {
                 let now = limits.iter().position(|(m, _)| m == measure);
                 let was = current.iter().find(|(m, _)| m == measure).map(|(_, limit)| *limit);

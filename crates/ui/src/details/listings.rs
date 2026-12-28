@@ -8,17 +8,22 @@ use app::{plural, Entry, State};
 use eframe::egui::{pos2, vec2, Align2, RichText, ScrollArea, Sense, Ui};
 use item::Measure;
 use pricing::{Comparable, PriceResult};
+use std::ops::Range;
 use trade::{currency_names, unix_now};
 
 /// Where the columns begin; the last one is aligned to the right edge.
 const COLUMNS: [f32; 5] = [158.0, 196.0, 234.0, 272.0, 310.0];
-pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State) {
+/// The names of the columns, and one listing.
+pub(super) const HEAD: f32 = 20.0;
+pub(super) const ROW: f32 = 24.0;
+
+/// `scrolls`: the whole of it is in something that scrolls already.
+pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: &State, scrolls: bool) {
     let t = theme();
     let all = &result.estimate.comparables;
     if all.is_empty() {
         ui.add_space(6.0);
-        // A low panel has no room for all of it.
-        ScrollArea::vertical().id_salt(("nothing", entry.id)).min_scrolled_height(0.0).show(ui, |ui| {
+        let words = |ui: &mut Ui| {
             let text = if result.estimate.unknown_currency > 0 {
                 "All the listings found are priced in currencies without a known exchange rate."
             } else {
@@ -32,11 +37,16 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
                 note(ui, format!("Only these {}s were searched for: {only}.", entry.item.noun()), t.dim);
                 note(ui, switches, t.dim);
             }
-        });
+        };
+        if scrolls {
+            return words(ui);
+        }
+        // There is not always room for all of it.
+        ScrollArea::vertical().id_salt(("nothing", entry.id)).min_scrolled_height(0.0).show(ui, words);
         return;
     }
     let width = ui.available_width();
-    let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    let (head, _) = ui.allocate_exact_size(vec2(width, HEAD), Sense::hover());
     let y = head.center().y;
     ui.painter().text(pos2(head.left() + 8.0, y), Align2::LEFT_CENTER, "Price", regular(11.5), t.faint);
     ui.painter().text(pos2(head.right() - 12.0, y), Align2::RIGHT_CENTER, "Listed", regular(11.5), t.faint);
@@ -49,16 +59,23 @@ pub(super) fn listings(ui: &mut Ui, entry: &Entry, result: &PriceResult, state: 
 
     // Set here, because `show_rows` counts with it. Every item keeps its own scroll position.
     ui.spacing_mut().item_spacing.y = 0.0;
-    ScrollArea::vertical().id_salt(("listings", entry.id)).auto_shrink([false; 2]).show_rows(ui, 24.0, all.len(), |ui, rows| {
+    let rows = |ui: &mut Ui, rows: Range<usize>| {
         for i in rows {
             listing(ui, i, &all[i], &measures, result.found_at, state);
         }
-    });
+    };
+    if scrolls {
+        return rows(ui, 0..all.len());
+    }
+    ScrollArea::vertical().id_salt(("listings", entry.id)).auto_shrink([false; 2]).show_rows(ui, ROW, all.len(), rows);
 }
 
 fn listing(ui: &mut Ui, index: usize, c: &Comparable, own: &[(Measure, i32)], found_at: i64, state: &State) {
     let t = theme();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let p = ui.painter();
     if response.hovered() {
         p.rect_filled(rect, 3, t.hover);

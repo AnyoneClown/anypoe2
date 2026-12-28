@@ -75,11 +75,13 @@ chips: -Sockets: 4
 - 8% to all Elemental Resistances per Socket filled | variant |  | >= 7
 - 10% increased Movement Speed | variant |  | >= 10
 === Unidentified, Exact
-chips: -Sockets: 1, -Unidentified: 2, +Unidentified
+chips: -Sockets: 1, -Unidentified Tier: 2, +Unidentified
 === UnidentifiedBelt, Exact
 chips: +Unidentified
 + Has 1 Charm Slot | implicit |  | >= 1
 (- 20% increased Charm Charges gained) | implicit |  | >= 20
+=== UnidentifiedTimeless, Exact
+chips: +Unidentified
 === New, Pseudo
 chips: -Sockets: 1
 + 75 to maximum Life | explicit |  | >= 73

@@ -148,10 +148,115 @@ fn a_map_far_below_is_seen_when_it_is_opened() {
 }
 
 #[test]
+fn the_keyboard_reaches_every_map_in_sight() {
+    let runs = (0..25).map(|n| run("Augury", 80, 200 * (25 - n), 100)).collect();
+    assert!(page(runs, false).stops(Key::Tab, Modifiers::NONE) > 25);
+}
+
+#[test]
 fn a_long_break_ends_the_session() {
     let old = |name: &str, ago: i64| run(name, 80, ago, 120);
     let screen = page(vec![old("Augury", 5 * HOUR), old("Headland", 4 * HOUR)], false);
     assert!(screen.sees("Last session") && screen.sees("Headland") && !screen.sees("This session"));
+}
+
+#[test]
+fn the_last_session_tells_which_day_it_was() {
+    // Below the line of the maps are the first and the last time, and as many round ones as there is room for.
+    let ends_with_time = |text: &str| text.len() > 5 && text.as_bytes()[text.len() - 3] == b':';
+    for (days, minutes) in [(1, 4), (2, 40), (3, 75), (4, 100), (5, 130), (5, 200), (4, 290), (9, 400), (12, 700)] {
+        let ago = days * 24 * HOUR;
+        // One map every hour, so that it is one session.
+        let mut runs: Vec<_> = (0..=minutes / 60).rev().map(|i| run("Augury", 80, ago + i * HOUR, 120)).collect();
+        runs[0].started = runs.last().unwrap().ended - minutes * 60;
+        let screen = page(runs, false);
+        let day = screen.texts.iter().find(|(text, _)| ends_with_time(text));
+        let (day, place) = day.unwrap_or_else(|| panic!("no day: {:?}", screen.texts));
+        assert_eq!(day.contains("day "), days < 7, "{day}");
+        let mut line: Vec<_> = screen.texts.iter().filter(|(_, r)| (r.center().y - place.center().y).abs() < 2.0).collect();
+        line.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        assert!(line.len() >= 2 && line[0].0 == *day, "{line:?}");
+        assert!(line.windows(2).all(|pair| pair[0].1.right() + 8.0 < pair[1].1.left()), "{line:?}");
+    }
+    assert!(!page(three(), false).texts.iter().any(|(text, _)| ends_with_time(text)), "everybody knows which day it is now");
+}
+
+#[test]
+fn a_tower_is_no_map_in_the_small_clock_either() {
+    let mut tower = run("Sinking Spire", 79, 0, 0);
+    tower.is_map = false;
+    let mut screen = page(vec![tower.clone()], true);
+    assert!(screen.sees("not a usual map") && !screen.sees("no map yet"));
+    let mut runs = three();
+    runs.push(tower);
+    played(&mut screen, runs, true);
+    assert!(screen.sees("not a usual map") && !screen.sees("map 3"));
+    let (words, title) = (place(&screen, "not a usual map"), place(&screen, "Clock over the game"));
+    assert!(words.left() > 5.0 && words.right() + 5.0 < title.left(), "{words:?} {title:?}");
+    screen.click("Sinking Spire");
+    assert_eq!(screen.texts.iter().filter(|(text, _)| text == "not a usual map").count(), 2, "{:?}", screen.texts);
+}
+
+fn place(screen: &Screen, text: &str) -> Rect {
+    screen.texts.iter().find(|(shown, _)| shown == text).unwrap_or_else(|| panic!("{text}: {:?}", screen.texts)).1
+}
+
+#[test]
+fn the_keyboard_stops_only_where_it_does_something() {
+    let mut screen = page(three(), false);
+    screen.click("Augury");
+    let stops = |screen: &mut Screen| {
+        let mut all: Vec<egui::Id> = Vec::new();
+        for _ in 0..60 {
+            screen.key(Key::Tab, Modifiers::NONE);
+            let focused = screen.context.memory(|memory| memory.focused());
+            all.extend(focused.filter(|id| !all.contains(id)));
+        }
+        all.len()
+    };
+    let with_details = stops(&mut screen);
+    screen.click("30 days");
+    let days = stops(&mut screen);
+    assert_eq!(with_details, days + 4, "the three rows and the cross of the details");
+}
+
+#[test]
+fn another_run_of_a_map_tells_how_long_ago_it_was() {
+    let mut runs = three();
+    let mut old = run("Augury", 80, 101 * HOUR, 363);
+    old.deaths = 1;
+    runs.splice(0..0, [old, run("Augury", 80, 25 * HOUR, 200)]);
+    let mut screen = page(runs, false);
+    screen.click("Augury");
+    let hint = |screen: &mut Screen, number: f32| {
+        // The bars are above the line at the end of the card.
+        let card = place(screen, "quickest");
+        screen.hover(egui::pos2(23.0 + 60.0 * (number + 0.4), card.bottom() + 40.0));
+        let hint = screen.texts.iter().find(|(text, _)| text.contains("ago")).unwrap_or_else(|| panic!("{:?}", screen.texts));
+        hint.0.clone()
+    };
+    let first = hint(&mut screen, 0.0);
+    assert!(first.starts_with("6:03 on ") && first.ends_with(", 1 death\n4 d ago"), "{first}");
+    let second = hint(&mut screen, 1.0);
+    assert!(second.starts_with("3:20 ") && second.ends_with("\n1 d ago") && !second.contains("on Yesterday"), "{second}");
+}
+
+#[test]
+fn the_days_tell_what_is_left_out() {
+    let mut runs: Vec<_> = (0..6).map(|i| run("Augury", 80, (60 - i) * HOUR, 100)).collect();
+    runs.push(run("Crypt", 72, 40 * HOUR, 300));
+    let mut screen = page(runs.clone(), false);
+    screen.click("30 days");
+    screen.hover(place(&screen, "maps").center());
+    assert!(screen.sees("In the last 30 days. The bars below are only the last 14 of them."), "{:?}", screen.texts);
+    let left_out = |screen: &mut Screen| {
+        screen.hover(place(screen, "Area level").center());
+        screen.texts.iter().any(|(text, _)| text.contains("fewer than five maps"))
+    };
+    assert!(left_out(&mut screen));
+    runs.pop();
+    played(&mut screen, runs, false);
+    assert!(!left_out(&mut screen), "every level is there");
 }
 
 #[test]

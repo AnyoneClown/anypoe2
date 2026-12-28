@@ -197,6 +197,11 @@ impl Entry {
         self.outdated
     }
 
+    /// The price was found for what is chosen by hand now, though the settings may be others than then.
+    pub fn has_same_choice(&self, settings: &Settings) -> bool {
+        self.conditions.as_ref().is_some_and(|found_with| found_with.is_same_search(&self.conditions_now(settings)))
+    }
+
     /// A new search can tell something new about this item.
     pub fn needs_search(&self) -> bool {
         !self.is_queued() && self.status != Status::Choosing && (matches!(self.status, Status::Failed(_)) || self.is_old() || self.outdated)

@@ -8,7 +8,7 @@ fn every_state() -> Network {
     let source = "http://a.very.long.name.of.a.proxy.example.com:8080";
     let later = Instant::now() + Duration::from_secs(3500);
     let down = Health::Down { until: later, why: "this is not an HTTP proxy, or it is out of order".into() };
-    let usage = |used, max, period| Usage { max, period, ends: vec![later; used] };
+    let usage = |used, max, period| Usage { max, allowed: max, period, ends: vec![later; used] };
     let usage = vec![usage(5, 5, 10), usage(599, 600, 21600)];
     let route = |source: &str, health, limited_until, usage| RouteStatus {
         source: source.into(),
@@ -80,7 +80,7 @@ fn the_empty_page_has_room_for_everything() {
             let lines = [
                 "Pack Size",
                 "Nothing to price yet",
-                "One press adds one waystone, tablet, rare item or stack of currency.",
+                "One press adds a waystone, a tablet, currency, a rare or a unique item.",
                 "Hold the hotkey and move over waystones and tablets to price all of them.",
                 "price the item under the cursor",
                 "add up the prices in the inventory",
@@ -100,6 +100,113 @@ fn the_empty_page_has_room_for_everything() {
         let screen = Screen::new(Settings { hotkey_add: hotkey_add.into(), ..Settings::default() });
         assert!(!screen.texts.iter().any(|(text, _)| text.starts_with("Hold the hotkey")), "{hotkey_add:?} cannot be held");
     }
+}
+
+/// They are in the middle, and do not run from one edge of the panel to the other.
+#[test]
+fn the_words_of_an_empty_page_keep_away_from_the_edges() {
+    let mut screen = Screen::new(Settings { account: "Me#1234".into(), ..Settings::default() });
+    let look = |screen: &mut Screen, beginning: &str| {
+        screen.wait();
+        let found = screen.texts.iter().find(|(text, _)| text.starts_with(beginning));
+        let place = found.unwrap_or_else(|| panic!("{beginning:?} is missing: {:?}", screen.texts)).1;
+        assert!(place.width() <= 340.0 && (place.center().x - SIZE.x / 2.0).abs() < 2.0, "{beginning:?}: {place}");
+    };
+    screen.click("Shop");
+    look(&mut screen, "The check tells");
+    screen.click("Sales");
+    look(&mut screen, "Trade does not tell");
+    screen.click("For sale");
+    screen.state().settings.account.clear();
+    look(&mut screen, "Write the name of your account");
+    screen.click("Maps");
+    look(&mut screen, "The maps are counted from the log");
+}
+
+/// Whoever goes through the panel with Tab sees what Space and Enter would do.
+#[test]
+fn every_stop_of_the_keyboard_is_marked() {
+    for modifiers in [None, Some("Modifiers 1"), Some("Modifiers 4")] {
+        let settings = Settings::default();
+        let mut screen = if modifiers == Some("Modifiers 4") { Screen::with_tablet(settings) } else { Screen::with_stones(settings) };
+        if let Some(tab) = modifiers {
+            screen.click(tab);
+        }
+        screen.state().entries[0].priced_at = Some(unix_now() - 3600);
+        let mut stops = 0;
+        for _ in 0..40 {
+            screen.key(Key::Tab, Modifiers::NONE);
+            let Some(place) = screen.context.memory(|m| m.focused()).and_then(|id| screen.context.read_response(id)) else { continue };
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), ..Default::default() };
+            let mut output = screen.context.clone().run_ui(input, |ui| screen.app.frame(ui));
+            output.textures_delta.clear();
+            if place.rect.height() == TITLE_HEIGHT && place.rect.width() == SIZE.x {
+                continue; // the panel is dragged by its title, and no key does that
+            }
+            let is_row = place.rect.width() == SIZE.x;
+            let is_mark = |shape: &Shape| {
+                let Shape::Rect(shape) = shape else { return false };
+                let is_accent = crate::theme::THEMES.iter().any(|t| [t.accent, t.accent.gamma_multiply(0.8)].contains(&shape.stroke.color));
+                is_accent && shape.rect.intersects(place.rect) && (shape.stroke.width == 1.5 || is_row && shape.rect.height() > 40.0)
+            };
+            assert!(output.shapes.iter().any(|clipped| is_mark(&clipped.shape)), "nothing marks {}", place.rect);
+            stops += 1;
+        }
+        assert!(stops > 30, "{stops}");
+    }
+}
+
+const BACK: Modifiers = Modifiers { shift: true, ..Modifiers::NONE };
+
+/// Or Space and Enter would change something that nobody sees.
+#[test]
+fn whatever_the_keyboard_comes_to_is_in_sight() {
+    let regexes: Vec<_> = (0..20).map(|n| settings::SavedRegex::new("", &format!("tier {n}")).unwrap()).collect();
+    let proxies: Vec<_> = (0..12).map(|n| format!("http://1.2.3.{n}:8080")).collect();
+    let of = |page: &str| {
+        let mut screen = Screen::with_tablet(Settings { regexes: regexes.clone(), proxies: proxies.clone(), ..Settings::default() });
+        screen.size.y = 690.0;
+        match page {
+            "Prices" => (0..12).for_each(|n| assert!(screen.state().add(&stone(&format!("Stone {n}"))))),
+            "Regex" | "Modifiers 4" => screen.click(page),
+            _ => screen.open_settings(page),
+        }
+        screen.wait();
+        screen
+    };
+    std::thread::scope(|scope| {
+        for (page, least) in [("Prices", 25), ("Modifiers 4", 25), ("Regex", 25), ("Search", 20), ("Panel", 25), ("Proxies", 25)] {
+            scope.spawn(move || {
+                assert!(of(page).stops(Key::Tab, Modifiers::NONE) >= least, "{page}");
+                assert!(of(page).stops(Key::Tab, BACK) >= least, "{page}");
+                let mut screen = of(page);
+                screen.key(Key::Tab, Modifiers::NONE);
+                screen.stops(Key::ArrowDown, Modifiers::NONE);
+            });
+        }
+    });
+}
+
+/// Only the key that brings the keyboard somewhere scrolls to that place.
+#[test]
+fn nobody_is_pulled_back_to_where_the_keyboard_is() {
+    let mut screen = Screen::new(Settings::default());
+    screen.size.y = 690.0;
+    screen.has_keyboard = Some(true);
+    screen.open_settings("Search");
+    let (first, switch) = ("What to search", "Accept weaker ones when there are too few");
+    (0..20).for_each(|_| screen.key(Key::Tab, Modifiers::NONE));
+    assert!(!screen.sees(first), "{:?}", screen.texts);
+    screen.scroll(Pos2::new(200.0, 400.0), 2000.0);
+    assert!(screen.sees(first), "{:?}", screen.texts);
+    let picture = screen.texts.clone();
+    // The game is clicked, and then a switch in the panel.
+    for has_keyboard in [false, true] {
+        screen.has_keyboard = Some(has_keyboard);
+        screen.wait();
+    }
+    screen.click(switch);
+    assert_eq!(screen.moved(&picture), Vec::<String>::new());
 }
 
 /// New fonts are there only from the next pass on, so the first picture with such a name needs two of them.

@@ -26,6 +26,8 @@ pub struct Road {
     pub look: Option<Look>,
     /// Every one of them has taken some experience that the look does not know of.
     pub deaths_since: u32,
+    /// A look tells now what is ahead: enough was played, and there was none yet, or it came too early.
+    pub is_due: bool,
     pub ahead: Option<Ahead>,
     /// The character, if the log tells when it has reached this level.
     pub(crate) who: Option<u32>,
@@ -66,11 +68,16 @@ impl Road {
         };
         let look = last.filter(|look| look.at >= start.at).copied();
         let runs = || played.finished().iter().filter(|run| run.started >= start.at && run.is_of(who));
-        let later = || runs().filter(|run| look.is_some_and(|look| run.started > look.at));
+        // Also the one in which the player has looked: it was not finished then, so it was not counted.
+        let later = || {
+            let maps = runs().filter(|run| run.is_map);
+            maps.filter(|run| look.is_some_and(|look| run.started >= look.at || run.has_player(look.at, None, played)))
+        };
+        let maps = runs().filter(|run| run.is_map).count();
         let ahead = look.and_then(|look| {
             let gain = Gain::of(&[start, look], played).filter(|gain| gain.maps >= ENOUGH)?;
             let (maps, seconds) = gain.to_next().filter(|(maps, _)| *maps <= MOST)?;
-            let left = maps.saturating_sub(later().filter(|run| run.is_map).count() as u32).max(1);
+            let left = maps.saturating_sub(later().count() as u32).max(1);
             Some(Ahead {
                 maps: left,
                 seconds: (seconds as u64 * left as u64 / maps.max(1) as u64) as u32,
@@ -82,15 +89,16 @@ impl Road {
             level: start.experience.level(),
             since: start.at,
             is_whole: reached.is_some(),
-            maps: runs().filter(|run| run.is_map).count(),
+            maps,
             seconds: runs().map(|run| run.seconds).sum(),
             deaths: runs().map(|run| run.deaths).sum(),
             look,
             // Also those in the map in which the player has looked, and in the one the player is in now.
             deaths_since: look.map_or(0, |look| {
                 let all = played.runs.iter().filter(|run| run.is_of(who));
-                all.flat_map(|run| run.deaths_at(played.inside_since)).filter(|at| *at > look.at).count() as u32
+                all.flat_map(|run| run.deaths_at(played.inside_since)).filter(|at| *at >= look.at).count() as u32
             }),
+            is_due: ahead.is_none() && maps >= ENOUGH && (look.is_none() || later().next().is_some()),
             ahead,
             who,
         })
@@ -100,6 +108,8 @@ impl Road {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line::Event;
+    use crate::played::Reader;
     use crate::{Happened, Moment, Reached, Run};
 
     /// Maps of three minutes that begin every four minutes, and level 95 was reached before the first one.
@@ -148,6 +158,82 @@ mod tests {
     }
 
     #[test]
+    fn the_map_of_the_look_brings_the_level_closer_when_it_is_finished() {
+        // A minute after the beginning of the last of so many maps the player looks, and is still there.
+        let still_there = |maps: i64| {
+            let mut played = played(maps);
+            let last = played.runs.last_mut().unwrap();
+            (last.seconds, last.ended, last.stays) = (0, last.started, Vec::new());
+            (played.is_inside, played.inside_since) = (true, Some(last.started));
+            played
+        };
+        let left = |maps: i64, played: &Played| {
+            let looks = [look(1000 + (maps - 1) * 240 + 60, 95, 0.25)];
+            Road::of(&looks, played).unwrap().ahead.map(|ahead| ahead.maps)
+        };
+        assert_eq!([left(10, &still_there(10)), left(10, &played(10)), left(10, &played(11))], [Some(27), Some(26), Some(25)]);
+        // Four maps were not enough, and nothing new was read.
+        assert_eq!([left(5, &still_there(5)), left(5, &played(5)), left(6, &played(6))], [None, None, Some(14)]);
+        let mut with_tower = played(10);
+        with_tower.runs[9].is_map = false;
+        assert_eq!(left(10, &with_tower), Some(27));
+    }
+
+    #[test]
+    fn a_map_that_goes_on_after_the_look_is_counted_once() {
+        let mut played = played(10);
+        let looks = [look(1000 + 10 * 240 - 10, 95, 0.25)];
+        let left = |played: &Played| Road::of(&looks, played).unwrap().ahead.unwrap().maps;
+        assert_eq!(left(&played), 30);
+        let back = 1000 + 10 * 240;
+        (played.is_inside, played.inside_since) = (true, Some(back));
+        assert_eq!(left(&played), 30);
+        (played.is_inside, played.inside_since) = (false, None);
+        let last = &mut played.runs[9];
+        last.stays.push((back, back + 100));
+        (last.seconds, last.ended) = (280, back + 100);
+        assert_eq!(left(&played), 30);
+    }
+
+    #[test]
+    fn a_long_silence_in_the_map_of_the_look_changes_no_forecast() {
+        // The game is not in English, so nothing tells that nobody is there. This was its last line before the look.
+        for last in [3202, 3230] {
+            let mut reader = Reader::default();
+            let enter = |reader: &mut Reader, at: i64| {
+                reader.read(at, Event::Area { id: "MapAugury", level: 80, seed: at as u32 });
+                reader.read(at + 2, Event::Loaded);
+            };
+            let go_home = |reader: &mut Reader, at: i64| {
+                reader.read(at, Event::Leaving);
+                reader.read(at + 1, Event::Area { id: "HideoutFelled", level: 65, seed: 1 });
+            };
+            for i in 0..9 {
+                enter(&mut reader, 1000 + i * 240);
+                go_home(&mut reader, 1180 + i * 240);
+            }
+            enter(&mut reader, 3200);
+            reader.read(last, Event::Other);
+            let looks = [look(900, 95, 0.0), look(3270, 95, 0.25)];
+            let ahead = |played: &Played| Road::of(&looks, played).unwrap().ahead.unwrap();
+            let told = ahead(&reader.played);
+            // The game may have ended without a word too.
+            let mut crashed = Reader::default();
+            (crashed.played, crashed.at) = (reader.played.clone(), last);
+            crashed.end();
+            assert_eq!(ahead(&crashed.played).maps, told.maps - 1, "this map is over");
+            // They come back from their dinner and play it to the end.
+            reader.read(4800, Event::Other);
+            assert_eq!(ahead(&reader.played), told, "nothing new was read");
+            go_home(&mut reader, 4900);
+            assert_eq!(ahead(&reader.played).maps, told.maps - 1, "one map more is finished");
+            // In the hideout they look once more, and it has brought something.
+            let gain = Gain::of(&[looks[1], look(4910, 95, 0.28)], &reader.played);
+            assert_eq!(gain.map(|gain| gain.maps), Some(1));
+        }
+    }
+
+    #[test]
     fn a_death_in_the_map_of_the_look_counts_if_it_came_later() {
         let mut played = played(10);
         let looks = [look(1000 + 9 * 240 + 60, 95, 0.25)];
@@ -178,6 +264,18 @@ mod tests {
         // The other one is played now.
         let road = Road::of(&[alone], &played).unwrap();
         assert_eq!((road.level, road.maps, road.ahead), (80, 10, None));
+    }
+
+    #[test]
+    fn after_an_early_look_another_one_is_due_when_there_are_enough_maps() {
+        let look_after = |maps: i64| look(1000 + maps * 240 - 10, 95, 0.025 * maps as f64);
+        let is_due = |looks: &[Look], maps: i64| Road::of(looks, &played(maps)).unwrap().is_due;
+        assert_eq!([2, 4, 5, 20].map(|maps| is_due(&[look_after(2)], maps)), [false, false, true, true]);
+        assert_eq!([5, 20].map(|maps| is_due(&[look_after(0)], maps)), [true, true]);
+        assert!(!is_due(&[look_after(2), look_after(5)], 5), "it has told how many are left");
+        assert_eq!([4, 5, 20].map(|maps| is_due(&[], maps)), [false, true, true], "the first look");
+        // Nothing was gained in all these maps, and nothing was played after the look.
+        assert!(!is_due(&[look(1000 + 20 * 240, 95, 0.0)], 20));
     }
 
     #[test]

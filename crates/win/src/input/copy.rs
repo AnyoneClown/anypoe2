@@ -191,7 +191,8 @@ impl Input {
             // In the stash it is the same card that comes when the cursor rests on the stack.
             let stack = game_area().and_then(|game| self.prices.marks.stack_at(game, point));
             let at = stack.map_or(point, |(middle, _)| middle);
-            self.show_tip(Tip::price(at, known.id, is_marked, Instant::now()));
+            let cell = game_area().and_then(|game| self.prices.marks.cell_at(game, point));
+            self.show_tip(Tip::price(at, known.id, is_marked, Instant::now()).within(cell));
         }
         let before = self.added.filter(|added| added.id == known.id).map_or(Before::New, |added| added.before);
         let is_stuck = self.shared.lock().is_stuck();

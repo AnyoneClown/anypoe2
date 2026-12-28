@@ -5,12 +5,14 @@ use super::{tabs, App, Guarded, SettingsPage, NOTICE_TIME, SAME_PLACE};
 use app::{count, State, Trouble, Update};
 use eframe::egui;
 use item::{Limits, Measure};
+use net::Source;
 use settings::{SavedRegex, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 use update::Release;
 
-/// Two clicks on the cross or on `Remove all` closer to each other than this, in seconds, are one hasty click.
+/// Two clicks on the cross, on `Remove all` or on the bin of a proxy closer to each other than this, in seconds, are one
+/// hasty click.
 pub(super) const HASTY: f64 = 0.6;
 
 /// Drawing only reads the state and collects these. They are carried out afterwards.
@@ -34,8 +36,8 @@ pub(super) enum Action {
     ForgetModifier(Measure),
     Arrange,
     AddProxies(Vec<String>),
+    /// This one and the next ask first.
     RemoveProxies(Vec<String>),
-    /// Asks first.
     RemoveAllProxies,
     UseOwnConnection(bool),
     CheckProxies,
@@ -82,13 +84,24 @@ pub(super) enum Action {
     EndDrag,
 }
 
-/// What is lost when the list cannot be saved, if there is anything.
+/// What is lost when `list.json` cannot be saved, if there is anything.
 pub(super) fn at_stake(state: &State) -> Option<String> {
     if !state.entries.is_empty() {
         return Some(count(&state.entries));
     }
-    let is_empty = state.shop.wares.is_empty() && state.shop.sales.is_empty();
-    (!is_empty).then(|| "the data of your shop".into())
+    if !state.shop.wares.is_empty() || !state.shop.sales.is_empty() {
+        return Some("the data of your shop".into());
+    }
+    // The maps themselves are read from the log of the game again.
+    (!state.maps.looks.is_empty()).then(|| "the experience you looked at".into())
+}
+
+/// What a line on the Proxies tab is called in a question. Passwords are never shown.
+fn name(source: Source) -> String {
+    match source {
+        Source::List(_) => format!("the list from {}", source.name()),
+        Source::Proxy(_) => source.name(),
+    }
 }
 
 impl App {
@@ -277,24 +290,13 @@ impl App {
                 let known = std::mem::take(&mut s.proxies);
                 s.proxies = known.iter().cloned().chain(new.into_iter().filter(|p| !known.contains(p))).collect();
             }),
-            Action::RemoveProxies(gone) => self.change_settings(|s| {
-                s.proxies.retain(|p| !gone.contains(p));
-                s.own_connection |= s.proxies.is_empty();
-            }),
+            Action::RemoveProxies(gone) => {
+                let names: Vec<String> = gone.iter().filter_map(|line| Source::parse(line).ok()).map(name).collect();
+                self.remove_proxies(context, gone, format!("Click again to remove {}", names.join(", ")));
+            }
             Action::RemoveAllProxies => {
-                let now = context.input(|i| i.time);
-                match self.removal_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64()) {
-                    Some(time) if time < HASTY => return, // it is still the first click
-                    Some(_) => {
-                        self.removal_asked = None;
-                        self.change_settings(|s| (s.proxies, s.own_connection) = (Vec::new(), true));
-                        self.shared.lock().notice = None; // it has been answered
-                    }
-                    None => {
-                        self.removal_asked = Some(now);
-                        self.shared.lock().notify("Click again to remove all the proxies and their passwords");
-                    }
-                }
+                let all = self.shared.lock().settings.proxies.clone();
+                self.remove_proxies(context, all, "Click again to remove all the proxies and their passwords".into());
             }
             Action::UseOwnConnection(on) => self.change_settings(|s| s.own_connection = on),
             Action::CheckProxies => self.shared.lock().check_proxies(),
@@ -324,7 +326,12 @@ impl App {
             Action::CloseDetails => self.shared.show_details(false),
             Action::Remove(id) => self.shared.lock().remove(id),
             Action::Search(id, custom) => {
-                let item = self.shared.lock().find(id).map(|entry| entry.item.clone()).filter(|item| item.gear().is_some());
+                // Whoever only asks once more chooses nothing, and may have chosen otherwise on another one of the class since.
+                let item = {
+                    let state = self.shared.lock();
+                    let entry = state.find(id).filter(|entry| entry.custom != custom && entry.item.gear().is_some());
+                    entry.map(|entry| entry.item.clone())
+                };
                 if let Some((item, chosen)) = item.zip(custom.as_ref()) {
                     self.change_settings(|s| s.remember_choice(&item, chosen));
                 }
@@ -332,7 +339,13 @@ impl App {
             }
             Action::Reprice => self.shared.lock().reprice(),
             Action::Clear => self.shared.lock().clear(),
-            Action::Dismiss(trouble) => drop(self.shared.lock().troubles.remove(&trouble)),
+            Action::Dismiss(trouble) => {
+                self.shared.lock().troubles.remove(&trouble);
+                if trouble == Trouble::LeagueOver {
+                    self.shared.lock().settings.league_message.clear();
+                    self.shared.save_settings_later(); // or it would be there again after the next start
+                }
+            }
             Action::Undo => {
                 let regex = {
                     let mut state = self.shared.lock();
@@ -350,6 +363,27 @@ impl App {
             }
         }
         self.shared.changed();
+    }
+
+    /// Nothing brings a login or a link back, so the first click only asks, and the second one on the same line removes it.
+    fn remove_proxies(&mut self, context: &egui::Context, gone: Vec<String>, question: String) {
+        let now = context.input(|i| i.time);
+        let asked = self.removal_asked.as_ref().filter(|(_, about)| *about == gone).map(|(at, _)| now - at);
+        match asked.filter(|time| *time < NOTICE_TIME.as_secs_f64()) {
+            Some(time) if time < HASTY => {} // it is still the first click
+            Some(_) => {
+                self.removal_asked = None;
+                self.change_settings(|s| {
+                    s.proxies.retain(|p| !gone.contains(p));
+                    s.own_connection |= s.proxies.is_empty();
+                });
+                self.shared.lock().notice = None; // it has been answered
+            }
+            None => {
+                self.removal_asked = Some((now, gone));
+                self.shared.lock().notify(question);
+            }
+        }
     }
 
     /// Saves everything, and returns whether the program may close now. When something would be lost, the player is asked

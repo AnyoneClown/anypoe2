@@ -5,6 +5,7 @@ use crate::shop::{Check, Found};
 use crate::{LockedState, State};
 use net::retry::pause;
 use net::Kind;
+use settings::Settings;
 use std::time::Instant;
 use trade::{Call, Market, Offer, SearchResult, TradeError};
 
@@ -79,17 +80,15 @@ impl Request {
 impl ShopCheck {
     /// What has to be asked next, and the number of the question. `spare`: whether a search may be spent on it.
     pub(super) fn next(&mut self, state: &mut LockedState, now: Instant, spare: bool) -> Option<(u64, Request)> {
-        let (account, league) = (state.settings.account.trim(), state.settings.league.as_str());
-        if self.steps.as_ref().is_some_and(|steps| steps.account != account || steps.league != league) {
-            *self = Self { number: self.number, ..Self::default() };
-        }
+        self.forget_another(&state.settings);
         if state.shop.check == Check::Wanted {
-            let (account, league) = (account.to_string(), league.to_string());
+            let (account, league) = (state.settings.account.trim().to_string(), state.settings.league.clone());
             if !state.shop.is_of(&account, &league) {
                 state.shop.close();
                 (state.shop.account, state.shop.league) = (account.clone(), league.clone());
             }
             state.shop.check = Check::Running;
+            self.number += 1; // whatever is still on its way was meant for an earlier check
             self.retry_at = None;
             self.steps = Some(Steps {
                 account,
@@ -119,6 +118,14 @@ impl ShopCheck {
         Some((self.number, request))
     }
 
+    /// The player has chosen another account or league, and nobody wants to know the rest of the check any more.
+    fn forget_another(&mut self, settings: &Settings) {
+        let is_of = |steps: &Steps| (steps.account.as_str(), &steps.league) == (settings.account.trim(), &settings.league);
+        if self.steps.as_ref().is_some_and(|steps| !is_of(steps)) {
+            *self = Self { number: self.number, ..Self::default() };
+        }
+    }
+
     /// No address may send the last request now.
     pub(super) fn put_off(&mut self, until: Instant) {
         self.retry_at = Some(until);
@@ -139,6 +146,7 @@ impl ShopCheck {
         now: Instant,
         time: i64,
     ) -> Option<Found> {
+        self.forget_another(&state.settings);
         let steps = self.steps.as_mut().filter(|_| self.number == number)?;
         steps.is_waiting = false;
         let failed = match answer {

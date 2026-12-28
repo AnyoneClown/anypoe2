@@ -155,6 +155,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!((s.league.as_str(), s.hotkey_add.as_str(), s.account.as_str()), ("Standard", "F4", "Me#1234"));
+        assert!(!s.league_is_stand_in, "nobody knows, and the player may have chosen it");
+        assert_eq!(s.league_message, "");
         assert_eq!(s.listing_status, ListingStatus::Online);
         assert_eq!(s.compare_by, ["pack", "drop"]);
         assert_eq!(s.sample, 5);
@@ -266,6 +268,8 @@ mod tests {
         assert!(alike(|s| s.undercut = 5) && alike(|s| s.skip_bait = false) && alike(|s| s.scale = 120));
         assert!(alike(|s| s.free_position = Some([1, 2])) && alike(|s| s.details_open = true));
         assert!(alike(|s| (s.clock, s.clock_place) = (true, Some([1, 2]))) && alike(|s| s.seen_pages.extend(["xp".to_string()])));
+        assert!(alike(|s| s.league_is_stand_in = true) && !alike(|s| s.league = "Standard".into()));
+        assert!(alike(|s| s.league_message = "Now comparing in Standard: Runes is over".into()));
         assert!(!alike(|s| s.sample = 9) && !alike(|s| s.similarity = 70) && !alike(|s| s.widen_search = false));
         assert!(!alike(|s| s.listing_status = ListingStatus::Any) && !alike(|s| s.listed_within = ListedWithin::Hour1));
     }
@@ -273,6 +277,8 @@ mod tests {
     #[test]
     fn saved_settings_are_read_back() {
         let s = Settings {
+            league_is_stand_in: true,
+            league_message: "Now comparing in Standard: Runes is over".into(),
             theme: ThemeName::Abyss,
             listed_within: ListedWithin::Days3,
             free_position: Some([1, -2]),

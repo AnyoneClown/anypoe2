@@ -6,8 +6,8 @@
 //! player saves or cancels.
 
 use super::footer::{one_line, problem, said, Line};
-use super::theme::{needs_system_fonts, regular, semibold, theme};
-use super::widgets::{button, elided, icon, icon_button, link, note, pieces, put, stroke, Icon, Tone, ROUND};
+use super::theme::{example_ink, needs_system_fonts, regular, semibold, theme};
+use super::widgets::{button, elided, follow_keyboard, icon, icon_button, link, note, pieces, put, stroke, Icon, Tone, ROUND};
 use super::{place, Action, SIDE};
 use app::State;
 use eframe::egui::{
@@ -116,7 +116,8 @@ impl RegexPage {
             ScrollArea::vertical().id_salt("regexes").auto_shrink([false; 2]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for (at, regex) in state.settings.regexes.iter().enumerate() {
-                    row(ui, at, regex, copied == Some(&regex.text), actions);
+                    // One out of sight has no pencil. With an id of its own every other one still keeps the keyboard.
+                    ui.push_id(at, |ui| row(ui, at, regex, copied == Some(&regex.text), actions));
                 }
                 ui.add_space(4.0);
             });
@@ -132,7 +133,7 @@ impl Form {
             ui.add_space(8.0);
             ui.label(RichText::new(text).size(14.0).color(t.text));
         };
-        let example = |text: &str| RichText::new(text).color(t.faint.gamma_multiply(0.7));
+        let example = |text: &str| RichText::new(text).color(example_ink(t));
         label(ui, "Regex");
         let field = TextEdit::multiline(&mut self.draft.text)
             .desired_rows(5)
@@ -307,6 +308,7 @@ fn line(ui: &Ui, words: &[(String, Color32)], size: f32, width: f32) -> std::syn
 fn row(ui: &mut Ui, at: usize, regex: &SavedRegex, is_copied: bool, actions: &mut Vec<Action>) {
     let t = theme();
     let (full, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    follow_keyboard(&response);
     if !ui.is_rect_visible(full) {
         return;
     }

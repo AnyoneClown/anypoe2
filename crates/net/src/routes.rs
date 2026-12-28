@@ -24,7 +24,7 @@ const MOST_TRIED: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Server {
     Trade,
-    /// What it thinks of an address says nothing about trade.
+    /// The history of the exchange. What it thinks of an address says nothing about trade.
     Other,
 }
 
@@ -112,7 +112,7 @@ impl Routes {
                 Ok(response) => {
                     let status = response.status().as_u16();
                     match receive(response) {
-                        Ok(body) => judge(status, body).map_err(|error| {
+                        Ok(body) => judge(server, status, body).map_err(|error| {
                             // Trade may refuse one address and answer another.
                             let refused = server == Server::Trade && matches!(error, TradeError::Refused(_));
                             Failure { error, address: refused && self.lock().routes.len() > 1 }

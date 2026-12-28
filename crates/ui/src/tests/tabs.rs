@@ -43,7 +43,7 @@ fn the_tabs_tell_what_is_going_on() {
 
 #[test]
 fn a_page_stays_as_it_was_left() {
-    let mut screen = Screen::new(Settings::default());
+    let mut screen = Screen::new(Settings { account: "Me#1234".into(), ..Settings::default() });
     screen.click("Shop");
     screen.click("Sales");
     assert!(screen.sees("No sales yet"));

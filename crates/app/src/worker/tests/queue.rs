@@ -362,6 +362,48 @@ fn a_press_during_a_long_pause_is_tried_at_once() {
     assert_eq!((pause(&mut w), w.market.searches.len()), (60, RETRY_PAUSES.len() + 1));
 }
 
+/// A rare item is not picked in the list, because it has a popup, but the player waits for it all the same.
+#[test]
+fn a_click_during_a_long_pause_is_tried_at_once_too() {
+    let failure = TradeError::Temporary("no connection".into());
+    let mut w = worker(vec![failure; RETRY_PAUSES.len() + 2], &[]);
+    tiers(1..3).iter().for_each(|stone| assert!(w.shared.lock().add(stone)));
+    let pause = |w: &mut Worker<Script>| (w.drain().unwrap() - Instant::now()).as_secs() + 1;
+    for _ in RETRY_PAUSES {
+        w.stop_waiting();
+        pause(&mut w);
+    }
+    let shared = w.shared.clone();
+    let picks = shared.lock().picks;
+    assert!(shared.lock().add(item::testing::BOOTS));
+    assert_eq!(pause(&mut w), RETRY_PAUSES[0], "whoever presses the key may know that the connection is back");
+    w.stop_waiting();
+    assert_eq!(pause(&mut w), 60);
+    shared.lock().search_again(3, Some(Vec::new()));
+    assert_eq!((pause(&mut w), shared.lock().picks), (RETRY_PAUSES[0], picks), "and the list does not scroll");
+}
+
+/// Everything is priced again, and the player presses the key on the oldest item.
+#[test]
+fn what_the_player_waits_for_comes_before_what_is_priced_again() {
+    let mut w = worker(vec![], &[]);
+    let stones = tiers(1..9);
+    stones.iter().for_each(|stone| assert!(w.shared.lock().add(stone)));
+    w.shared.lock().entries.iter_mut().for_each(|e| e.status = Status::Failed("no connection".into()));
+    w.shared.lock().reprice();
+    assert!(w.shared.lock().add(&stones[0]));
+    // One search at a time, and there is room in the long limits.
+    (w.market.free_searches, w.market.long_limits) = (Some(1), Some((100, Instant::now())));
+    let answers = hold(&mut w);
+    w.drain();
+    while !answers.borrow().is_empty() {
+        answers.take().into_iter().for_each(|answer| answer());
+        w.drain();
+    }
+    let tier = |query: &Value| query["query"]["filters"]["map_filters"]["filters"]["map_tier"]["min"].as_i64().unwrap();
+    assert_eq!(w.market.searches.iter().map(tier).collect::<Vec<_>>(), [1, 8, 7, 6, 5, 4, 3, 2]);
+}
+
 /// Everything in a long list is asked for again, and the player goes on looting.
 #[test]
 fn what_is_priced_again_leaves_searches_for_the_next_item() {

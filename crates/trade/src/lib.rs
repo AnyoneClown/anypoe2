@@ -115,7 +115,7 @@ pub trait Market {
         Ok(Box::new(|| Ok(Vec::new())))
     }
     /// Rates from the last finished hour; what was not exchanged then comes from older hours.
-    /// Fails only when not a single hour could be read.
+    /// Fails when not a single hour could be read, or when the connection has failed before the main ones were known.
     fn rates(&mut self, league: &str) -> Call<Rates>;
     /// What was exchanged in the game during the hour that began at this Unix time.
     fn goods(&mut self, _: &str, _hour: i64) -> Call<Goods> {
@@ -136,7 +136,7 @@ pub trait Market {
     }
     /// Sends the requests from these addresses from now on.
     fn connect(&mut self, _: &Connection) {}
-    /// Checks all proxies again, whatever is known about them.
+    /// Checks all proxies again, whatever is known about them, and the own connection if it does not work.
     fn check_all(&mut self) {}
     /// When the next check is due.
     fn next_check(&self) -> Option<Instant> {

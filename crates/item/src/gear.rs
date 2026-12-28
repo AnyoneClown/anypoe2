@@ -279,7 +279,7 @@ impl Gear {
     /// The same with the line that has the name of the type.
     pub(super) fn of_type(&self, line: &str) -> Self {
         let Some(named) = bases::named(self.class.category, self.language, line) else {
-            return Self { base: line.into(), picture: None, kind: None, ..self.clone() };
+            return Self { base: line.into(), picture: None, kind: uniques::type_called(line), ..self.clone() };
         };
         // Rather everything of the class than the price of another type.
         let kind = (!named.is_shared).then_some(named.base.names[0]);

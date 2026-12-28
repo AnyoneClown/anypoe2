@@ -181,7 +181,8 @@ impl Card {
         }
         let detail = match result.one(&rates, &state.settings).filter(|_| count > 1) {
             Some(one) => Detail::Each(count, Worth::of(&one)),
-            None if price.ex > 0.0 && price.ex < 0.7 => Detail::ForOne(format!("{:.0}", 1.0 / price.ex)),
+            // At least two of them, or this would say that one is worth a whole orb.
+            None if price.ex > 0.0 && 1.0 / price.ex >= 1.5 => Detail::ForOne(format!("{:.0}", 1.0 / price.ex)),
             None => price.other(&rates).map_or(Detail::Count(count), |other| Detail::Same(Worth::of(&other))),
         };
         let note = match &result.stack {
@@ -236,6 +237,7 @@ mod tests {
         assert_eq!(below(120.0), Detail::Same(worth("0.4", "divine")));
         assert_eq!(below(600.0), Detail::Same(worth("600", "exalted")));
         assert_eq!(below(0.05), Detail::ForOne("20".into()));
+        assert_eq!((below(0.6), below(0.68)), (Detail::ForOne("2".into()), Detail::Count(1)));
         assert_eq!(below(1.0), Detail::Count(1), "next to nothing in Divine Orbs");
     }
 

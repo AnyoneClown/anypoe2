@@ -13,7 +13,7 @@ mod panel;
 mod pricing;
 mod search;
 
-use super::footer::{self, one_line, said};
+use super::footer::{self, one_line, said, Line};
 use super::proxies::Proxies;
 use super::theme::{semibold, theme};
 use super::widgets::{button, link, note, segmented, Icon, Tone};
@@ -21,6 +21,7 @@ use super::{Action, SIDE};
 use app::{is_private_league, State};
 use eframe::egui::{self, Align, Frame, Key, Layout, Margin, Rect, RichText, ScrollArea, Ui};
 use settings::{Command, Settings};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -86,10 +87,13 @@ impl SettingsPage {
     pub(super) fn show(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<Action>) -> Rect {
         let t = theme();
         let before = (self.draft.theme, self.draft.opacity);
-        if self.draft.league == self.opened.league && self.draft.league != state.settings.league {
+        if !self.private_league && self.draft.league == self.opened.league && self.draft.league != state.settings.league {
             // The league was detected while the page was open.
             self.draft.league = state.settings.league.clone();
             self.opened.league = state.settings.league.clone();
+            // Otherwise a click on it would not be noticed.
+            self.draft.league_is_stand_in = state.settings.league_is_stand_in;
+            self.opened.league_is_stand_in = state.settings.league_is_stand_in;
         }
         // Escape first closes an open list or stops the capture, and only then the page.
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
@@ -104,8 +108,8 @@ impl SettingsPage {
             // As below the list, one line has the place for everything there is to say.
             let line = one_line(ui, Layout::left_to_right(Align::Center), |ui| {
                 // What has just been said is gone in a moment, and the problem stays.
-                if let Some(problem) = problem.filter(|_| state.notice.is_none()) {
-                    note(ui, problem, t.bad);
+                if let Some(problem) = problem.as_ref().filter(|_| state.notice.is_none()) {
+                    Line::of(problem.to_string(), t.bad).show(ui, state);
                 } else if let Some(line) = said(state).or_else(|| footer::problem(state)) {
                     line.show_with_link(ui, state, actions);
                 }
@@ -120,8 +124,8 @@ impl SettingsPage {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if link(ui, "Reset to defaults")
                         .on_hover_text(
-                            "Everything except the league, the account, the proxies, the modifiers you marked and the regexes \
-                             you saved. The panel goes back to its usual place too.",
+                            "Everything except the league, the account, the proxies, the modifiers you marked, what you look \
+                             for on rare items and the regexes you saved. The panel goes back to its usual place too.",
                         )
                         .clicked()
                     {
@@ -172,6 +176,9 @@ impl SettingsPage {
     /// The draft together with everything that has changed outside this page since it was opened.
     pub(super) fn merged(&self, current: &Settings) -> Settings {
         let mut settings = Settings {
+            // Whoever clicks on that very league wants to stay there.
+            league_is_stand_in: current.league_is_stand_in && self.draft.league_is_stand_in == self.opened.league_is_stand_in,
+            league_message: current.league_message.clone(),
             compare_by: current.compare_by.clone(),
             warn_mods: current.warn_mods.clone(),
             ignored_mods: current.ignored_mods.clone(),
@@ -204,7 +211,7 @@ impl SettingsPage {
 
     fn reset(&mut self, state: &State) {
         let old = std::mem::take(&mut self.draft);
-        self.draft.league = old.league;
+        (self.draft.league, self.draft.league_is_stand_in) = (old.league, old.league_is_stand_in);
         self.draft.account = old.account;
         self.refused = None;
         self.capture = None;
@@ -212,16 +219,18 @@ impl SettingsPage {
     }
 
     /// Why the settings cannot be saved.
-    fn problem(&self) -> Option<&'static str> {
+    fn problem(&self) -> Option<Cow<'static, str>> {
         let d = &self.draft;
         if self.private_league && !is_private_league(&d.league) {
-            return Some("The name of a private league ends with its number, for example (PL12345)");
+            return Some("The name of a private league ends with its number, for example (PL12345)".into());
         }
         if self.proxies.has_unsaved() {
-            return Some("Press Add on the Proxies tab, or clear the field there");
+            return Some("Press Add on the Proxies tab, or clear the field there".into());
         }
-        let keys: Vec<&String> = Command::ALL.iter().map(|command| command.hotkey(d)).filter(|key| !key.is_empty()).collect();
-        let repeated = keys.iter().enumerate().any(|(i, key)| keys[..i].contains(key));
-        repeated.then_some("Two actions have the same hotkey")
+        let mut pairs =
+            Command::ALL.iter().enumerate().flat_map(|(i, first)| Command::ALL[i + 1..].iter().map(move |second| (first, second)));
+        let (first, second) = pairs.find(|(first, second)| !first.hotkey(d).is_empty() && first.hotkey(d) == second.hotkey(d))?;
+        // The tab is long, so one of them may be out of sight.
+        Some(format!("Same hotkey: “{}” and “{}”", first.words().0, second.words().0).into())
     }
 }

@@ -3,13 +3,32 @@
 use super::icons::{icon, Icon};
 use super::{put, stroke, ROUND};
 use crate::theme::{regular, semibold, theme};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Rect, Response, Sense, StrokeKind, Ui, Vec2};
+use eframe::egui::style::ScrollAnimation;
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, CornerRadius, EventFilter, FocusDirection, Id, Rect, Response, Sense, StrokeKind, Ui, Vec2,
+};
 use settings::Choice;
 use std::ops::RangeInclusive;
 
 // ---------- buttons ----------
 
+/// Scrolls to what the keyboard has just come to, or Space would change something that nobody sees. A click never does that,
+/// and whoever turns the wheel afterwards is not pulled back.
+pub(crate) fn follow_keyboard(response: &Response) {
+    let (context, id) = (&response.ctx, response.id);
+    if !context.memory(|memory| memory.has_focus(id) && memory.focused_via() != Some(FocusDirection::None)) {
+        return;
+    }
+    // `gained_focus` does not tell about the arrows.
+    let pass = context.cumulative_pass_nr();
+    let last = context.data_mut(|data| data.get_temp_mut_or_default::<Option<(Id, u64)>>(Id::unique("keyboard")).replace((id, pass)));
+    if last.is_none_or(|(last, at)| last != id || at + 1 < pass) {
+        response.scroll_to_me_animation(None, ScrollAnimation::none());
+    }
+}
+
 pub(crate) fn focus_ring(ui: &Ui, rect: Rect, response: &Response) {
+    follow_keyboard(response);
     if response.has_focus() {
         ui.painter().rect_stroke(rect.expand(1.0), ROUND, stroke(1.5, theme().accent), StrokeKind::Outside);
     }
@@ -78,22 +97,37 @@ pub(crate) fn link(ui: &mut Ui, text: &str) -> Response {
 
 /// A row of options of which exactly one is on. Returns the one that was clicked.
 pub(crate) fn segmented<T: Copy + PartialEq>(ui: &mut Ui, options: &[(T, &str)], current: T, width: Option<f32>) -> Option<T> {
+    segmented_with(ui, options, current, width, "")
+}
+
+/// `widest`: what may stand on the first one at another time. There is always room for it, so that the next one stays where
+/// it is.
+pub(crate) fn segmented_with<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    options: &[(T, &str)],
+    current: T,
+    width: Option<f32>,
+    widest: &str,
+) -> Option<T> {
     let t = theme();
-    let galleys: Vec<_> =
-        options.iter().map(|(_, label)| ui.painter().layout_no_wrap(label.to_string(), regular(13.0), Color32::PLACEHOLDER)).collect();
-    let text_width: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let layout = |label: &str| ui.painter().layout_no_wrap(label.to_string(), regular(13.0), Color32::PLACEHOLDER);
+    let galleys: Vec<_> = options.iter().map(|(_, label)| layout(label)).collect();
+    let mut widths: Vec<f32> = galleys.iter().map(|g| g.size().x).collect();
+    widths[0] = widths[0].max(layout(widest).size().x);
+    let text_width: f32 = widths.iter().sum();
     let count = options.len() as f32;
     // The space left over is shared equally, so long labels get more room than short ones.
     let padding = width.map_or(9.0, |w| ((w - text_width) / count / 2.0).max(4.0));
     let size = vec2(text_width + padding * 2.0 * count, 28.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, place) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect(rect, ROUND, t.inset, stroke(1.0, t.line), StrokeKind::Inside);
     let mut clicked = None;
     let mut x = rect.left();
-    for ((value, _), galley) in options.iter().zip(galleys) {
-        let part = Rect::from_min_size(pos2(x, rect.top()), vec2(galley.size().x + padding * 2.0, size.y));
+    for (at, ((value, _), galley)) in options.iter().zip(galleys).enumerate() {
+        let part = Rect::from_min_size(pos2(x, rect.top()), vec2(widths[at] + padding * 2.0, size.y));
         x = part.right();
-        let response = ui.interact(part, ui.scope_id().with(("segment", part.left() as i32, rect.top() as i32)), Sense::click());
+        // It is the same one wherever the page has been scrolled to, or it would lose the keyboard on the way.
+        let response = ui.interact(part, place.id.with(at), Sense::click());
         let on = *value == current;
         if on {
             ui.painter().rect(part.shrink(2.0), 4, t.selected, stroke(1.0, t.accent.gamma_multiply(0.7)), StrokeKind::Inside);
@@ -141,7 +175,11 @@ pub(crate) fn slider(ui: &mut Ui, value: &mut i32, range: RangeInclusive<i32>, s
         let part = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
         *value = min + ((part * (max - min) as f32 / step as f32).round() as i32) * step;
     }
+    follow_keyboard(&response);
     if response.has_focus() {
+        // Otherwise every arrow would also move the focus to whatever stands on that side.
+        let filter = EventFilter { horizontal_arrows: true, ..EventFilter::default() };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
         let arrows = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as i32 - i.num_presses(egui::Key::ArrowLeft) as i32);
         *value += arrows * step;
     }
@@ -160,11 +198,12 @@ pub(crate) fn slider(ui: &mut Ui, value: &mut i32, range: RangeInclusive<i32>, s
 }
 
 pub(crate) fn choice<T: Choice>(ui: &mut Ui, id: &str, value: &mut T, width: f32) {
-    egui::ComboBox::from_id_salt(id).width(width).selected_text(value.label()).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt(id).width(width).selected_text(value.label()).show_ui(ui, |ui| {
         for (option, label) in T::ALL {
             ui.selectable_value(value, *option, *label);
         }
     });
+    follow_keyboard(&list.response);
 }
 
 /// A hotkey drawn as key caps: `[Ctrl] + [Q]`.

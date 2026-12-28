@@ -69,6 +69,11 @@ pub fn level_of(name: &str, points: i32) -> Option<i32> {
     levels.get(points.max(1) as usize - 1).or(levels.last()).copied()
 }
 
+/// How many the best trial with this name gives.
+pub fn most_points(name: &str) -> Option<i32> {
+    TRIALS.iter().find(|(trial, _)| *trial == name).map(|(_, levels)| levels.len() as i32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub what: &'static Sold,
@@ -176,6 +181,7 @@ mod tests {
         assert_eq!(barya("Area Level: 80"), [(Measure::Points, 4)]);
         assert_eq!((barya("Area Level: 74"), barya("Area Level: 20")), (vec![(Measure::Points, 3)], vec![(Measure::Points, 1)]));
         assert_eq!((level_of("Djinn Barya", 3), level_of("Inscribed Ultimatum", 4)), (Some(60), Some(75)));
+        assert_eq!(["Djinn Barya", "Inscribed Ultimatum", "Ornate Wombgift"].map(most_points), [Some(4), Some(3), None]);
         let ultimatum = "Класс предмета: X\nРедкость: Обычный\nНачертанный Ультиматум\n--------\nУровень области: 61\n";
         assert_eq!(parse(ultimatum).unwrap().measures(), [(Measure::Points, 2)]);
     }

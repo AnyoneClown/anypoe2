@@ -2,7 +2,8 @@
 
 use super::theme::{rarity_color, regular, semibold, theme};
 use super::widgets::{
-    confidence_bars, elided, gear_tile, good_tile, icon, key_caps, logo, note, pieces, price, put, stroke, tablet_tile, Icon, ROUND,
+    confidence_bars, elided, focus_ring, follow_keyboard, gear_tile, good_tile, icon, key_caps, logo, note, pieces, price, put, stroke,
+    tablet_tile, Icon, ROUND,
 };
 use super::{format, orbs, Action, SIDE};
 use app::{plural, Entry, State, Status};
@@ -51,6 +52,7 @@ pub fn property_filter(ui: &mut Ui, settings: &Settings, actions: &mut Vec<Actio
             ui.painter().rect(rect, ROUND, fill, stroke(1.0, border), StrokeKind::Inside);
             let pos = rect.center() - galley.size() / 2.0;
             ui.painter().galley_with_override_text_color(pos, galley, ink);
+            focus_ring(ui, rect, &response);
             let hint = format!(
                 "Compare by {}: {}.\nIgnored on waystones that have less than {}% of it.",
                 prop.label,
@@ -88,7 +90,7 @@ pub fn empty(ui: &mut Ui, state: &State) {
         ui.add_space(10.0);
         ui.label(RichText::new("Nothing to price yet").font(semibold(20.0)).color(t.text));
         ui.add_space(2.0);
-        note(ui, "One press adds one waystone, tablet, rare item or stack of currency.", t.dim);
+        note(ui, "One press adds a waystone, a tablet, currency, a rare or a unique item.", t.dim);
         let s = &state.settings;
         // One with Shift or Alt adds a single item for every press.
         if Hotkey::parse(&s.hotkey_add).is_ok_and(|hotkey| hotkey.modifiers & (SHIFT | ALT) == 0) {
@@ -151,6 +153,7 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
     let compact = state.settings.compact;
     let height = if compact { COMPACT_HEIGHT } else { ROW_HEIGHT };
     let (full, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    follow_keyboard(&response);
     if !ui.is_rect_visible(full) {
         return response;
     }
@@ -182,6 +185,7 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
         // Senses only hovering, so clicks still go to the row.
         ui.interact(place, response.id.with("failure"), Sense::hover()).on_hover_text(format::capitalized(why));
     }
+    let price_starts = price_left;
     let (price_left, below_left) = (price_left.min(right - PRICE_WIDTH), below_left.min(right - RANGE_WIDTH));
 
     let left = badge_right + 10.0;
@@ -201,12 +205,18 @@ fn row(ui: &mut Ui, entry: &Entry, state: &State) -> Response {
         }
     }
     let p = ui.painter();
-    let name = elided(p, item.title(), semibold(14.5), rarity, right - left);
+    // The price is that of all of them, so on one line how many there are has to stand beside the longest name too.
+    let beside = |[count, _]: [String; 2]| 10.0 + p.layout_no_wrap(format!("{count} ×…"), regular(12.0), t.dim).size().x;
+    let kept = if compact { count(entry, state).map_or(0.0, beside) } else { 0.0 };
+    let name = elided(p, item.title(), semibold(14.5), rarity, right - left - kept);
     if compact {
         let name = put(p, pos2(left, rect.center().y), Align2::LEFT_CENTER, name);
-        // Many tablets have the same name, unlike waystones.
-        if item.tablet().is_some() {
-            stats(ui, entry, state, pos2(name.right() + 10.0, name.bottom() - 1.0), right - name.right() - 10.0);
+        // What is said about a stack changes with its price, so it may go up to it.
+        let end = if kept > 0.0 { price_starts - 12.0 } else { right };
+        let rest = end - name.right() - 10.0;
+        // Many of the others have the same name, unlike waystones. Less than this has room for no word.
+        if item.waystone().is_none() && rest > 24.0 {
+            stats(ui, entry, state, pos2(name.right() + 10.0, name.bottom() - 1.0), rest);
         }
         return response;
     }

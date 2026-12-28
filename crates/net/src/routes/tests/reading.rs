@@ -68,3 +68,17 @@ fn another_server_that_is_out_of_order_does_not_stop_the_searches() {
     assert!(routes.network().routes.iter().all(|r| r.health == Health::Works));
     assert!(search(&routes, &|_| answer(200, &[])).1.is_ok());
 }
+
+/// The trade site is all right then, and to open it would explain nothing.
+#[test]
+fn a_failure_is_told_of_the_server_that_has_failed() {
+    let routes = working(true, &[]);
+    let why = |server: Server, status: u16| match read(&routes, server, &|_| answer(status, &[])).1 {
+        Err(TradeError::Temporary(why) | TradeError::Refused(why) | TradeError::Rejected(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why(Server::Other, 503), "the history of the exchange answered 503");
+    assert_eq!(why(Server::Other, 403), "the history of the exchange answered 403");
+    assert_eq!(why(Server::Trade, 503), "trade answered 503");
+    assert_eq!(why(Server::Trade, 403), "trade answered 403. Open the trade site in a browser to see why");
+}

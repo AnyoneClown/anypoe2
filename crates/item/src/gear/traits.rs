@@ -128,7 +128,7 @@ pub(super) const CHOICES: [(&str, &str, bool); 36] = [
     ("only_magic", "Magic", false),
     ("only_normal", "Normal", false),
     ("unidentified", "Unidentified", false),
-    ("unidentified_tier", "Unidentified: #", false),
+    ("unidentified_tier", "Unidentified Tier: #", false),
     ("lvl", "Req. Level: #", true),
     ("pseudo.pseudo_number_of_unrevealed_mods", "Unrevealed: #", false),
     // The damage of one element, and of no other.

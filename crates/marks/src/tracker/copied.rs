@@ -95,8 +95,10 @@ impl Marks {
             let tab = if in_shop { Tab::SHOP } else { tabs.holding(item.class) };
             placed = Placed::Nowhere;
             if let Target::Cell(Container::Stash, cell) = Layout::of(game, tab).target_of(spot) {
+                let stacks = self.take_stacks_beside(game, tab);
                 self.open_tab(tab);
                 self.put_at_spot(Container::Stash, cell, spot, item);
+                self.put_stacks_beside(stacks, game, tabs);
                 placed = Placed::Over;
             }
         }
@@ -147,9 +149,10 @@ impl Marks {
     fn find_page(&mut self, cell: Cell, item: Known) -> u32 {
         let shown = self.stash.page();
         // What lies in the cell now tells whether that click was a step.
-        let spot = (self.tab, cell);
-        let doubtful = self.doubtful.contains(&spot);
-        self.doubtful.retain(|s| *s != spot);
+        let count = self.doubtful.len();
+        self.doubtful.retain(|(t, c, _)| (*t, *c) != (self.tab, cell));
+        let doubtful = self.doubtful.len() < count;
+        self.settle_doubts();
         let Some(known) = self.board.recognise(self.tab, shown, cell, item) else {
             if doubtful {
                 self.board.remove_from_tab(self.tab, cell);
@@ -157,7 +160,9 @@ impl Marks {
             return shown.filter(|page| self.board.is_free(*page, cell)).unwrap_or_else(|| self.board.new_page(self.tab));
         };
         if let Some(shown) = shown.filter(|shown| *shown != known) {
-            self.board.join(shown, known);
+            if self.board.join(shown, known) {
+                self.stash = Stash::Page(known); // it was this one all the time, and so the stacks in it stay
+            }
         }
         known
     }

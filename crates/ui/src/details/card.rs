@@ -1,10 +1,10 @@
 //! The card with the suggested price, and in a few words what the listings it comes from have in common.
 
 use crate::theme::{confidence_color, regular, semibold, theme};
-use crate::widgets::{button, confidence_bars, elided, note, price, put, stroke, Icon, Tone};
+use crate::widgets::{button, confidence_bars, elided, focus_ring, note, price, put, stroke, Icon, Tone};
 use crate::{format, place, Action};
 use app::{plural, Entry, State, Status};
-use eframe::egui::{pos2, vec2, Align, Align2, Label, Layout, Rect, RichText, Sense, StrokeKind, Ui};
+use eframe::egui::{pos2, vec2, Align, Align2, CursorIcon, Label, Layout, Rect, RichText, Sense, StrokeKind, Ui};
 use pricing::{Confidence, Estimate, PriceResult, QuerySpec};
 use trade::{currency_names, unix_now, Rates};
 
@@ -180,6 +180,12 @@ pub(super) fn state_line(
             _ => "This price is old".into(),
         };
         let again = ui.interact(state_text.expand(4.0), ui.scope_id().with("again"), Sense::click());
+        // It looks like the other links as soon as the mouse is there.
+        if again.hovered() {
+            p.hline(state_text.x_range(), state_text.bottom(), stroke(1.0, color));
+            ui.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        focus_ring(ui, state_text.expand(1.0), &again);
         if again.on_hover_text(format!("{why}.\nClick to search again.")).clicked() {
             actions.push(Action::Search(entry.id, entry.custom.clone()));
         }

@@ -54,7 +54,10 @@ fn a_double_click_removes_only_one() {
         ..Default::default()
     });
     screen.open_settings("Proxies");
-    screen.double_click(pos2(SIZE.x - 27.0, screen.find("10.0.0.1:80: loading…").y));
+    let trash = pos2(SIZE.x - 27.0, screen.find("10.0.0.1:80: loading…").y);
+    screen.click_at(trash); // it only asks
+    screen.time += crate::actions::HASTY;
+    screen.double_click(trash);
     assert_eq!(screen.state().settings.proxies, ["http://10.0.0.2:80", "http://10.0.0.3:80"]);
 
     let marks = ["Monsters are #% Armoured", "Monsters have #% more Life", "Players are Cursed"].map(String::from);

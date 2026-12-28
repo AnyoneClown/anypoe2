@@ -92,10 +92,7 @@ impl Input {
             Command::Total => self.add_up_inventory(),
             Command::Toggle => {
                 if panel::is_visible() {
-                    if self.shared.lock().popup.is_some() {
-                        self.shared.lock().close_popup();
-                    }
-                    panel::hide();
+                    panel::put_away(&self.shared);
                     self.tip.hide();
                     self.stop_looking();
                     self.dismissed = true;

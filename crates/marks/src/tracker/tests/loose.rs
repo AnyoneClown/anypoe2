@@ -136,6 +136,25 @@ fn a_stack_in_a_known_cell_has_a_frame_like_in_the_inventory() {
 }
 
 #[test]
+fn a_card_belongs_to_the_whole_cell_of_its_stack() {
+    let (_, items) = stacks(&["Breachlord Sac"]);
+    let mut marks = Marks::default();
+    let sac = own_cell([390.0, 242.0, 156.0, 156.0], false);
+    copy(&mut marks, sac.middle(), items[0]);
+    for point in [sac.middle(), (sac.left + 2, sac.top + 2), (sac.left + sac.width - 2, sac.top + sac.height - 2)] {
+        assert_eq!(marks.cell_at(FULL_HD, point), Some(sac));
+        let (middle, id) = marks.stack_at(FULL_HD, point).unwrap();
+        let tip = crate::Tip::price(middle, id, true, Instant::now()).within(marks.cell_at(FULL_HD, point));
+        assert!(!tip.is_left(FULL_HD, point), "{point:?}");
+    }
+    assert_eq!(marks.cell_at(FULL_HD, (sac.left - 2, sac.top)), None);
+    // In the inventory the cells are always known.
+    let bag = Layout::of(FULL_HD, Tab::GOODS).grid(Container::Inventory).unwrap().whole();
+    let cell = marks.cell_at(FULL_HD, (bag.left + 1, bag.top + 1)).unwrap();
+    assert_eq!((cell.left, cell.top), (bag.left, bag.top));
+}
+
+#[test]
 fn equal_stacks_side_by_side_keep_a_price_each() {
     let (state, items) = stacks(&["Omen of Chance"]);
     let mut marks = Marks::default();
@@ -286,6 +305,52 @@ fn what_is_sent_to_the_stash_may_join_a_stack() {
 }
 
 #[test]
+fn what_is_sent_to_the_inventory_may_join_a_stack() {
+    let (_, items) = stacks(&["Divine Orb", "Chaos Orb"]);
+    let tabs = tabs(StashTab::Normal);
+    let bag = |column: i32| {
+        let grid = *Layout::of(FULL_HD, Tab::GOODS).grid(Container::Inventory).unwrap();
+        let (whole, place) = (grid.whole(), grid.place((column, 0)));
+        (whole.left + place.left + 9, whole.top + place.top + 9)
+    };
+    let left = |marks: &Marks| {
+        let marks = marks.board.marks.iter().filter(|m| m.place == Place::Inventory);
+        marks.map(|m| m.cell.0).collect::<Vec<_>>()
+    };
+    let priced = || {
+        let mut marks = Marks::default();
+        for (column, item) in (0..).zip([items[0], items[1], Item::Known(waystone(9))]) {
+            marks.put_at(FULL_HD, &tabs, bag(column), item);
+        }
+        marks
+    };
+    let send = |marks: &mut Marks, column| marks.on_sent_to_inventory(FULL_HD, middle(tabs.waystones, (column, 4)));
+    // It joins only one of the same kind.
+    let mut marks = priced();
+    marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (5, 4)), items[0]);
+    send(&mut marks, 5);
+    assert_eq!(left(&marks), [1, 2]);
+    // Nobody knows what this was, but a waystone joins nothing.
+    send(&mut marks, 6);
+    assert_eq!(left(&marks), [2]);
+    let mut marks = priced();
+    marks.put_at(FULL_HD, &tabs, middle(tabs.waystones, (5, 4)), Item::Known(waystone(8)));
+    send(&mut marks, 5);
+    assert_eq!(left(&marks), [0, 1, 2]);
+    send(&mut marks, 6);
+    assert_eq!(left(&marks), [2]);
+    // The stash may have been opened unnoticed, but there is none in a map.
+    for (in_map, wanted) in [(true, vec![0, 1, 2]), (false, vec![2])] {
+        let mut marks = priced();
+        marks.on_keys(ESCAPE);
+        marks.in_map = in_map;
+        marks.on_sent_to_inventory(FULL_HD, (1000, 500));
+        send(&mut marks, 5);
+        assert_eq!(left(&marks), wanted, "{in_map}");
+    }
+}
+
+#[test]
 fn a_stack_outside_the_stash_has_no_price_over_it() {
     let mut marks = Marks::default();
     for point in [(1000, 500), (700, 400), (300, 100), (300, 900)] {
@@ -295,4 +360,131 @@ fn a_stack_outside_the_stash_has_no_price_over_it() {
     let cell = Layout::of(FULL_HD, Tab::GOODS).grid(Container::Inventory).unwrap().whole();
     assert_eq!(copy(&mut marks, (cell.left + 5, cell.top + 5), omen(1)), (false, Placed::Over));
     assert_eq!((hanging(&marks).len(), marks.board.marks.len()), (0, 1), "in the inventory it has a cell");
+}
+
+/// Where some orbs have their cells in the tab of the currency: two in the first row, and one below it.
+const ANNUL: [f32; 4] = [529.0, 40.0, 78.0, 78.0];
+const ALCH: [f32; 4] = [329.0, 40.0, 78.0, 78.0];
+const DIVINE: [f32; 4] = [529.0, 140.0, 78.0, 78.0];
+
+fn own_cell(place: [f32; 4], in_folder: bool) -> Area {
+    Layout::of(FULL_HD, Tab::GOODS).in_tab(place, in_folder)
+}
+
+#[test]
+fn what_lies_beside_the_stacks_in_a_normal_tab_leaves_their_prices() {
+    let (state, items) = stacks(&["Omen of Chance", "Divine Orb"]);
+    let key = Item::Known(Known { class: Class::Piece, ..waystone(8) });
+    let ring = Item::Known(Known { class: Class::Gear, ..waystone(9) });
+    for (kind, in_folder) in [(StashTab::Normal, false), (StashTab::Normal, true), (StashTab::Quad, false)] {
+        let tabs = Tabs { waystones: Tab::new(kind, in_folder), tablets: Tab::new(kind, in_folder), shop: false };
+        let at = |column| middle(tabs.waystones, (column, 5));
+        let priced = || {
+            let mut marks = Marks::default();
+            // In a quad tab these are the stacks of two normal cells.
+            assert_eq!(marks.sweep_at(FULL_HD, &tabs, at(1), items[0]), Placed::Over);
+            assert_eq!(marks.sweep_at(FULL_HD, &tabs, at(4), items[1]), Placed::Over);
+            marks
+        };
+        // Neither a boss key nor a ring says that this is another tab.
+        let mut marks = priced();
+        for item in [key, ring, Item::Other] {
+            marks.sweep_at(FULL_HD, &tabs, at(8), item);
+        }
+        assert_eq!(hanging(&marks).len(), 2, "{kind:?} {in_folder}");
+        // Nor does a waystone, and then the cells of the tab are known.
+        for (id, column) in [(8, 8), (9, 9)] {
+            marks.sweep_at(FULL_HD, &tabs, at(column), Item::Known(waystone(id)));
+        }
+        assert_eq!((hanging(&marks).len(), entries(&marks)), (2, vec![(8, 8), (9, 9)]), "{kind:?} {in_folder}");
+        let side = Layout::of(FULL_HD, tabs.waystones).grid(Container::Stash).unwrap().place((4, 5)).width;
+        assert!(marks.stack_stamps(&state).1.iter().all(|stamp| (stamp.area.width - side).abs() <= 1), "{kind:?}");
+        // Something else where a stack was tells that this is another tab.
+        for item in [key, ring, Item::Other, Item::Known(waystone(7))] {
+            let mut marks = priced();
+            marks.sweep_at(FULL_HD, &tabs, at(4), item);
+            assert!(hanging(&marks).is_empty(), "{kind:?} {in_folder} {item:?}");
+        }
+    }
+}
+
+#[test]
+fn stacks_stay_with_a_tab_that_is_recognised_later() {
+    let (_, items) = stacks(&["Divine Orb"]);
+    let tabs = tabs(StashTab::Normal);
+    let at = |column| middle(tabs.waystones, (column, 4));
+    let known = |id| Item::Known(waystone(id));
+    let mut marks = Marks::default();
+    marks.sweep_at(FULL_HD, &tabs, at(1), known(1));
+    marks.sweep_at(FULL_HD, &tabs, at(2), known(2));
+    // Something new lies there the next time, and then the tab is recognised by what was there before.
+    for (stack, left) in [(6, 1), (2, 0)] {
+        marks.on_keys(ESCAPE);
+        marks.sweep_at(FULL_HD, &tabs, at(5), known(5));
+        marks.sweep_at(FULL_HD, &tabs, at(stack), items[0]);
+        marks.sweep_at(FULL_HD, &tabs, at(1), known(1));
+        assert_eq!(hanging(&marks).len(), left, "a stack cannot lie where another waystone does: {stack}");
+        assert_eq!(entries(&marks), [(1, 1), (2, 2), (5, 5)]);
+    }
+}
+
+#[test]
+fn a_waystone_changed_beside_the_stacks_loses_its_price() {
+    let (_, items) = stacks(&["Chaos Orb", "Divine Orb"]);
+    let known = |id| Item::Known(waystone(id));
+    let tabs = tabs(StashTab::Normal);
+    let at = |column| middle(tabs.waystones, (column, 5));
+    let mut marks = Marks::default();
+    for column in 1..4 {
+        marks.put_at(FULL_HD, &tabs, at(column), known(column as u64));
+    }
+    marks.on_click(Target::Tabs, false, Instant::now());
+    // The orbs are priced first, and one is used on the first waystone.
+    marks.put_at(FULL_HD, &tabs, at(8), items[0]);
+    left_click(&mut marks, &tabs, at(1), false);
+    marks.put_at(FULL_HD, &tabs, at(2), known(2));
+    assert_eq!(entries(&marks), [(2, 2), (3, 3)]);
+
+    // A stack that is taken is no waystone, and in a tab for currency there is none at all.
+    marks.on_keys(ESCAPE);
+    marks.put_at(FULL_HD, &tabs, at(3), items[0]);
+    left_click(&mut marks, &tabs, at(3), true);
+    marks.on_keys(ESCAPE);
+    marks.put_at(FULL_HD, &tabs, at(2), known(2));
+    assert_eq!(entries(&marks), [(2, 2), (3, 3)]);
+    marks.on_keys(ESCAPE);
+    marks.put_at(FULL_HD, &tabs, own_cell(DIVINE, false).middle(), items[1]);
+    left_click(&mut marks, &tabs, at(3), true);
+    marks.put_at(FULL_HD, &tabs, at(2), known(2));
+    assert_eq!(entries(&marks), [(2, 2), (3, 3)]);
+}
+
+#[test]
+fn a_stack_of_the_first_row_is_taken_without_the_others() {
+    let (_, items) = stacks(&["Orb of Annulment", "Orb of Alchemy", "Divine Orb"]);
+    let tabs = tabs(StashTab::Waystones);
+    for in_folder in [false, true] {
+        let cells = [ANNUL, ALCH, DIVINE].map(|place| own_cell(place, in_folder));
+        let priced = || {
+            let mut marks = Marks::default();
+            for (cell, item) in cells.iter().zip(&items) {
+                copy(&mut marks, cell.middle(), *item);
+            }
+            assert_eq!(hanging(&marks).len(), 3);
+            marks
+        };
+        let Area { left, top, width, height } = cells[0];
+        for (x, y) in [(left + 2, top + 1), (left + width / 2, top + 8), (left + 2, top + height - 1)] {
+            let mut marks = priced();
+            left_click(&mut marks, &tabs, (x, y), true);
+            assert_eq!((hanging(&marks).len(), marks.stash), (2, Stash::Goods), "{y} {in_folder}");
+        }
+        // The names of the tabs are above it, in one row or in two.
+        for y in [top - 14, top - 40] {
+            let mut marks = priced();
+            left_click(&mut marks, &tabs, (left + 2, y), true);
+            let is_named = y < Layout::of(FULL_HD, Tab::new(StashTab::Normal, in_folder)).grid(Container::Stash).unwrap().whole().top;
+            assert_eq!(hanging(&marks).is_empty(), is_named, "{y} {in_folder}");
+        }
+    }
 }

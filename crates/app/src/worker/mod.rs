@@ -20,7 +20,7 @@ use super::leagues::{choose_league, is_over};
 use super::shop::Check;
 use super::{LockedState, Shared, State};
 use goods::KnownGoods;
-use net::retry::Retry;
+use net::retry::{pause, Retry};
 use net::{Connection, Health};
 use past::KnownPast;
 use pricing::Answer;
@@ -127,6 +127,7 @@ struct Worker<M> {
     proxies_work: bool,
     /// The pictures of the currencies and tablets. While they are being loaded, nothing is due.
     icons: Retry,
+    icons_failed: Option<Instant>,
     loads_icons: bool,
     /// The goods whose pictures were asked for. Not all of them have one.
     pictured: BTreeSet<&'static str>,
@@ -135,7 +136,7 @@ struct Worker<M> {
     leagues_asked: bool,
     /// It has come once, so nobody waits for the next one.
     leagues_known: bool,
-    /// When it did not load the last time, and how often the player had picked something by then. Nothing if trade has
+    /// When it did not load the last time, and how often the player had asked for something by then. Nothing if trade has
     /// refused it: then the player cannot make it sooner.
     leagues_failed: Option<(Instant, u64)>,
     /// The last one was without the league that is compared in.
@@ -160,6 +161,7 @@ impl<M: Market> Worker<M> {
             connected: true,
             proxies_work: false,
             icons: Retry::new(&ICON_PAUSES),
+            icons_failed: None,
             loads_icons: false,
             pictured: BTreeSet::new(),
             leagues: Retry::new(&LEAGUE_PAUSES),
@@ -186,7 +188,7 @@ impl<M: Market> Worker<M> {
         (self.leagues_asked, self.leagues_known, self.league_missed) = (false, false, false);
         self.leagues_failed = None;
         (self.icons, self.goods) = (Retry::new(&ICON_PAUSES), KnownGoods::default());
-        (self.loads_icons, self.pictured) = (false, BTreeSet::new());
+        (self.icons_failed, self.loads_icons, self.pictured) = (None, false, BTreeSet::new());
         (self.past, self.shop) = (KnownPast::default(), ShopCheck::default());
         let mut state = self.shared.lock();
         self.queue.start_over(&mut state);
@@ -249,8 +251,8 @@ impl<M: Market> Worker<M> {
         if let Some(load) = self.pictures(state, now) {
             return Ok(Task::Icons(load));
         }
-        let is_picked = |picks: u64| state.settings.league.is_empty() && state.picks != picks;
-        if let Some((failed_at, _)) = self.leagues_failed.filter(|(_, picks)| is_picked(*picks)) {
+        let is_asked = |asks: u64| state.settings.league.is_empty() && state.asks != asks;
+        if let Some((failed_at, _)) = self.leagues_failed.filter(|(_, asks)| is_asked(*asks)) {
             self.leagues.at = self.leagues.at.map(|at| at.min(failed_at + LEAGUE_PAUSE));
         }
         if self.leagues.is_due(now) {
@@ -311,8 +313,13 @@ impl<M: Market> Worker<M> {
         }
         let names = state.entries.iter().filter_map(|entry| entry.item.picture());
         let missing: BTreeSet<_> = names.filter(|name| pictures::picture(name).is_none()).collect();
-        let is_new = self.icons.at.is_none() && !missing.is_subset(&self.pictured);
-        if !is_new && !self.icons.is_due(now) {
+        if !missing.is_subset(&self.pictured) {
+            // A new one does not wait as long as those that have failed again and again. But when nothing loads, not every item
+            // the player adds makes a try of its own.
+            let soon = self.icons_failed.map_or(now, |at| at + pause(&ICON_PAUSES, 0));
+            self.icons.at = Some(self.icons.at.map_or(soon, |at| at.min(soon)));
+        }
+        if !self.icons.is_due(now) {
             return None;
         }
         let load = self.market.icons(missing.iter().copied().collect())?;
@@ -340,9 +347,12 @@ impl<M: Market> Worker<M> {
             News::Pictures(complete) => {
                 self.loads_icons = false;
                 if complete {
+                    // What has failed before does not count any more.
+                    (self.icons, self.icons_failed) = (Retry::new(&ICON_PAUSES), None);
                     self.icons.at = None;
                 } else {
                     self.icons.fails(now);
+                    self.icons_failed = Some(now);
                 }
             }
             News::Network => {
@@ -397,7 +407,7 @@ impl<M: Market> Worker<M> {
         // Refused requests are counted, so the next one is sent much later.
         let failed = if refused { Retry::fails_badly } else { Retry::fails };
         failed(&mut self.leagues, now);
-        self.leagues_failed = (!refused).then_some((now, state.picks));
+        self.leagues_failed = (!refused).then_some((now, state.asks));
         if state.settings.league.is_empty() {
             state.trade_problem = Some(format!("Could not load the leagues: {problem}"));
         }

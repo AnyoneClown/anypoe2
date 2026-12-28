@@ -9,7 +9,7 @@ use super::{Marks, Placed, Stash};
 use crate::board::Place;
 use crate::label::{Label, Stamp};
 use crate::layout::{apart, Area, Cell, Container, Layout, Tab, Tabs, Target};
-use crate::slots::{cells, Stack};
+use crate::slots::{find, Kind, Stack};
 use crate::Known;
 use app::State;
 use item::Class;
@@ -53,6 +53,7 @@ impl Marks {
             // The keys were not followed until now.
             (self.typing, self.dialog) = (false, None);
         }
+        self.settle_doubts();
         if !self.may_lie_here(game, point) {
             self.change_tab();
             (self.tab, self.stash) = (Tab::GOODS, Stash::Goods);
@@ -88,8 +89,54 @@ impl Marks {
             return;
         }
         let stacks: Vec<Stack> = self.loose.iter().map(|loose| loose.stack).collect();
-        let found = cells(game, &stacks, tabs.waystones.in_folder && tabs.tablets.in_folder);
-        self.loose.iter_mut().zip(found).for_each(|(loose, cell)| loose.cell = cell);
+        let found = find(game, &stacks, tabs.waystones.in_folder && tabs.tablets.in_folder);
+        self.loose.iter_mut().zip(found.cells).for_each(|(loose, cell)| loose.cell = cell);
+        (self.tab, self.kind) = (Tab { in_folder: !found.is_outside, ..Tab::GOODS }, found.kind);
+    }
+
+    /// The stacks, if a waystone or a tablet of this tab may lie beside them, so that they stay when it is opened. In a
+    /// normal tab everything lies together.
+    pub(super) fn take_stacks_beside(&mut self, game: Area, tab: Tab) -> Vec<Loose> {
+        self.follow_game(game);
+        let is_same = self.is_in_normal_tab() && matches!(tab.kind, StashTab::Normal | StashTab::Quad) && !tab.in_shop;
+        if is_same {
+            std::mem::take(&mut self.loose)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Something has just been priced in a tab, and these stacks have been found beside it. They were in another tab after
+    /// all if one of them lies where something else does.
+    pub(super) fn put_stacks_beside(&mut self, stacks: Vec<Loose>, game: Area, tabs: &Tabs) {
+        if !stacks.is_empty() {
+            self.loose = stacks;
+            self.find_cells(game, tabs);
+        }
+        if !self.loose.iter().all(|loose| self.may_lie_here(game, loose.stack.point)) {
+            self.loose.clear();
+        }
+    }
+
+    /// What lies in the stash at this point, if it has a price.
+    pub(super) fn stack_under(&self, game: Area, point: (i32, i32)) -> Option<usize> {
+        self.loose.iter().find(|loose| loose.is_at(game, point))?.stack.good
+    }
+
+    fn is_in_normal_tab(&self) -> bool {
+        self.stash == Stash::Goods && matches!(self.kind, Some(Kind::Normal))
+    }
+
+    /// A tab with cells of one size may be open, for all that the stacks tell.
+    pub(super) fn may_be_normal(&self) -> bool {
+        self.stash == Stash::Goods && !matches!(self.kind, Some(Kind::Special(_)))
+    }
+
+    /// While the stash shows currency, a waystone may have been clicked in this cell of this tab.
+    pub(super) fn may_hold_waystone(&self, tab: Tab, cell: Cell) -> bool {
+        let layout = Layout::of(self.game, tab);
+        let is_there = |loose: &Loose| layout.target(loose.stack.point.0, loose.stack.point.1) == Target::Cell(Container::Stash, cell);
+        self.may_be_normal() && matches!(tab.kind, StashTab::Normal | StashTab::Quad) && !tab.in_shop && !self.loose.iter().any(is_there)
     }
 
     /// The points are those of the screen, so other stacks are there once the game has moved or has got another size.
@@ -111,9 +158,11 @@ impl Marks {
         }
     }
 
-    /// Something that is no currency was copied here, so this is another tab.
-    pub(super) fn put_other_loose(&mut self, game: Area, (x, y): (i32, i32)) {
-        if self.stash == Stash::Goods && Layout::of(game, Tab::GOODS).is_in_tab(x, y) {
+    /// Something that is no currency was copied here, so this is another tab, unless it may lie beside the stacks.
+    pub(super) fn put_other_loose(&mut self, game: Area, point: (i32, i32)) {
+        let is_on_stack = self.loose.iter().any(|loose| loose.is_at(game, point));
+        let is_other = is_on_stack || self.stash == Stash::Goods && !self.is_in_normal_tab();
+        if is_other && Layout::of(game, Tab::GOODS).is_in_tab(point.0, point.1) {
             self.change_tab();
         }
     }

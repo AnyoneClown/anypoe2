@@ -54,3 +54,21 @@ fn a_click_in_that_frame_counts_once() {
     assert_eq!(screen.rows().len(), before - 1);
     assert!(!screen.sees("Stone 5"));
 }
+
+/// The client may be English, and the seller of one of the listings from anywhere.
+#[test]
+fn the_name_of_a_seller_is_readable_too() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let mut state = screen.state();
+    let (rates, settings) = (state.rates.unwrap(), state.settings.clone());
+    let result = state.entries[0].result.as_mut().unwrap();
+    std::sync::Arc::make_mut(&mut result.listings[3]).seller = "판매자#1234".into();
+    result.estimate_again(&rates, &settings);
+    drop(state);
+    screen.app.shared.show_details(false);
+    screen.wait();
+    assert!(!screen.app.has_system_fonts, "nobody can see it");
+    screen.app.shared.show_details(true);
+    screen.wait();
+    assert!(screen.app.has_system_fonts);
+}

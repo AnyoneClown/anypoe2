@@ -241,7 +241,7 @@ chips: +Item Level: 81
 - 3 to Level of all Spell Skills | explicit | 1 | >= 3
 - 17% to Fire and Chaos Resistances | desecrated | 1 | >= 16
 === UnidentifiedTier, Exact
-chips: +Magic, +Item Level: 54, -Unidentified: 4
+chips: +Magic, +Item Level: 54, -Unidentified Tier: 4
 + 23% to Cold Resistance | implicit | | >= 22
 === CharmQuality, Pseudo
 chips: -Item Level: 80, +Quality: 14

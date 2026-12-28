@@ -98,6 +98,19 @@ fn the_list_comes_before_the_shop() {
     assert_eq!(w.market.searches.iter().map(tier).collect::<Vec<_>>(), [Some(15), None, None, Some(11)]);
 }
 
+/// Nobody waits for one of those in the list either, but they come first all the same.
+#[test]
+fn the_shop_comes_after_what_is_priced_again_too() {
+    let mut w = seller(&["A"]);
+    check(&mut w);
+    assert!(w.shared.lock().add(&text("Mine")));
+    let shared = w.shared.clone();
+    shared.lock().entries[0].queue_again();
+    shared.lock().shop.entries().for_each(|entry| entry.queue());
+    let id = shared.lock().entries[0].id;
+    assert!(matches!(w.next(), Ok(Task::Price(next)) if next == id));
+}
+
 #[test]
 fn the_shop_leaves_a_few_searches_for_the_next_item() {
     let mut w = seller(&["A"]);
@@ -162,6 +175,54 @@ fn another_account_or_league_has_another_shop() {
     assert_eq!(wares(&w).len(), 0);
     check(&mut w);
     assert_eq!((wares(&w).len(), w.shared.lock().shop.sales.len()), (1, 0), "that was not a sale");
+}
+
+/// The first search for one shop is still on its way, and nothing can be spared for that of the other one yet.
+#[test]
+fn a_late_answer_about_another_shop_belongs_to_nobody() {
+    let mut w = seller(&["Of me"]);
+    assert!(w.shared.lock().add(&text("Mine")));
+    w.drain(); // so it is known how many searches are left
+    let answers = hold(&mut w);
+    check(&mut w);
+    let late = answers.take();
+    assert_eq!(late.len(), 1);
+    let settings = Settings { account: "Other#2".into(), ..w.shared.lock().settings.clone() };
+    w.shared.lock().apply_settings(settings);
+    w.market.wares = vec![ware("Of them", 10.0)];
+    w.market.free_searches = Some(1);
+    check(&mut w);
+    late.into_iter().for_each(|answer| answer());
+    w.run = Box::new(|job| job());
+    w.drain();
+    w.market.free_searches = None;
+    w.drain();
+    assert_eq!(wares(&w).into_iter().map(|(name, _)| name).collect::<Vec<_>>(), ["Of them"]);
+}
+
+#[test]
+fn a_check_that_ends_after_the_league_was_changed_is_forgotten() {
+    let mut w = seller(&["A"]);
+    let answers = hold(&mut w);
+    check(&mut w);
+    // First the rates and the waystones with their page. The search for the tablets is the last one.
+    while w.market.searches.len() < 2 {
+        answers.take().into_iter().for_each(|answer| answer());
+        w.drain();
+    }
+    let settings = Settings { league: "Other".into(), ..w.shared.lock().settings.clone() };
+    w.shared.lock().apply_settings(settings);
+    answers.take().into_iter().for_each(|answer| answer());
+    w.run = Box::new(|job| job());
+    w.drain();
+    let look = |w: &Worker<Script>| {
+        let shop = &w.shared.lock().shop;
+        (shop.wares.len(), shop.checked_at.is_some(), shop.check.clone())
+    };
+    assert_eq!(look(&w), (0, false, Check::Idle));
+    // The next one has nothing to do with it.
+    check(&mut w);
+    assert_eq!(look(&w), (1, true, Check::Idle));
 }
 
 #[test]

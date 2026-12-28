@@ -3,6 +3,7 @@
 use super::answer::{cut_off, header, judge, not_delivered, offline, receive, Failure, Response, TradeError};
 use super::ratelimit::{RateGate, Ticket};
 use super::route::{Address, Kind};
+use super::routes::Server;
 use super::Routes;
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,7 +59,7 @@ impl Place {
             return Err(Failure { error: TradeError::Limited(Instant::now()), address: true });
         }
         let body = receive(response).map_err(|e| Failure { error: cut_off(&e), address: true })?;
-        judge(status, body).map_err(|error| Failure { address: matches!(error, TradeError::Refused(_)), error })
+        judge(Server::Trade, status, body).map_err(|error| Failure { address: matches!(error, TradeError::Refused(_)), error })
     }
 
     /// Tells the gate what has become of the request.

@@ -53,6 +53,9 @@ impl Shared {
         let shared = Self { saved: Mutex::new(settings.clone()), ..Self::default() };
         {
             let mut state = shared.lock();
+            if !settings.league_message.is_empty() {
+                state.troubles.insert(Trouble::LeagueOver, settings.league_message.clone());
+            }
             state.settings = settings;
             state.news.push(News::Network); // nothing is known about it yet
         }

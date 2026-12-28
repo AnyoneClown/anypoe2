@@ -75,3 +75,26 @@ fn a_trial_is_searched_for_by_the_level_that_gives_as_much() {
     let (_, asked) = found(barya, &Settings::default());
     assert_eq!(asked[0]["filters"]["misc_filters"]["filters"]["area_level"], serde_json::json!({"min": 75}));
 }
+
+/// Whoever wants fewer points does not want to see fewer sellers.
+#[test]
+fn limits_chosen_by_hand_do_not_hide_those_who_sell_in_person() {
+    let barya = "Item Class: Trial Coins\nRarity: Normal\nDjinn Barya\n--------\nArea Level: 79\nNumber of Trials: 4\n";
+    let item = item::parse(barya).unwrap();
+    let asked = |points: Option<i32>, settings: &Settings| {
+        let (limits, mut market) = (points.map(|points| (Measure::Points, points)), InPerson::default());
+        let limits: Limits = limits.into_iter().collect();
+        let result = price_now(&mut Engine::default(), &mut market, &item, Some(&limits), settings, &rates()).unwrap();
+        let of = |query: &serde_json::Value| {
+            let level = query["filters"]["misc_filters"]["filters"]["area_level"]["min"].as_i64();
+            (query["status"]["option"].as_str().unwrap().to_string(), level)
+        };
+        (market.0.iter().map(of).collect::<Vec<_>>(), result.spec.limits)
+    };
+    let usual = Settings::default();
+    let both = |level: Option<i64>| vec![("securable".to_string(), level), ("available".to_string(), level)];
+    assert_eq!(asked(Some(3), &usual), (both(Some(60)), vec![(Measure::Points, 3)]));
+    assert_eq!(asked(None, &usual), (both(None), Vec::new()));
+    let online = Settings { listing_status: settings::ListingStatus::Online, ..usual };
+    assert_eq!(asked(Some(3), &online).0, [("online".to_string(), Some(60))]);
+}

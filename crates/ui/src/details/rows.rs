@@ -2,7 +2,7 @@
 //! words chooses one, and the two fields hold the least and the most of it.
 
 use super::gear::Parts;
-use crate::theme::{regular, semibold, theme};
+use crate::theme::{element_color, regular, semibold, theme};
 use crate::widgets::{icon, stroke, Icon, NumberField, FLAT};
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
@@ -296,21 +296,18 @@ fn ways(ui: &mut Ui, id: usize, row: &Row, picked: &mut Picked, percent: i32, at
     let t = theme();
     let mut x = at.x;
     for (i, way) in row.ways.iter().enumerate() {
-        let ink = match way.name {
-            "Fire" => Color32::from_rgb(0xff, 0x7a, 0x5c),
-            "Cold" => Color32::from_rgb(0x7c, 0xc0, 0xff),
-            "Lightning" => Color32::from_rgb(0xff, 0xe9, 0x5c),
-            _ => t.text,
-        };
-        let galley = ui.painter().layout_no_wrap(way.name.into(), regular(13.0), ink);
+        let ink = element_color(way.name).unwrap_or(t.text);
+        let galley = ui.painter().layout_no_wrap(way.name.into(), regular(13.0), Color32::PLACEHOLDER);
         let place = Rect::from_min_size(pos2(x, at.y), vec2(galley.size().x + 18.0, WAYS));
         x = place.right() + 4.0;
         let response = ui.interact(place, ui.scope_id().with(("way", id, i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
-        ui.painter().rect_filled(place, 4, if response.hovered() { t.line } else { t.hover });
+        // On the lighter button the colours could hardly be read.
+        let (fill, word) = if response.hovered() { (t.line, t.text) } else { (t.hover, ink) };
+        ui.painter().rect_filled(place, 4, fill);
         if picked.way == i {
             ui.painter().rect_stroke(place, 4, stroke(1.0, if ink == t.text { t.accent } else { ink }), StrokeKind::Inside);
         }
-        ui.painter().galley(place.center() - galley.size() / 2.0, galley, ink);
+        ui.painter().galley(place.center() - galley.size() / 2.0, galley, word);
         let is_element = way.name != "Any" && row.tag == Tag::Property;
         if response.clicked() || response.secondary_clicked() {
             *picked = Picked { is_on: true, ..Picked::usual(row, i, percent) };
@@ -420,7 +417,7 @@ fn unknown(ui: &mut Ui, source: Source, text: &str) {
     let y = area.top() + FIRST + SECOND / 2.0;
     let from =
         ui.painter().text(pos2(left, y), Align2::LEFT_CENTER, format!("{} — ", title_of(&from).to_lowercase()), regular(12.0), t.faint);
-    ui.painter().text(pos2(from.right(), y), Align2::LEFT_CENTER, "not recognized modifier", regular(12.0), t.warn);
+    ui.painter().text(pos2(from.right(), y), Align2::LEFT_CENTER, "modifier not recognized", regular(12.0), t.warn);
 }
 
 #[cfg(test)]

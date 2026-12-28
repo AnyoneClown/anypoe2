@@ -447,7 +447,7 @@ fn chips(gear: &Gear, rarity: Rarity, preset: Preset, unidentified: bool) -> Vec
         _ => {}
     }
     if facts.unidentified_tier > 0 {
-        add("unidentified_tier", "Unidentified:", Some(facts.unidentified_tier), facts.unidentified_tier >= 5);
+        add("unidentified_tier", "Unidentified Tier:", Some(facts.unidentified_tier), facts.unidentified_tier >= 5);
     }
     // Among unique ones only another that nobody has identified is like it, whatever its tier.
     if unidentified && (is_unique || facts.unidentified_tier == 0) {

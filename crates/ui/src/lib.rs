@@ -25,7 +25,7 @@ mod xp_page;
 
 use actions::Action;
 use app::{must_be_unlocked, Desktop, Entry, LockedState, Notice, Shared, State, Update};
-use eframe::egui::{self, vec2, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
+use eframe::egui::{self, vec2, Align, Frame, Layout, Margin, Pos2, Rect, Ui, UiBuilder};
 use maps_page::MapsPage;
 use regex_page::RegexPage;
 use settings::ThemeName;
@@ -75,8 +75,8 @@ pub struct App {
     close_asked: Option<f64>,
     /// The player has closed it for the second time, so they know what gets lost.
     knows_loss: bool,
-    /// Nothing brings the proxies back either.
-    removal_asked: Option<f64>,
+    /// Nothing brings the proxies back either: when it was asked about which of them.
+    removal_asked: Option<(f64, Vec<String>)>,
     /// The last click whose double click would do something else.
     guarded: Option<Guarded>,
     /// A click that came in the same frame as another one, and everything after it.
@@ -191,7 +191,16 @@ impl App {
             return false;
         }
         let names = state.entries.iter().flat_map(|e| [e.item.name.as_str(), e.item.title()]);
-        let mut texts = names.chain([state.settings.league.as_str()]);
+        // The sellers may be from anywhere. They are seen only in the details, so nobody else has to be looked at.
+        let shown = match self.page {
+            _ if state.popup.is_some() => state.in_popup(),
+            Page::List => state.selected().filter(|_| state.settings.details_open),
+            Page::Shop => self.shop.picked(state),
+            _ => None,
+        };
+        let listings = shown.and_then(|entry| entry.result.as_ref()).into_iter().flat_map(|result| &result.estimate.comparables);
+        let sellers = listings.map(|comparable| comparable.listing.seller.as_str());
+        let mut texts = names.chain([state.settings.league.as_str()]).chain(sellers);
         let has_maps = self.page == Page::Maps && state.maps.played.runs.iter().any(|run| theme::needs_system_fonts(&run.name));
         let has_regexes = self.page == Page::Regexes && self.regexes.needs_system_fonts(state);
         self.has_system_fonts = has_maps || has_regexes || texts.any(theme::needs_system_fonts);
@@ -410,9 +419,12 @@ fn show_details(ui: &mut Ui, details: &mut details::Details, entry: &Entry, stat
     let height = details::Details::height(ui.content_rect().height());
     let frame = Frame::new().fill(t.background).inner_margin(Margin { left: SIDE, right: SIDE, top: 8, bottom: 8 });
     egui::Panel::bottom("details").frame(frame).exact_size(height).show_separator_line(false).show(ui, |ui| {
-        let edge = ui.max_rect().expand2(vec2(SIDE as f32, 8.0));
-        ui.painter().hline(edge.x_range(), edge.top(), stroke(1.0, t.line));
-        details.show(ui, entry, state, actions);
+        let inside = ui.max_rect();
+        let edge = inside.expand2(vec2(SIDE as f32, 8.0));
+        // Inside the panel, which cuts off what is drawn on its very edge.
+        ui.painter().hline(edge.x_range(), edge.top() + 0.5, stroke(1.0, t.line));
+        // A panel that hears of more than it has room for begins lower, and the list would cover the name and the price.
+        place(ui, inside.min, inside.size(), Layout::top_down(Align::Min), |ui| details.show(ui, entry, state, actions));
     });
 }
 

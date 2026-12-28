@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::bindings::{Bindings, Config};
+use super::bindings::{Binding, Bindings, Config};
 use super::game::{cursor, game_area};
 use super::layered::Layered;
 use super::panel;
@@ -65,8 +65,8 @@ impl Keys {
         let mut keys = [0; WATCHED];
         let [left, right] = buttons();
         let Bindings { inventory, close, walk } = self.bindings;
-        let single = [inventory, close, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
-        for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(walk)) {
+        let single = [inventory.key, close.key, VK_ESCAPE, VK_RETURN, b'F' as u16, left, right];
+        for (slot, key) in keys.iter_mut().zip(single.into_iter().chain(ARROWS).chain(walk.map(|own| own.key))) {
             *slot = key;
         }
         self.compare(keys, reported, |key| unsafe { GetAsyncKeyState(key as i32) })
@@ -79,6 +79,33 @@ impl Keys {
         let before = std::mem::replace(&mut self.down, down);
         // The lowest bit tells about a press shorter than the time between two calls.
         std::array::from_fn(|i| !before[i] && (down[i] || state[i] & 1 != 0))
+    }
+}
+
+/// What is held together with a key.
+#[derive(Clone, Copy, Default)]
+struct Held {
+    ctrl: bool,
+    alt: bool,
+    windows: bool,
+}
+
+/// What these keys do in the game while this is held with them.
+fn meaning(pressed: [bool; WATCHED], bindings: &Bindings, Held { ctrl, alt, windows }: Held) -> Pressed {
+    let [inventory, close, escape, enter, f, ..] = pressed;
+    let (arrows, walk) = pressed[SINGLE..].split_at(ARROWS.len());
+    // With Ctrl held most keys do something else, unless the player has chosen them together with it.
+    let is_own = |own: Binding| ctrl == own.with_ctrl && !alt && !windows;
+    Pressed {
+        inventory: inventory && is_own(bindings.inventory),
+        // With Ctrl held the other skills are used, and the character still rolls. The other two are for Windows.
+        close: close && (ctrl || !bindings.close.with_ctrl) && !alt && !windows,
+        escape,
+        // With Alt, Enter changes the mode of the window.
+        enter: enter && !alt,
+        search: f && ctrl,
+        arrow: arrows.contains(&true) && !windows,
+        walk: walk.iter().zip(bindings.walk).any(|(walk, own)| *walk && is_own(own)),
     }
 }
 
@@ -167,8 +194,8 @@ impl Prices {
     /// The player is pressing a key that closes the inventory or the stash, or walks away from it. `hotkey` is a key the
     /// game does not get now.
     pub fn is_closing(&self, hotkey: u16) -> bool {
-        let Bindings { inventory, close, walk } = self.keys.bindings;
-        [inventory, close, VK_ESCAPE].into_iter().chain(walk).any(|key| key != hotkey && is_held(key))
+        let mut keys = self.keys.bindings.closing(is_held(VK_CONTROL)).chain([VK_ESCAPE]);
+        keys.any(|key| key != hotkey && is_held(key))
     }
 
     /// What was pressed before now is of no interest.
@@ -182,22 +209,10 @@ impl Prices {
         if !pressed.contains(&true) {
             return;
         }
-        let [inventory, close, escape, enter, f, click, right_click, ..] = pressed;
-        let (arrows, walk) = pressed[SINGLE..].split_at(ARROWS.len());
-        let (ctrl, alt) = (is_held(VK_CONTROL), is_held(VK_MENU));
-        let windows = is_held(VK_LWIN) || is_held(VK_RWIN);
-        let alone = !ctrl && !alt && !windows;
-        self.marks.on_keys(Pressed {
-            inventory: inventory && alone,
-            // With Ctrl held the other skills are used, and the character still rolls. The other two are for Windows.
-            close: close && !alt && !windows,
-            escape,
-            // With Alt, Enter changes the mode of the window.
-            enter: enter && !alt,
-            search: f && ctrl,
-            arrow: arrows.contains(&true) && !windows,
-            walk: walk.contains(&true) && alone,
-        });
+        let [_, _, _, _, _, click, right_click, ..] = pressed;
+        let ctrl = is_held(VK_CONTROL);
+        let held = Held { ctrl, alt: is_held(VK_MENU), windows: is_held(VK_LWIN) || is_held(VK_RWIN) };
+        self.marks.on_keys(meaning(pressed, &self.keys.bindings, held));
         if click {
             self.on_click(point, ctrl);
         }
@@ -215,10 +230,20 @@ impl Prices {
                 self.marks.on_unknown_click(tab, cell, ctrl);
             }
         }
+        if let Some(game) = game_area().filter(|_| ctrl) {
+            self.marks.on_sent_to_inventory(game, point);
+        }
         self.on_loose_click(point, !ctrl);
         self.marks.on_click(target, ctrl, Instant::now());
         if ctrl && self.tabs.shop {
             self.marks.on_stored(target);
+        }
+    }
+
+    /// The key that clicks while it is held has clicked here, and [`Self::follow`] has been told about it.
+    pub fn on_held_click(&mut self, point: Point) {
+        if let Some(game) = game_area() {
+            self.marks.on_held_click(game, &self.tabs, point);
         }
     }
 

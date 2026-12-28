@@ -280,6 +280,8 @@ fn a_unique_item_is_found_by_its_name() {
     let unnamed = |base: &'static str| (String::new(), base, "unique");
     assert_eq!(target("GermanNew"), unnamed("Ruby Ring"));
     assert_eq!((target("Unidentified"), target("UnidentifiedBelt")), (unnamed("Wrapped Sandals"), unnamed("Rawhide Belt")));
+    // The same type, although only unique items have it.
+    assert_eq!(target("UnidentifiedTimeless"), unnamed("Timeless Jewel"));
 }
 
 #[test]

@@ -101,8 +101,12 @@ pub fn proxies() -> Vec<String> {
 /// All of them work and have been used.
 pub fn network(proxies: &[String]) -> Network {
     let later = Instant::now() + Duration::from_secs(3600);
-    let usage =
-        [(5, 10), (15, 60), (30, 300), (600, 21600)].map(|(max, period)| Usage { max, period, ends: vec![later; max as usize / 2] });
+    let usage = [(5, 4, 10), (15, 12, 60), (30, 24, 300), (600, 580, 21600)].map(|(max, allowed, period)| Usage {
+        max,
+        allowed,
+        period,
+        ends: vec![later; max as usize / 2],
+    });
     let status = |source: &String| RouteStatus {
         source: source.clone(),
         name: Source::parse(source).unwrap().name(),

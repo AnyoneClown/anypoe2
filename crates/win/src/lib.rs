@@ -29,7 +29,7 @@ pub use panel::{attach_panel, start_hidden, PANEL_WIDTH};
 use std::ptr::{null, null_mut};
 use std::thread::sleep;
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -51,32 +51,45 @@ pub fn error_box(text: &str) {
 
 /// Two copies would take the hotkeys from each other and exceed the trade limit together. If the
 /// program is already running, its window is brought up instead.
+///
+/// That program may still be starting and have no window to show, and since it starts in the background, the player would wait
+/// for it in vain. So this waits for it. Or it is just closing, and then this one goes on.
 pub fn already_running(title: &str) -> bool {
-    unsafe {
-        // The handle is deliberately kept until the program exits.
-        let name = wide("WaystonePricerInstance");
-        let mutex = CreateMutexW(null(), 0, name.as_ptr());
-        let error = GetLastError(); // nothing may happen between these two, not even the end of a temporary value
-        let running = if mutex.is_null() { error == ERROR_ACCESS_DENIED } else { error == ERROR_ALREADY_EXISTS };
-        if running {
-            bring_up(title);
-        }
-        running
-    }
-}
-
-/// Shows the window of the program that is running already. That may still be starting and have no window to show, and since
-/// it starts in the background, the player would wait for it in vain. So this waits for it.
-unsafe fn bring_up(title: &str) {
-    // The class name every winit window has.
-    let (class, title) = (wide("Window Class"), wide(title));
+    let name = wide("WaystonePricerInstance");
     for _ in 0..50 {
-        let window = FindWindowW(class.as_ptr(), title.as_ptr());
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-        if IsWindowVisible(window) != 0 {
-            SetForegroundWindow(window);
-            return;
+        unsafe {
+            let mutex = CreateMutexW(null(), 0, name.as_ptr());
+            let error = GetLastError(); // nothing may happen between these two, not even the end of a temporary value
+            let running = if mutex.is_null() { error == ERROR_ACCESS_DENIED } else { error == ERROR_ALREADY_EXISTS };
+            if !running {
+                return false; // the handle is deliberately kept until the program exits
+            }
+            if bring_up(title) {
+                return true;
+            }
+            if !mutex.is_null() {
+                CloseHandle(mutex); // or the other one would seem to run for ever
+            }
         }
         sleep(Duration::from_millis(100));
     }
+    error_box(
+        "Waystone Pricer is already running, but its panel does not open.\n\nClose it with a right click on its icon beside the clock or in the Task Manager, and start it again.",
+    );
+    true
+}
+
+/// Asks the program that is running already for its panel, and returns whether that can be seen. Nobody else can show it:
+/// Windows lets no other program change the windows of one that runs as administrator.
+unsafe fn bring_up(title: &str) -> bool {
+    // The class name every winit window has.
+    let (class, title) = (wide("Window Class"), wide(title));
+    let window = FindWindowW(class.as_ptr(), title.as_ptr());
+    let mut program = 0;
+    if GetWindowThreadProcessId(window, &mut program) == 0 {
+        return false;
+    }
+    // The player has started this program, so only this one may take the focus, and it lets the other one do that.
+    AllowSetForegroundWindow(program);
+    PostMessageW(window, panel::show_message(), 0, 0) != 0 && IsWindowVisible(window) != 0
 }

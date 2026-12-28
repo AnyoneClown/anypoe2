@@ -2,21 +2,28 @@
 
 use crate::format;
 use crate::theme::{regular, semibold, theme};
-use crate::widgets::{elided, icon, note, pips, put, stroke, Icon, ROUND};
+use crate::widgets::{elided, focus_ring, icon, note, pips, put, stroke, Icon, ROUND};
 use app::plural;
 use eframe::egui::{pos2, vec2, Align2, Rect, Sense, StrokeKind, Ui};
+use item::piece::most_points;
 use item::{Item, Measure, Role, PROPS};
 
 /// The tiles with the limits.
-pub(super) const TILE: f32 = 46.0;
-pub(super) const GAP: f32 = 5.0;
+const TILE: f32 = 46.0;
+const GAP: f32 = 5.0;
 
 /// How many lines the tiles take. The modifiers of a tablet stand in pairs.
-pub(super) fn tile_rows(item: &Item) -> usize {
+fn tile_rows(item: &Item) -> usize {
     if !item.has_own_modifiers() {
         return 1;
     }
     item.measures().iter().filter(|(measure, _)| measure.is_modifier()).count().div_ceil(2).max(1)
+}
+
+/// How high all of them are together, if there are any.
+pub(super) fn tiles_height(item: &Item) -> Option<f32> {
+    let rows = tile_rows(item) as f32;
+    (!item.measures().is_empty()).then_some(TILE * rows + GAP * (rows - 1.0))
 }
 
 /// Where the tile of each value is. Those of a waystone are in one line; the modifiers of a tablet have
@@ -118,6 +125,8 @@ impl Tile<'_> {
                 icon(p, kind, pos2(x, middle.y), 4.0, if is_over(area) { t.text } else { t.faint });
             }
         }
+        // Inside the tile: the next one is close, and in a low panel the page may end at its edge.
+        focus_ring(ui, rect.shrink(2.5), &response);
         let next = match limit {
             _ if !response.clicked() => limit,
             Some(limit) if has_ends && is_over(less) => Some(self.moved(limit, -1)),
@@ -170,6 +179,8 @@ impl Tile<'_> {
         let limit = limit + steps * step;
         match self.measure {
             Measure::Uses => limit.clamp(1, self.own.max(10)),
+            // Nobody sells a trial that gives more than the best one.
+            Measure::Points => limit.clamp(1, self.item.piece().and_then(|piece| most_points(piece.what.name)).unwrap_or(self.own)),
             _ if self.own < 0 => limit.min(-1),
             _ => limit.max(1),
         }

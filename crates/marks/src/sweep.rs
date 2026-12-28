@@ -193,16 +193,34 @@ pub struct Cells {
     game: Area,
     /// Of every tab that may be open.
     layouts: Vec<Layout>,
+    /// Of the tabs with the waystones and the tablets, while stacks were priced in what may be one of them. Such stacks do not
+    /// always tell that the tab is in no folder, and then its first row seems to have the names of tabs.
+    beside: Vec<Layout>,
 }
 
 impl Cells {
     pub(crate) fn of(game: Area, tabs: impl Iterator<Item = Tab>) -> Self {
-        Self { game, layouts: tabs.map(|tab| Layout::of(game, tab)).collect() }
+        Self { game, layouts: tabs.map(|tab| Layout::of(game, tab)).collect(), beside: Vec::new() }
+    }
+
+    pub(crate) fn with_beside(self, tabs: impl Iterator<Item = Tab>) -> Self {
+        Self { beside: tabs.map(|tab| Layout::of(self.game, tab)).collect(), ..self }
     }
 
     /// The inventory or a tab of the stash may show an item here.
     pub fn may_hold(&self, (x, y): Point) -> bool {
         self.layouts.iter().any(|layout| matches!(layout.target(x, y), Target::Cell(..)) || layout.is_in_tab(x, y))
+    }
+
+    /// The same for a click, which would do something else on the name of a tab or on a button of the waystone tab.
+    pub fn may_click(&self, (x, y): Point) -> bool {
+        let is_beside = self.beside.iter().any(|layout| matches!(layout.target(x, y), Target::Cell(..)));
+        is_beside
+            || self.layouts.iter().any(|layout| match layout.target(x, y) {
+                Target::Cell(..) => true,
+                Target::Tabs => false,
+                _ => layout.is_in_tab(x, y),
+            })
     }
 
     /// The two points are in the same cell, whichever tab is open. Where there are no known cells, they are not farther

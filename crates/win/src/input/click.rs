@@ -48,6 +48,7 @@ impl Input {
                 clicking.button = Some(PressedButton::press());
                 if self.following {
                     self.prices.follow(point, Some(left_button())); // the price there was that of the item before the click
+                    self.prices.on_held_click(point);
                 }
             }
             Click::Release => clicking.button = None,
@@ -63,7 +64,7 @@ impl Input {
 
     /// An item may lie here, the game would get the click, and the player is not using the mouse themself.
     fn may_click(&self, point: Point) -> bool {
-        self.prices.cells().is_some_and(|cells| cells.may_hold(point))
+        self.prices.cells().is_some_and(|cells| cells.may_click(point))
             && !is_over_panel(point)
             && is_game_at(point)
             && ![VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(is_held)

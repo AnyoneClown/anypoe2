@@ -4,7 +4,7 @@ use super::icons::{arc, at};
 use super::{stroke, ROUND};
 use crate::format;
 use crate::orbs::{self, orb, tablet};
-use crate::theme::{confidence_color, regular, semibold, tablet_color, theme};
+use crate::theme::{confidence_color, regular, semibold, tablet_color, theme, Theme};
 use eframe::egui::{pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use item::{Gear, Item, Tablet};
 use pricing::Confidence;
@@ -128,12 +128,21 @@ pub(crate) fn coin(painter: &Painter, c: Pos2, r: f32, currency: &str) {
     }
 }
 
+/// The word for the currency stands back a little behind the number, unless that is faint itself.
+pub(crate) fn unit_ink(ink: Color32, t: &Theme) -> Color32 {
+    if ink == t.faint {
+        ink
+    } else {
+        ink.gamma_multiply(0.85)
+    }
+}
+
 /// Draws `35 chaos` and the orb with the left or right edge at `pos` and returns the area it takes.
 pub(crate) fn price(painter: &Painter, pos: Pos2, anchor: Align2, size: f32, amount: &str, currency: &str, color: Color32) -> Rect {
     let side = (size * 1.45).round();
     let unit = currency_names(currency).0;
     let number = painter.layout_no_wrap(amount.to_string(), semibold(size), color);
-    let unit = painter.layout_no_wrap(unit.to_string(), regular((size * 0.8).max(12.0)), color.gamma_multiply(0.85));
+    let unit = painter.layout_no_wrap(unit.to_string(), regular((size * 0.8).max(12.0)), unit_ink(color, theme()));
     let gap = size * 0.25;
     let total = vec2(number.size().x + gap + unit.size().x + gap + side, number.size().y.max(side));
     let rect = anchor.anchor_size(pos, total);

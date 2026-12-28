@@ -19,10 +19,12 @@ use self::shop::Shelf;
 use super::board::{Board, Mark, Place};
 use super::label::{Label, Stamp};
 use super::layout::{Area, Cell, Container, Grid, Layout, Tab, Tabs, Target};
+use super::slots::Kind;
 use super::sweep::Cells;
 use super::window::Trail;
 use app::State;
 use item::Class;
+use settings::StashTab;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long the price stays after its item has been clicked: it is needed for the price dialog.
@@ -82,6 +84,8 @@ pub struct Marks {
     board: Board,
     /// The prices of the currency in the stash.
     loose: Vec<Loose>,
+    /// In what kind of tab they lie, while the stash shows only currency, as far as is known.
+    kind: Option<Kind>,
     /// Where the game was at the last look, and when they were copied.
     game: Area,
     /// The last clicked cell of the inventory. Its item has probably left it.
@@ -95,8 +99,14 @@ pub struct Marks {
     tab: Tab,
     /// What has been copied in the window that is open instead of the world: the stash or the shop.
     trail: Trail,
-    /// The cells clicked while the stash seemed to be closed, for every tab they may be in.
-    doubtful: Vec<(Tab, Cell)>,
+    /// The cells clicked while the stash seemed to be closed, for every tab they may be in, and whether an earlier click
+    /// may have opened it.
+    doubtful: Vec<(Tab, Cell, bool)>,
+    /// A click was made since everything was closed. The stash opens with nothing else, so the first one was on no item.
+    clicked: bool,
+    /// It is not certain any more whether the inventory is open: a click may have opened it unnoticed, together with the
+    /// stash or a merchant, or the character has walked away from them.
+    unsure: bool,
     /// The player has hidden the prices together with the panel.
     hidden: bool,
     /// A message or a search is being typed, so letters mean nothing.
@@ -110,7 +120,7 @@ pub struct Marks {
     proven: i64,
     /// When the player has come to the area that is known, by the clock on the wall.
     moved: Option<i64>,
-    /// The player is in a map, and there is no stash in it.
+    /// The player is in a map, a tower, the arena of a boss or a trial, and there is no stash in it.
     in_map: bool,
 }
 
@@ -137,7 +147,9 @@ impl Marks {
     /// The cells the cursor may be over now.
     pub fn cells(&self, game: Area, tabs: &Tabs) -> Cells {
         let others = tabs.all().filter(|_| !self.is_stash_shown());
-        Cells::of(game, others.chain([self.tab]))
+        let is_mixed = |tab: &Tab| matches!(tab.kind, StashTab::Normal | StashTab::Quad) && !tab.in_shop;
+        let beside = tabs.all().filter(|tab| is_mixed(tab) && self.may_be_normal());
+        Cells::of(game, others.chain([self.tab])).with_beside(beside)
     }
 
     /// The price of this item is over this point of the screen now.
@@ -148,6 +160,13 @@ impl Marks {
         let Target::Cell(container, cell) = Layout::of(game, self.tab).target(point.0, point.1) else { return false };
         let place = self.visible(container);
         self.board.marks.iter().any(|m| Some(m.place) == place && (m.cell, m.item.id) == (cell, id))
+    }
+
+    /// The cell at this point of the screen where a price is or may be, as far as it is known: that of a stack in the
+    /// stash, or one of the inventory.
+    pub fn cell_at(&self, game: Area, point: (i32, i32)) -> Option<Area> {
+        let stack = self.loose.iter().filter_map(|loose| loose.cell).find(|cell| cell.has(point));
+        stack.or_else(|| Layout::of(game, self.tab).grid(Container::Inventory)?.cell_around(point))
     }
 
     /// The waystones and tablets that have been priced in the inventory, whether it is open or not. The one that was
@@ -194,7 +213,7 @@ impl Marks {
     /// The game closes everything on the way to another area, and its log tells a moment later that the player is there.
     fn follow_area(&mut self, state: &State) {
         let played = &state.maps.played;
-        self.in_map = played.is_inside && played.runs.last().is_some_and(|run| run.is_map);
+        self.in_map = played.is_inside;
         if std::mem::replace(&mut self.moved, played.moved) == played.moved {
             return;
         }
@@ -207,7 +226,7 @@ impl Marks {
 
     /// Something can be seen that is only there while the inventory is open.
     fn prove_open(&mut self) {
-        self.open = true;
+        (self.open, self.unsure) = (true, false);
         self.proven = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
     }
 
