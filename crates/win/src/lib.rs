@@ -19,13 +19,16 @@ mod ocr;
 mod panel;
 mod prices;
 mod tip;
+mod tray;
 
 pub use desktop::Windows;
 pub use input::run_input;
 pub use log::{game_log, wall_clock_ahead};
-pub use panel::{attach_panel, PANEL_WIDTH};
+pub use panel::{attach_panel, start_hidden, PANEL_WIDTH};
 
 use std::ptr::{null, null_mut};
+use std::thread::sleep;
+use std::time::Duration;
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -56,13 +59,24 @@ pub fn already_running(title: &str) -> bool {
         let error = GetLastError(); // nothing may happen between these two, not even the end of a temporary value
         let running = if mutex.is_null() { error == ERROR_ACCESS_DENIED } else { error == ERROR_ALREADY_EXISTS };
         if running {
-            // The class name every winit window has.
-            let window = FindWindowW(wide("Window Class").as_ptr(), wide(title).as_ptr());
-            if !window.is_null() {
-                ShowWindow(window, SW_SHOWNOACTIVATE);
-                SetForegroundWindow(window);
-            }
+            bring_up(title);
         }
         running
+    }
+}
+
+/// Shows the window of the program that is running already. That may still be starting and have no window to show, and since
+/// it starts in the background, the player would wait for it in vain. So this waits for it.
+unsafe fn bring_up(title: &str) {
+    // The class name every winit window has.
+    let (class, title) = (wide("Window Class"), wide(title));
+    for _ in 0..50 {
+        let window = FindWindowW(class.as_ptr(), title.as_ptr());
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        if IsWindowVisible(window) != 0 {
+            SetForegroundWindow(window);
+            return;
+        }
+        sleep(Duration::from_millis(100));
     }
 }

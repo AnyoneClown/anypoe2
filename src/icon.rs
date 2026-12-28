@@ -2,7 +2,7 @@
 
 use eframe::egui::IconData;
 
-/// For the taskbar.
+/// For the window.
 pub fn icon() -> IconData {
     const SIZE: u32 = 64;
     IconData { rgba: rgba(SIZE), width: SIZE, height: SIZE }

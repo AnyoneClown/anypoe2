@@ -1,6 +1,7 @@
 //! What is in the file of the settings when the program ends.
 
 use super::*;
+use crate::actions::HASTY;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::thread::sleep;
 use trade::Offer;
@@ -107,8 +108,8 @@ fn what_is_lost_at_the_end_is_told_unless_the_player_knows_it() {
 
     let cross = egui::pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
     for (has_items, question) in [
-        (false, "The settings cannot be saved. Click again to lose the changes"),
-        (true, "Nothing can be saved. Click again to lose 3 waystones"),
+        (false, "The settings cannot be saved. Close again to lose the changes"),
+        (true, "Nothing can be saved. Close again to lose 3 waystones"),
     ] {
         let mut screen = if has_items { Screen::with_stones(Settings::default()) } else { Screen::new(Settings::default()) };
         let _file = disk(&screen, Duration::ZERO, usize::MAX);
@@ -121,6 +122,36 @@ fn what_is_lost_at_the_end_is_told_unless_the_player_knows_it() {
         assert!(screen.is_closed);
         assert_eq!(unsaved(&mut screen), None, "the player has clicked again");
     }
+}
+
+#[test]
+fn a_hidden_panel_comes_with_the_question_when_something_would_be_lost() {
+    let mut screen = Screen::with_stones(Settings::default()); // nothing writes them down
+    screen.app.apply(&screen.context.clone(), Action::HidePanel);
+    screen.asked();
+    screen.close_from_outside();
+    assert!(!screen.is_closed && !screen.app.desktop.is_hidden());
+    assert_eq!(screen.asked(), ["show"]);
+    assert!(screen.sees("The list cannot be saved. Close again to lose 3 waystones"));
+    screen.wait();
+    screen.close_from_outside();
+    assert!(!screen.is_closed, "nobody has read it so soon");
+    screen.time += HASTY;
+    screen.close_from_outside();
+    assert!(screen.is_closed);
+}
+
+#[test]
+fn a_hidden_panel_closes_without_a_word_when_nothing_is_lost() {
+    let mut screen = Screen::with_stones(Settings::default());
+    let file = disk(&screen, Duration::ZERO, 0);
+    screen.app.shared.save_list_with(|_| Ok(()));
+    screen.state().settings.undercut = 7;
+    screen.app.apply(&screen.context.clone(), Action::HidePanel);
+    screen.asked();
+    screen.close_from_outside();
+    assert!(screen.is_closed && screen.asked().is_empty());
+    assert_eq!(file.lock().unwrap().as_ref().unwrap().undercut, 7);
 }
 
 /// The settings are open when the program is closed: what is on that page and not saved is not wanted.
@@ -164,7 +195,7 @@ fn the_sales_are_not_lost_without_a_question_either() {
     screen.state().show_shop(Vec::new(), unix_now());
     let cross = egui::pos2(SIZE.x - 17.0, TITLE_HEIGHT / 2.0);
     screen.click_at(cross);
-    assert!(!screen.is_closed && screen.sees("The list cannot be saved. Click again to lose the data of your shop"));
+    assert!(!screen.is_closed && screen.sees("The list cannot be saved. Close again to lose the data of your shop"));
     screen.wait();
     screen.click_at(cross);
     assert!(screen.is_closed);

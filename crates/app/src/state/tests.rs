@@ -294,3 +294,13 @@ fn a_popup_goes_with_its_item() {
         s.undo();
     }
 }
+
+#[test]
+fn the_panel_opens_at_the_start_only_when_there_is_something_to_see() {
+    let mut s = State::default();
+    assert!(s.opens_panel(), "nobody has seen the program before");
+    s.settings.league = "Standard".into();
+    assert!(!s.opens_panel());
+    s.troubles.insert(Trouble::UpdateFailed, "The update could not be installed".into());
+    assert!(s.opens_panel());
+}

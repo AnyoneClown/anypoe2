@@ -55,7 +55,8 @@ fn run() -> ExitCode {
         // Without them the program would begin with nothing, and soon write that over what is there.
         Err(error) => return fail(&format!("{error}\n\nClose the program that uses this file, and start again.")),
     };
-    let shared = app::Shared::new(settings.clone());
+    let scale = settings.scale as f32 / 100.0;
+    let shared = app::Shared::new(settings);
     shared.save_with(Settings::save);
     if let Some(damaged) = damaged {
         shared.tell_damaged(Trouble::SettingsDamaged, "The settings were damaged. All of them are back to the defaults", &damaged);
@@ -65,17 +66,23 @@ fn run() -> ExitCode {
         let text = concat!("The update could not be installed. This is still version ", env!("CARGO_PKG_VERSION"));
         shared.lock().troubles.insert(Trouble::UpdateFailed, text.into());
     }
+    let opens_panel = shared.lock().opens_panel();
     let closed = shared.clone();
-    let scale = settings.scale as f32 / 100.0;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_icon(Arc::new(icon()))
             .with_inner_size([win::PANEL_WIDTH * scale, 820.0])
             .with_decorations(false)
+            // Even a panel that stays hidden would take the focus from the active program otherwise.
+            .with_active(opens_panel)
             // Without these, a borderless window still snaps to the edges of the screen.
             .with_resizable(false)
-            .with_maximize_button(false),
+            .with_maximize_button(false)
+            // The window library asks for a button on the taskbar otherwise, whatever kind of window it is.
+            .with_taskbar(false)
+            // Nobody would find a minimized window without such a button, so Win+Down leaves it as it is.
+            .with_minimize_button(false),
         ..Default::default()
     };
     let result = eframe::run_native(
@@ -83,7 +90,10 @@ fn run() -> ExitCode {
         options,
         Box::new(move |cc| {
             if let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) {
-                win::attach_panel(handle.hwnd.get(), &settings);
+                win::attach_panel(handle.hwnd.get(), &shared, icon::rgba);
+            }
+            if let Some(window) = cc.winit_window().filter(|_| !opens_panel) {
+                win::start_hidden(|| window.set_visible(true));
             }
             let app = App::new(shared.clone(), &cc.egui_ctx, win::Windows);
             let _ = saved_pictures.join(); // the first frame is drawn with them

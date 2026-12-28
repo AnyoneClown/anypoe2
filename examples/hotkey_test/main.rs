@@ -83,6 +83,8 @@ fn main() {
         let title = wide(TITLE);
         let panel = FindWindowW(null(), wide("Waystone Pricer").as_ptr());
         assert!(!panel.is_null(), "start waystone-pricer first");
+        // It starts in the background, and the test looks at it too.
+        ShowWindow(panel, SW_SHOWNOACTIVATE);
         // The text can be put back afterwards, but pictures and files cannot.
         let text_or_empty = no_keys || CountClipboardFormats() == 0 || IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
         assert!(text_or_empty, "there is something other than text on the clipboard, so the test does not start");
@@ -203,13 +205,13 @@ fn main() {
             checks.check("the next press shows it", shown());
             game.press(toggle);
             game.run(300);
-            checks.check("the second hotkey hides the panel and the price", IsIconic(panel) != 0 && !shown());
+            checks.check("the second hotkey hides the panel and the price", IsWindowVisible(panel) == 0 && !shown());
             game.press(add);
             game.run(300);
-            checks.check("the next press shows only the price", IsIconic(panel) != 0 && shown());
+            checks.check("the next press shows only the price", IsWindowVisible(panel) == 0 && shown());
             game.press(toggle);
             game.run(300);
-            checks.check("the second hotkey shows the panel again", IsIconic(panel) == 0 && shown() && game.is_active());
+            checks.check("the second hotkey shows the panel again", IsWindowVisible(panel) != 0 && shown() && game.is_active());
             checks.check("a click reaches the game", game.click(middle));
             game.run(150);
             checks.check("the price of a clicked item stays for a while", shown() && game.is_active());

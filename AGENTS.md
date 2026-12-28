@@ -51,7 +51,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | which rows of a rare or a unique item there are, what is chosen from the beginning and with what limits | `item/src/gear/check.rs`, which follows the price check of Exiled Exchange 2; what it must make of 26 items: `item/tests/gear_items.txt` and `gear_checks.txt`, and of unique ones: `unique_items.txt` and `unique_checks.txt` there |
 | what is searched for because of them | `pricing/src/choice.rs` and `query.rs`; the requests that must come out: `pricing/tests/gear_queries.txt` and `unique_queries.txt`; what the sellers ask: `quote` in `pricing/src/estimate.rs` |
 | the popup of a rare or a unique item | the page with its head and its tabs: `ui/src/details/gear.rs`; the rows: `rows.rs` there; the listings and the terms: `offers.rs` there; the fields and the flat buttons: `ui/src/widgets/fields.rs`; the item of a listing: `item/src/gear/look.rs`; what was chosen on the last one of its class: `settings/src/gear.rs` |
-| when that popup opens and closes, and who has the keyboard | `Popup` in `app/src/state.rs`, `win/src/input/copy.rs` and `follow_popup` in `win/src/input/mod.rs`, which also gives Esc to it; `follow_typing` in `ui/src/lib.rs`, and `stay_hidden` there for a minimized panel, which is not drawn |
+| when that popup opens and closes, and who has the keyboard | `Popup` in `app/src/state.rs`, `win/src/input/copy.rs` and `follow_popup` in `win/src/input/mod.rs`, which also gives Esc to it; `follow_typing` in `ui/src/lib.rs`, and `stay_hidden` there for a hidden panel |
 | the labels of a language, or how the text is read | `item/src/parser.rs`, `text.rs` |
 | the limits of trade | `net/src/ratelimit.rs` |
 | which address sends a request, and what its answer tells about the address | `net/src/routes.rs`, `route.rs`, `place.rs` |
@@ -89,6 +89,9 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
 | going over the items with the hotkey held | when the next one is copied, and which answer counts: `marks/src/sweep.rs`; the keys and the clipboard: `win/src/input/sweep.rs` |
 | clicking for as long as a key is held | when the button goes down and comes up: `marks/src/clicks.rs`; where a click may be made and what ends them: `win/src/input/click.rs`; the button itself: `keys.rs` there |
+| the icon beside the clock and its menu | `win/src/tray.rs`; its picture: `src/icon.rs` |
+| showing and hiding the panel, which has no button on the taskbar | `win/src/panel/mod.rs`; when it opens by itself at the start: `opens_panel` in `app/src/state.rs` |
+| closing the program, and what is asked first when something would be lost | `may_close` in `ui/src/actions.rs`; when Windows shuts down: `panel_proc` in `win/src/panel/mod.rs` |
 | copying an item, the windows | `win/src/` |
 | what a mistake in the program leaves in `error.log` | `src/crash.rs` |
 
@@ -133,6 +136,7 @@ The real trade site blocks an address for ten minutes after some 20 requests in 
 - **The newest item is priced first**, and the last free searches are kept for it. What is only priced again leaves a few of the long limits for the next item the player copies. An item that has to wait does not hold up the others. What is in the shop comes after the whole list, and takes a search only while there are a few to spare.
 - **A rare or a unique item is searched for only when the player clicks.** What buyers usually look for is chosen already, and on a rare one what the player has chosen otherwise on the last one of its class. No price is suggested for it: only what the sellers of similar ones ask.
 - **Nothing in the panel moves by itself**: not the rows, not the buttons, not the scroll position. Before you add a setting, look for a fixed rule that is right for everybody.
+- **The program starts in the background.** The window library would show the panel after its first picture. `start_hidden` in `win/src/panel/mod.rs` prevents that, so look at it again with every new version of `eframe`: the panel must not be seen for a moment, nor take the focus.
 - **`settings.json` and `list.json` of an older version still work**, and a damaged one is kept.
 - **No price waits for the history of the exchange**, and nothing is lost with `history.json`: it is loaded again.
 - **Nothing of what others write in the game is kept.** A line of the log is one of those about the player, or it is forgotten at once.

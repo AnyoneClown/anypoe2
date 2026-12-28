@@ -8,7 +8,13 @@ use std::time::Duration;
 ///
 /// None of these may be called while the state is locked; see `win`.
 pub trait Desktop {
-    fn minimize(&self) {}
+    /// Shows the panel, and the game keeps the focus.
+    fn show(&self) {}
+    fn hide(&self) {}
+    /// Nobody can see the panel. It is still drawn after every change, so its picture is there as soon as it is shown.
+    fn is_hidden(&self) -> bool {
+        false
+    }
     fn begin_drag(&self) {}
     /// Moves the panel with the cursor. `false` when it is not being moved any more, because it has been
     /// hidden.

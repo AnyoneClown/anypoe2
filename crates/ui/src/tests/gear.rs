@@ -299,7 +299,7 @@ fn the_popup_leaves_everything_as_it_was() {
     assert!(screen.sees(LIFE) && !screen.sees("Prices") && !screen.sees("Shop"));
     screen.key(Key::Escape, Modifiers::NONE);
     assert_eq!(screen.texts.len(), before.len());
-    assert!(!screen.asked().contains(&"minimize".to_string()));
+    assert!(!screen.asked().contains(&"hide".to_string()));
     // Its row opens it again, and the details stay with the waystone they were about.
     screen.click("Prices");
     assert!(screen.sees("Not searched") && !screen.sees(LIFE) && screen.shows_details());
@@ -336,7 +336,7 @@ fn a_hidden_panel_hides_again_with_the_popup() {
     press(&mut screen, OTHER_BOOTS, false);
     assert!(screen.sees("35% increased Movement Speed"));
     screen.key(Key::Escape, Modifiers::NONE);
-    assert_eq!(screen.asked().iter().filter(|call| *call == "minimize").count(), 1);
+    assert_eq!(screen.asked().iter().filter(|call| *call == "hide").count(), 1);
 }
 
 #[test]
@@ -557,7 +557,7 @@ fn a_field_works_while_the_game_is_in_front() {
     assert!(screen.chosen().contains(&("pseudo.pseudo_total_life".into(), 9_900)));
 }
 
-/// Nothing is drawn while the panel is minimized, and the hotkeys do not wait for the next picture.
+/// The hotkeys do not wait until somebody looks at the panel again.
 #[test]
 fn a_panel_hidden_while_somebody_types_gives_the_keyboard_back() {
     let mut screen = Screen::with_boots();

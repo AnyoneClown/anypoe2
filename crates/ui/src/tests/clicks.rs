@@ -180,7 +180,7 @@ fn closing_a_list_that_cannot_be_saved_needs_two_clicks() {
                 .frame(vec![Event::PointerMoved(cross), Event::PointerButton { pos: cross, button, pressed, modifiers: Modifiers::NONE }]);
         }
     };
-    let warning = "The list cannot be saved. Click again to lose 3 waystones";
+    let warning = "The list cannot be saved. Close again to lose 3 waystones";
     click(&mut screen);
     click(&mut screen);
     assert!(!screen.is_closed, "a double click is one click");

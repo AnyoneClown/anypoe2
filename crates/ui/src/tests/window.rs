@@ -65,12 +65,12 @@ fn an_item_on_the_clipboard_is_added() {
 }
 
 #[test]
-fn the_panel_is_minimized_by_its_button() {
+fn the_panel_is_hidden_by_its_button() {
     let mut screen = Screen::with_stones(Settings::default());
     screen.asked();
     screen.click_at(pos2(SIZE.x - 51.0, 17.0));
     // The title is under the button, and only the window knows whether it has been moved.
-    assert_eq!(screen.asked(), ["begin to drag", "drop", "minimize"]);
+    assert_eq!(screen.asked(), ["begin to drag", "drop", "hide"]);
 }
 
 #[test]

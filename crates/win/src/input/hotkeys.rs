@@ -95,7 +95,7 @@ impl Input {
                     if self.shared.lock().popup.is_some() {
                         self.shared.lock().close_popup();
                     }
-                    panel::minimize();
+                    panel::hide();
                     self.tip.hide();
                     self.stop_looking();
                     self.dismissed = true;
@@ -156,7 +156,7 @@ impl Input {
         }
         let is_alone = self.shared.lock().close_popup();
         if is_alone {
-            panel::minimize();
+            panel::hide();
         }
         self.shared.changed();
     }
@@ -168,7 +168,7 @@ impl Input {
     }
 
     /// The prices hidden together with the panel come back with it, whoever has shown it: the player may
-    /// have used its button on the taskbar.
+    /// have used the icon beside the clock.
     pub(super) fn follow_panel(&mut self) {
         if panel::is_visible() {
             self.dismissed = false;

@@ -70,10 +70,10 @@ pub struct App {
     /// The last time the player has asked for the details; see `State::details_asked`.
     asked: u64,
     has_system_fonts: bool,
-    /// Closing the program loses the list, so it takes a second click soon after the first. The time
-    /// here and below is that of the interface, in seconds.
+    /// When something would be lost with the program, it has to be closed twice, the second time soon after the first. The
+    /// time here and below is that of the interface, in seconds.
     close_asked: Option<f64>,
-    /// The player has clicked for the second time, so they know what gets lost.
+    /// The player has closed it for the second time, so they know what gets lost.
     knows_loss: bool,
     /// Nothing brings the proxies back either.
     removal_asked: Option<f64>,
@@ -200,9 +200,14 @@ impl eframe::App for App {
         self.frame(ui);
     }
 
-    /// Nothing is drawn while the panel is minimized, and what must not wait for it until then is done here.
+    /// This comes before every picture, also while the panel is hidden, and what must not wait until it is shown is done here.
     fn logic(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
-        if context.input(|i| i.viewport().visible()) == Some(false) {
+        // The icon beside the clock closes the program like this, and so do Alt+F4 and other programs.
+        if context.input(|i| i.viewport().close_requested()) && !self.may_close(context) {
+            context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.desktop().show(); // the question is in the panel
+        }
+        if self.desktop().is_hidden() {
             self.stay_hidden(context);
         }
     }
@@ -233,7 +238,7 @@ impl eframe::App for App {
         let settings = self.shared.save_settings().err().map(|error| format!("The last settings could not be saved: {error}"));
         let list = self.shared.save_list().err().map(|error| format!("The list could not be saved: {error}"));
         let list = list.filter(|_| actions::at_stake(&self.shared.lock()).is_some());
-        // Windows can close the program without the question about it.
+        // Nobody was asked about it if everything could still be saved a moment ago.
         if !self.knows_loss && (settings.is_some() || list.is_some()) {
             let all: Vec<String> = settings.into_iter().chain(list).collect();
             let _ = self.shared.unsaved.set(all.join("\n\n"));

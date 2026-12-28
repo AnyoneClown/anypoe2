@@ -49,7 +49,8 @@ fn every_page_fits_in_every_look() {
             }
             screen.wait();
             pages.push(screen.texts.clone());
-            let mut priced = Screen::with_tablet(screen.state().settings.clone());
+            let settings = screen.state().settings.clone();
+            let mut priced = Screen::with_tablet(settings);
             priced.size.y = height;
             priced.wait();
             pages.push(priced.texts.clone());

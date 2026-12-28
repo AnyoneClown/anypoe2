@@ -132,6 +132,13 @@ impl State {
         self.notice = Notice::new(text.into());
     }
 
+    /// Whether the panel opens by itself at the start. It does that only for a player who would miss something otherwise: that
+    /// the program is there at all, or what went wrong. Without a league it is the first start, because that finds it and
+    /// saves it.
+    pub fn opens_panel(&self) -> bool {
+        self.settings.league.is_empty() || !self.troubles.is_empty()
+    }
+
     /// There always is one, unless there is nothing but rare items in the list.
     pub fn selected(&self) -> Option<&Entry> {
         self.find(self.selected?)

@@ -30,6 +30,7 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, RawInput, Shape};
 use item::Measure;
 use pricing::testing::{found, priced};
 use settings::Settings;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Mutex;
 use trade::{unix_now, Listing, Rates};
 
@@ -38,9 +39,10 @@ const SIZE: egui::Vec2 = vec2(460.0, 900.0);
 /// Three modifiers that trade knows and one that it does not.
 const TABLET: &str = "Item Class: Tablet\nRarity: Rare\nPlanar Challenge\nBreach Tablet\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\nAdds an Otherworldly Breach to a Map\n7 uses remaining\n--------\n{ Prefix Modifier }\n20(15-25)% increased Pack Size in Map\n{ Prefix Modifier }\nRunic Monsters in your Maps are Duplicated\n{ Suffix Modifier }\nRerolling Favours at Ritual Altars in Map costs 20(30-20)% reduced Tribute\n{ Suffix Modifier }\nSomething that was added to the game yesterday\n";
 
-/// Writes down what the panel asks the system for. On its clipboard is the second one, and at first a tablet.
+/// Writes down what the panel asks the system for. On its clipboard is the second one, and at first a tablet. The third one
+/// tells whether the panel is hidden.
 #[derive(Clone, Default)]
-struct Asked(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>);
+struct Asked(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>, Arc<AtomicBool>);
 
 impl Asked {
     fn note(&self, what: impl Into<String>) {
@@ -49,8 +51,18 @@ impl Asked {
 }
 
 impl Desktop for Asked {
-    fn minimize(&self) {
-        self.note("minimize");
+    fn show(&self) {
+        self.note("show");
+        self.2.store(false, SeqCst);
+    }
+
+    fn hide(&self) {
+        self.note("hide");
+        self.2.store(true, SeqCst);
+    }
+
+    fn is_hidden(&self) -> bool {
+        self.2.load(SeqCst)
     }
 
     fn begin_drag(&self) {
@@ -196,6 +208,22 @@ impl Screen {
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.draw(events, Vec::new());
+    }
+
+    /// The icon beside the clock or another program asks the window to close.
+    fn close_from_outside(&mut self) {
+        self.draw(Vec::new(), vec![egui::ViewportEvent::Close]);
+    }
+
+    /// The window library draws a hidden window too.
+    fn hidden_frame(&mut self) {
+        let is_hidden = self.asked.2.swap(true, SeqCst);
+        self.frame(Vec::new());
+        self.asked.2.store(is_hidden, SeqCst);
+    }
+
+    fn draw(&mut self, events: Vec<Event>, news: Vec<egui::ViewportEvent>) {
         self.time += 0.05;
         let has_keyboard = self.has_keyboard.unwrap_or(true);
         let is_key = |event: &Event| matches!(event, Event::Text(_) | Event::Key { .. });
@@ -214,8 +242,14 @@ impl Screen {
             ..Default::default()
         };
         // As the window library does it.
+        let is_asked_to_close = !news.is_empty();
+        input.viewports.entry(input.viewport_id).or_default().events = news;
         eframe::App::raw_input_hook(&mut self.app, &self.context, &mut input);
-        let mut output = self.context.clone().run_ui(input, |ui| self.app.frame(ui));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut output = self.context.clone().run_ui(input, |ui| {
+            eframe::App::logic(&mut self.app, ui.ctx(), &mut frame);
+            eframe::App::ui(&mut self.app, ui, &mut frame);
+        });
         output.textures_delta.clear(); // there is no graphics card to give them to
         if self.has_keyboard.is_some() {
             let asked = self.asked.0.lock().unwrap();
@@ -223,21 +257,12 @@ impl Screen {
             self.has_keyboard = last.map(|call| call.starts_with("take")).or(self.has_keyboard);
         }
         self.next_frame = output.viewport_output.values().map(|viewport| viewport.repaint_delay).min().unwrap();
-        let mut commands = output.viewport_output.values().flat_map(|viewport| &viewport.commands);
-        self.is_closed |= commands.any(|command| *command == egui::ViewportCommand::Close);
+        let has = |wanted: egui::ViewportCommand| output.viewport_output.values().any(|viewport| viewport.commands.contains(&wanted));
+        self.is_closed |= has(egui::ViewportCommand::Close) || is_asked_to_close && !has(egui::ViewportCommand::CancelClose);
         self.texts.clear();
         for clipped in output.shapes {
             self.collect(&clipped.shape, clipped.clip_rect);
         }
-    }
-
-    /// The same while the panel is minimized: the window library draws nothing then, and only asks what else there is to do.
-    fn hidden_frame(&mut self) {
-        let mut input = RawInput::default();
-        input.viewports.entry(input.viewport_id).or_default().minimized = Some(true);
-        let mut frame = eframe::Frame::_new_kittest();
-        let output = self.context.clone().run_logic(&input, |context| eframe::App::logic(&mut self.app, context, &mut frame));
-        self.is_closed |= output.viewport_commands.values().flatten().any(|command| *command == egui::ViewportCommand::Close);
     }
 
     fn collect(&mut self, shape: &Shape, clip: Rect) {

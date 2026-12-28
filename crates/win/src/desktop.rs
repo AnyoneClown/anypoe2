@@ -10,8 +10,16 @@ use std::time::Duration;
 pub struct Windows;
 
 impl Desktop for Windows {
-    fn minimize(&self) {
-        panel::minimize();
+    fn show(&self) {
+        panel::show();
+    }
+
+    fn hide(&self) {
+        panel::hide();
+    }
+
+    fn is_hidden(&self) -> bool {
+        !panel::is_visible()
     }
 
     fn begin_drag(&self) {

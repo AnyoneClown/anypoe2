@@ -23,7 +23,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 
 Take `waystone-pricer-setup.exe` from the [latest release](https://github.com/AnyoneClown/anypoe2/releases/latest) and start it. It installs the program for you only, so Windows does not ask for administrator rights. The setup is not signed, so Windows may say that it does not know it: **More info**, then **Run anyway**.
 
-When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one; your settings and your list stay. Nothing is updated without that click. If the update fails, the version you have comes back and says so until you click **OK**. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
+When there is a newer version, the panel says so at the bottom. A click on **Update** loads it, closes the program and starts the new one in the background; your settings and your list stay. Nothing is updated without that click. If the update fails, the version you have comes back and says so until you click **OK**. If you already use a copy without the setup, close it and move its `settings.json` to `%LOCALAPPDATA%\Programs\Waystone Pricer`, where the setup puts the program.
 
 `waystone-pricer.exe` in the release is the program alone: it works from any folder, but does not update itself.
 
@@ -38,6 +38,10 @@ When there is a newer version, the panel says so at the bottom. A click on **Upd
 **Ctrl+Shift+E** tells what the waystones and tablets you have priced in your inventory are [worth together](#the-whole-inventory).
 
 **Ctrl+Shift+Q** hides and shows the panel together with the prices over the items. A hidden panel stays hidden: the next **Ctrl+Q** brings back only the prices, and a second one on the same item brings back the panel too. Hotkeys only work while the game is the active window, and all of them can be changed.
+
+The program works in the background and has no button on the taskbar. Outside the game you find it as an icon beside the clock, sometimes behind the small arrow there: a click on it shows or hides the panel, and with a right click you can also close the program. Starting the program again shows the panel too.
+
+It also starts in the background, and everything works before you have opened the panel: **Ctrl+Q** writes the prices over the items at once. The panel opens by itself only at the very first start, and when there is something you must not miss, such as a damaged file or an update that has failed.
 
 If the game runs as administrator, start this program as administrator too.
 
@@ -346,7 +350,7 @@ This is what players wanted in December 2026: the prices on trade were compared 
 
 They are stored in `settings.json` next to the program. If this file or `list.json` is damaged, the program starts without it and keeps it as `settings.damaged.json` or `list.damaged.json`. If only some of the saved items cannot be read, the others are there and the whole file is kept too. A copy from another day is not replaced: the next one is called `list.damaged-2.json`, and there are up to five.
 
-What you must not miss, such as a damaged file, or settings that cannot be saved because the disk is full, stays at the bottom of the panel until it is over or you click **OK**. Point at it to read all of it. If something could not be saved when the program was closed, a small window tells it.
+What you must not miss, such as a damaged file, or settings that cannot be saved because the disk is full, stays at the bottom of the panel until it is over or you click **OK**. Point at it to read all of it. If something cannot be saved when you close the program, the panel asks first, and the program closes only when you close it again.
 
 At the top of every tab are the version of the program and a link to this guide.
 

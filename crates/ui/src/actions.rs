@@ -11,7 +11,7 @@ use std::time::Duration;
 use update::Release;
 
 /// Two clicks on the cross or on `Remove all` closer to each other than this, in seconds, are one hasty click.
-const HASTY: f64 = 0.6;
+pub(super) const HASTY: f64 = 0.6;
 
 /// Drawing only reads the state and collects these. They are carried out afterwards.
 pub(super) enum Action {
@@ -75,7 +75,7 @@ pub(super) enum Action {
     CloseSettings {
         save: bool,
     },
-    Minimize,
+    HidePanel,
     CloseProgram,
     BeginDrag,
     Drag,
@@ -122,28 +122,12 @@ impl App {
         }
         // Window calls and slow ones first: none of them may run while the state is locked.
         match action {
-            Action::Minimize => return self.desktop().minimize(),
+            Action::HidePanel => return self.desktop().hide(),
             Action::CloseProgram => {
-                // Usually nothing gets lost, so there is nothing to ask.
-                let (has_settings, has_list) = (self.shared.save_settings().is_ok(), self.shared.save_list().is_ok());
-                let now = context.input(|i| i.time);
-                let mut state = self.shared.lock();
-                let asked = self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64());
-                let question = match at_stake(&state).filter(|_| !has_list) {
-                    Some(what) if has_settings => format!("The list cannot be saved. Click again to lose {what}"),
-                    Some(what) => format!("Nothing can be saved. Click again to lose {what}"),
-                    None if has_settings => return context.send_viewport_cmd(egui::ViewportCommand::Close),
-                    None => "The settings cannot be saved. Click again to lose the changes".into(),
-                };
-                match asked {
-                    Some(time) if time < HASTY => return, // a double click is not an answer to what has only just been written
-                    Some(_) => {
-                        self.knows_loss = true;
-                        return context.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    None => self.close_asked = Some(now),
+                if self.may_close(context) {
+                    context.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                state.notify(question);
+                return;
             }
             Action::Update => self.shared.load_update(),
             Action::Install(release, setup) => {
@@ -333,7 +317,7 @@ impl App {
             Action::ClosePopup => {
                 let is_alone = self.shared.lock().close_popup();
                 if is_alone {
-                    self.desktop().minimize();
+                    self.desktop().hide();
                 }
             }
             Action::CloseDetails if self.page == Page::Shop => self.shop.pick(None),
@@ -366,6 +350,37 @@ impl App {
             }
         }
         self.shared.changed();
+    }
+
+    /// Saves everything, and returns whether the program may close now. When something would be lost, the player is asked
+    /// first, and closes it once more.
+    pub(super) fn may_close(&mut self, context: &egui::Context) -> bool {
+        if self.knows_loss {
+            return true;
+        }
+        let (has_settings, has_list) = (self.shared.save_settings().is_ok(), self.shared.save_list().is_ok());
+        let now = context.input(|i| i.time);
+        let mut state = self.shared.lock();
+        let question = match at_stake(&state).filter(|_| !has_list) {
+            Some(what) if has_settings => format!("The list cannot be saved. Close again to lose {what}"),
+            Some(what) => format!("Nothing can be saved. Close again to lose {what}"),
+            None if has_settings => return true, // usually nothing gets lost, so there is nothing to ask
+            None => "The settings cannot be saved. Close again to lose the changes".into(),
+        };
+        match self.close_asked.map(|at| now - at).filter(|time| *time < NOTICE_TIME.as_secs_f64()) {
+            Some(time) if time < HASTY => false, // a double click is not an answer to what has only just been written
+            Some(_) => {
+                self.knows_loss = true;
+                true
+            }
+            None => {
+                self.close_asked = Some(now);
+                state.notify(question);
+                drop(state);
+                self.shared.changed();
+                false
+            }
+        }
     }
 
     /// The game gets the keyboard back.

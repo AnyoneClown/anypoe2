@@ -57,9 +57,9 @@ pub fn title_bar(ui: &mut Ui, state: &State, page: Page, actions: &mut Vec<Actio
         }
         // A popup is only closed.
         if page != Page::Item {
-            let hint = format!("Minimize ({} brings the panel back)", state.settings.hotkey_toggle);
+            let hint = format!("Hide ({} or the icon beside the clock brings the panel back)", state.settings.hotkey_toggle);
             if icon_button(ui, Icon::Minimize, size, &hint).clicked() {
-                actions.push(Action::Minimize);
+                actions.push(Action::HidePanel);
             }
         }
         if !matches!(page, Page::Settings | Page::RegexForm | Page::Item) && icon_button(ui, Icon::Settings, size, "Settings").clicked() {

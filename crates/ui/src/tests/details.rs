@@ -33,7 +33,8 @@ fn only_the_player_opens_the_details() {
     assert_eq!(screen.texts.iter().filter(|(text, _)| text == "Third Stone").count(), 2, "in the list and in the details");
     // It is the same after the next start.
     for open in [true, false] {
-        let mut again = Screen::new(screen.state().settings.clone());
+        let settings = screen.state().settings.clone();
+        let mut again = Screen::new(settings);
         assert!(again.state().add(&stone("First Stone")));
         again.wait();
         assert_eq!(again.shows_details(), open);
