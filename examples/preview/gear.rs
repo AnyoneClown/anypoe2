@@ -14,6 +14,8 @@ const AMULET: &str = "Item Class: Amulets\nRarity: Rare\nBrood Locket\nGold Amul
 
 const BOW: &str = "Item Class: Bows\nRarity: Rare\nOblivion Strike\nRider Bow\n--------\nPhysical Damage: 36-61\nElemental Damage: 27-36 (fire), 9-13 (cold), 5-82 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.20\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Shocking\" (Tier: 4) }\nAdds 5(1-5) to 82(62-89) Lightning Damage\n{ Prefix Modifier \"Scorching\" (Tier: 5) }\nAdds 27(20-30) to 36(31-46) Fire Damage\n{ Prefix Modifier \"Icy\" (Tier: 8) }\nAdds 9(6-9) to 13(10-15) Cold Damage\n{ Suffix Modifier \"of Radiance\" (Tier: 1) }\n+57(41-60) to Accuracy Rating\n15% increased Light Radius\n";
 
+const MASK: &str = "Item Class: Helmets\nRarity: Unique\nMask of the Sanguimancer\nFace Mask\n--------\nEvasion Rating: 63 (augmented)\nEnergy Shield: 32 (augmented)\n--------\nSockets: S\n--------\nItem Level: 82\n--------\n18% increased Armour, Evasion and Energy Shield (rune)\n--------\n{ Unique Modifier — Attribute }\n+13(10-20) to Strength\n{ Unique Modifier — Attribute }\n+17(10-20) to Intelligence\n{ Unique Modifier — Caster, Critical }\n21(20-40)% increased Critical Hit Chance for Spells\n{ Unique Modifier — Life, Mana }\nBlood Magic — Unscalable Value\n{ Unique Modifier — Evasion, Energy Shield }\n+21(20-25) to Evasion Rating\n+11(10-15) to maximum Energy Shield\n";
+
 /// What the sellers of similar boots ask, and before how many minutes they have listed them.
 const PRICES: [(f64, &str, i64); 16] = [
     (6.0, "chaos", 44),
@@ -42,9 +44,10 @@ pub(super) fn fill_gear(shared: &Shared, rates: &Rates, mode: &str) {
         "gear-found" | "gear-boots" => BOOTS,
         "gear-bow" => BOW,
         "gear-amulet" => AMULET,
+        "gear-unique" => MASK,
         _ => CROSSBOW,
     };
-    let others = [AMULET, BOW, BOOTS, CROSSBOW].into_iter().filter(|text| *text != last);
+    let others = [MASK, AMULET, BOW, BOOTS, CROSSBOW].into_iter().filter(|text| *text != last);
     for text in others.chain([last]) {
         assert!(state.add(text));
     }

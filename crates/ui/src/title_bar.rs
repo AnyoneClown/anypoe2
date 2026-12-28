@@ -17,7 +17,7 @@ pub enum Page {
     Regexes,
     /// One of them is being written. It has to be saved or left before anything else can be opened.
     RegexForm,
-    /// The popup of a rare item.
+    /// The popup of a rare or a unique item.
     Item,
     Settings,
 }

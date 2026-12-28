@@ -5,7 +5,7 @@
 use super::offers::{offers, search_row};
 use super::rows::rows;
 use super::Details;
-use crate::theme::{regular, theme};
+use crate::theme::{rarity_color, regular, theme};
 use crate::widgets::{elided, flat, gear_tile, icon, small_switch, stroke, Icon, NumberField, FLAT};
 use crate::{footer, Action, SIDE};
 use app::{Entry, State};
@@ -14,7 +14,7 @@ use eframe::egui::{
     UiBuilder, Vec2,
 };
 use item::gear::{digits, traits, Check, Chip, Gear, Preset, Row};
-use item::{Item, Limits};
+use item::{Item, Limits, Rarity};
 use net::encode;
 use pricing::{slack_of, Choice, Picked, Terms};
 
@@ -112,7 +112,7 @@ impl Details {
             None => Choice::usual(gear, &state.settings),
         };
         // Whoever looks at one after another of the same type wants to see all of them in the same currency.
-        if let Some((_, terms)) = self.view.last.as_ref().filter(|(base, _)| entry.custom.is_none() && *base == gear.base) {
+        if let Some((_, terms)) = self.view.last.as_ref().filter(|(last, _)| entry.custom.is_none() && last == name_of(gear)) {
             choice.terms.currency = terms.currency;
         }
         Draft { searched: entry.custom.clone(), choice, percent }
@@ -197,13 +197,18 @@ impl Details {
     }
 }
 
+/// What similar ones are told by: the own name of a unique item, and the type of anything else.
+fn name_of(gear: &Gear) -> &str {
+    gear.unique_name().unwrap_or(&gear.base)
+}
+
 /// There is something to fold up, on this tab or on the other one.
 fn has_rows(gear: &Gear) -> bool {
     gear.checks.iter().any(|check| !check.rows.is_empty()) || !gear.unknown.is_empty()
 }
 
 fn view_terms(view: &mut View, gear: &Gear, terms: Terms) {
-    view.last = Some((gear.base.clone(), terms));
+    view.last = Some((name_of(gear).to_string(), terms));
 }
 
 // ---------- the head ----------
@@ -215,9 +220,15 @@ fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize
     let top = ui.cursor().top();
     let left = page.left() + PICTURE + GAP;
     let bar = Rect::from_min_max(pos2(left, top), pos2(page.right(), top + FLAT));
-    name_bar(ui, bar, gear, choice);
+    name_bar(ui, bar, item, gear, choice);
     let start = pos2(left, bar.bottom() + GAP);
-    let (bottom, typing) = chips(ui, start, page.right(), gear, choice, count, view);
+    let (mut bottom, typing) = chips(ui, start, page.right(), gear, choice, count, view);
+    if let Some(notice) = notice(gear, choice) {
+        let text = ui.painter().layout(notice.into(), regular(13.0), theme().warn, page.right() - left);
+        let height = text.size().y;
+        ui.painter().galley(pos2(left, bottom + GAP), text, theme().warn);
+        bottom += GAP + height;
+    }
     let picture = Rect::from_min_max(pos2(page.left(), top), pos2(page.left() + PICTURE, bottom));
     gear_tile(ui.painter(), picture, gear);
     let about = if item.name == gear.base { gear.base.clone() } else { format!("{}\n{}", item.name, gear.base) };
@@ -226,8 +237,22 @@ fn head(ui: &mut Ui, item: &Item, gear: &Gear, choice: &mut Choice, count: usize
     typing
 }
 
-/// `Category: Boots`, or the type alone when only the same will do. And whether it may be corrupted.
-fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
+/// Without its name a unique item is compared with others that may have nothing in common with it.
+fn notice(gear: &Gear, choice: &Choice) -> Option<&'static str> {
+    let is_unnamed = gear.unique.is_some() && gear.unique_name().is_none();
+    let chips = gear.checks[choice.check].chips.iter().zip(&choice.picks().chips);
+    let is_unidentified = chips.into_iter().any(|(chip, picked)| chip.name == "Unidentified" && picked.is_on);
+    is_unnamed.then_some(match (is_unidentified, gear.kind.is_some()) {
+        (true, true) => "Compared with other unidentified unique ones of its type",
+        (true, false) => "Compared with other unidentified unique ones",
+        (false, true) => "Compared with other unique ones of its type",
+        (false, false) => "Compared with other unique ones",
+    })
+}
+
+/// `Category: Boots`, or the type alone when only the same will do, or the name of a unique item. And whether it may be
+/// corrupted.
+fn name_bar(ui: &mut Ui, bar: Rect, item: &Item, gear: &Gear, choice: &mut Choice) {
     let t = theme();
     ui.painter().rect_filled(bar, 4, t.inset);
     let facts = &gear.facts;
@@ -256,10 +281,16 @@ fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
     // A type that is too new for this version cannot be asked for.
     let is_exact = choice.picks().is_exact;
     let category = format!("Category: {}", class_name(gear.class.category));
-    let text = gear.kind.filter(|_| is_exact).map_or(category.as_str(), |_| gear.base.as_str());
-    let galley = elided(ui.painter(), text, regular(14.0), t.text, right - bar.left() - 24.0);
+    let is_unique = item.rarity == Rarity::Unique;
+    let text = match () {
+        _ if gear.unique_name().is_some() => item.name.as_str(),
+        _ if gear.kind.is_some() && (is_exact || is_unique) => gear.base.as_str(),
+        _ => category.as_str(),
+    };
+    let ink = if is_unique { rarity_color(Rarity::Unique) } else { t.text };
+    let galley = elided(ui.painter(), text, regular(14.0), ink, right - bar.left() - 24.0);
     let place = Rect::from_min_size(bar.min, vec2(galley.size().x + 18.0, bar.height()));
-    let is_choice = gear.kind.is_some() && !gear.has_only_type();
+    let is_choice = gear.kind.is_some() && !gear.has_only_type() && !is_unique;
     let sense = if is_choice { Sense::CLICK } else { Sense::hover() };
     let response = ui.interact(place, ui.scope_id().with("type"), sense);
     if is_exact {
@@ -267,7 +298,7 @@ fn name_bar(ui: &mut Ui, bar: Rect, gear: &Gear, choice: &mut Choice) {
     } else if response.hovered() && is_choice {
         ui.painter().rect_stroke(place, 4, stroke(1.0, t.line), StrokeKind::Inside);
     }
-    ui.painter().galley(pos2(place.left() + 9.0, place.center().y - galley.size().y / 2.0), galley, t.text);
+    ui.painter().galley(pos2(place.left() + 9.0, place.center().y - galley.size().y / 2.0), galley, ink);
     if is_choice {
         let hint = if is_exact { "Click to search for everything of its class" } else { "Click to search for this type only" };
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
@@ -507,17 +538,19 @@ fn fold(ui: &mut Ui, check: &Check, view: &mut View) {
 /// What other sites know about the item. They stand at the bottom, however much there is above them.
 fn links(ui: &mut Ui, page: Rect, item: &Item, gear: &Gear, actions: &mut Vec<Action>) {
     // Without its English name nobody can find it there.
-    let Some(kind) = gear.kind else { return };
+    let Some(name) = gear.unique_name().or(gear.kind) else { return };
     let text = encode(&item.identity);
-    let wiki = format!("https://www.poe2wiki.net/wiki/{}", encode(&kind.replace(' ', "_")));
-    let database = format!("https://poe2db.tw/us/{}", encode(&kind.replace(' ', "_").replace('\'', "")));
+    let wiki = format!("https://www.poe2wiki.net/wiki/{}", encode(&name.replace(' ', "_")));
+    let database = format!("https://poe2db.tw/us/{}", encode(&name.replace(' ', "_").replace('\'', "")));
     let filter = format!("https://filterblade.xyz/?game=Poe2&importItem={text}");
     let craft = format!("https://craftofexile.com/?game=poe2&eimport={text}");
+    let has_own_page = gear.unique_name().is_some();
+    let hint = |of_item: &'static str, of_type: &'static str| if has_own_page { of_item } else { of_type };
     let all = [
-        ("wiki", wiki, "Opens its type on poe2wiki.net", true),
-        ("poedb", database, "Opens its type on poe2db.tw", true),
+        ("wiki", wiki, hint("Opens the item on poe2wiki.net", "Opens its type on poe2wiki.net"), true),
+        ("poedb", database, hint("Opens the item on poe2db.tw", "Opens its type on poe2db.tw"), true),
         ("filter", filter, "Opens the item on filterblade.xyz", true),
-        ("CoE", craft, "Opens the item on craftofexile.com", gear.facts.is_open()),
+        ("CoE", craft, "Opens the item on craftofexile.com", gear.facts.is_open() && item.rarity != Rarity::Unique),
     ];
     let shown: Vec<_> = all.into_iter().filter(|(.., is_there)| *is_there).collect();
     let width = (page.width() - 4.0 * (shown.len() - 1) as f32) / shown.len() as f32;

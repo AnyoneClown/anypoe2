@@ -720,3 +720,59 @@ fn a_cannon_is_searched_for_by_its_type() {
     assert!(!screen.sees("Category: Crossbow"));
     assert!(keys(&screen.search()).contains(&"exact_type"));
 }
+
+const BELT: &str = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n--------\nItem Level: 81\n--------\n{ Implicit Modifier }\n20% of Flask Recovery applied Instantly\n{ Implicit Modifier — Charm }\nHas 2(1-3) Charm Slots\n--------\n{ Unique Modifier }\nLegacy of Topaz(Amethyst-Topaz) — Unscalable Value\n{ Unique Modifier }\nLegacy of Topaz(Amethyst-Topaz) — Unscalable Value\n{ Unique Modifier }\nLegacy of Gold(Amethyst-Topaz) — Unscalable Value\n{ Unique Modifier }\nAll Mage's Legacies have 40(25-50)% increased effect per duplicate Mage's Legacy you have\n";
+
+/// It is the same popup, but with the name, and only what differs from one to another is there from the beginning.
+#[test]
+fn a_unique_item_is_searched_for_by_its_name() {
+    let mut screen = Screen::with_stones(Settings::default());
+    screen.press_on(BELT);
+    let place = screen.find("Mageblood");
+    for text in ["Not Corrupted", "2 of 5, stats", "Legacy of Topaz", "variant x 2", "Legacy of Gold", "Has 2 Charm Slots"] {
+        assert!(screen.sees(text), "{text}: {:?}", screen.texts);
+    }
+    assert_eq!(screen.limit("Legacy of Topaz", MIN), "2");
+    // What every one of them has is hidden, and it has nothing that one could craft with.
+    for text in ["Item Level:", "Category: Belt", "20% of Flask Recovery applied Instantly", "Base item", "CoE"] {
+        assert!(!screen.sees(text), "{text}");
+    }
+    screen.click("Hidden");
+    assert!(screen.sees("20% of Flask Recovery applied Instantly") && !screen.sees("Legacy of Gold"));
+    screen.click("Hidden");
+    // There is nothing else to ask for instead of the name.
+    screen.click_at(place);
+    assert!(screen.state().entries[0].custom.is_none() && !screen.state().entries[0].is_queued(), "only Search searches");
+    let chosen = screen.search();
+    assert_eq!(chosen, [("explicit.stat_264262054|5".into(), 100), ("explicit.stat_264262054|14".into(), 200)]);
+    screen.asked();
+    screen.click("wiki");
+    screen.click("poedb");
+    assert_eq!(screen.asked(), ["open https://www.poe2wiki.net/wiki/Mageblood", "open https://poe2db.tw/us/Mageblood"]);
+    // Nobody has to choose less of nothing.
+    screen.click("Legacy of Topaz");
+    screen.click("Legacy of Gold");
+    screen.search();
+    screen.answer(Vec::new());
+    assert!(screen.sees("Nobody sells one like it right now"));
+    // The panel remembers nothing of that for other belts.
+    assert!(screen.state().settings.choices.is_empty());
+}
+
+/// Without a name it is compared with others that may be something else, and the player has to know that.
+#[test]
+fn a_unique_item_without_a_known_name_says_so() {
+    let notice = |text: &str| {
+        let mut screen = Screen::with_stones(Settings::default());
+        screen.press_on(text);
+        let all = screen.texts.iter().find(|(text, _)| text.starts_with("Compared with")).map(|(text, _)| text.clone());
+        (all.unwrap_or_default(), screen.sees("Rawhide Belt"))
+    };
+    let unidentified = "Item Class: Belts\nRarity: Unique\nRawhide Belt\n--------\nItem Level: 81\n--------\nUnidentified\n";
+    assert_eq!(notice(unidentified), ("Compared with other unidentified unique ones of its type".into(), true));
+    let german = "Gegenstandsklasse: Gürtel\nSeltenheit: Einzigartig\nNeuestes Ding\nRawhide Belt\n--------\nGegenstandsstufe: 81\n";
+    assert_eq!(notice(german), ("Compared with other unique ones of its type".into(), true));
+    // The English client writes a new name like trade.
+    assert_eq!(notice("Item Class: Belts\nRarity: Unique\nNewest Thing\nRawhide Belt\n--------\nItem Level: 81\n").0, "");
+    assert_eq!(notice(BELT).0, "");
+}

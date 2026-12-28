@@ -46,6 +46,11 @@ pub(super) fn named(category: &str, language: usize, line: &str) -> Option<Named
     Some(Named { base, name, is_shared })
 }
 
+/// Whether this type is written like that in this language.
+pub(super) fn is_called(english: &str, language: usize, line: &str) -> bool {
+    bases().iter().any(|base| base.names[0] == english && [base.names[language], base.names[0]].contains(&line))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::names::classes;

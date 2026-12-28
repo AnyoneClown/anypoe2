@@ -7,14 +7,12 @@ use std::collections::BTreeMap;
 
 const ITEMS: &str = include_str!("../../../tests/gear_items.txt");
 const CHECKS: &str = include_str!("../../../tests/gear_checks.txt");
+const UNIQUES: &str = include_str!("../../../tests/unique_items.txt");
+const UNIQUE_CHECKS: &str = include_str!("../../../tests/unique_checks.txt");
 
 /// The parts of such a file by their names.
 fn parts(file: &'static str) -> BTreeMap<&'static str, &'static str> {
     file.split("=== ").skip(1).map(|part| part.split_once('\n').unwrap()).map(|(name, text)| (name.trim(), text)).collect()
-}
-
-fn item(name: &str) -> Item {
-    parse(parts(ITEMS)[name]).unwrap_or_else(|| panic!("{name} is not an item"))
 }
 
 /// A check in words, as in the file.
@@ -36,6 +34,7 @@ fn told(check: &Check) -> Vec<String> {
             Tag::Desecrated => "desecrated",
             Tag::Crafted => "crafted",
             Tag::Incursion => "incursion",
+            Tag::Mutated => "mutated",
             Tag::Relic => "sanctum",
             Tag::Implicit => "implicit",
             Tag::Skill => "skill",
@@ -62,13 +61,13 @@ fn told(check: &Check) -> Vec<String> {
 }
 
 /// Every item with all of its checks, so that a check too many is noticed as well.
-#[test]
-fn the_checks_are_those_of_exiled_exchange() {
-    let expected = parts(CHECKS);
+fn compare(items: &'static str, checks: &'static str) {
+    let expected = parts(checks);
     let mut wrong = Vec::new();
     let mut seen = 0;
-    for name in parts(ITEMS).into_keys() {
-        for check in &item(name).gear().unwrap().checks {
+    for (name, text) in parts(items) {
+        let item: Item = parse(text).unwrap_or_else(|| panic!("{name} is not an item"));
+        for check in &item.gear().unwrap().checks {
             let title = format!("{name}, {:?}", check.preset);
             let Some(expected) = expected.get(title.as_str()) else {
                 // Of these only the usual one is written down.
@@ -89,4 +88,22 @@ fn the_checks_are_those_of_exiled_exchange() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert_eq!(seen, expected.len(), "every check in the file is there");
+}
+
+#[test]
+fn the_checks_are_those_of_exiled_exchange() {
+    compare(ITEMS, CHECKS);
+}
+
+#[test]
+fn only_what_differs_is_asked_about_a_unique_item() {
+    compare(UNIQUES, UNIQUE_CHECKS);
+}
+
+/// The number tells which passive skills change, so the next one is another jewel.
+#[test]
+fn a_timeless_jewel_is_only_like_one_with_the_same_number() {
+    let item = parse(parts(UNIQUES)["Timeless"]).unwrap();
+    let limits = |row: usize, percent: i32| item.gear().unwrap().check().rows[row].ways[0].extent.unwrap().limits(percent);
+    assert_eq!([limits(0, 0), limits(0, 10)], [(Some(432_100), Some(432_100)); 2]);
 }

@@ -1,0 +1,103 @@
+What the popup makes of the items in unique_items.txt, written like gear_checks.txt and checked by hand against the code of Exiled Exchange 2. Only these differ on purpose: what is the same on every one of them is never chosen, and the legacies of Mageblood are counted one by one and not together.
+=== Focus, Pseudo
+chips: -Sockets: 1
++ 56% increased Energy Shield | explicit |  | >= 54
+(- 40% increased Mana Regeneration Rate while stationary) | explicit |  | >= 40
++ 26% to Lightning Resistance | explicit |  | >= 25
+(- 5% to Maximum Lightning Resistance) | explicit |  | >= 5
+(- 40% increased Mana Regeneration Rate) | explicit |  | >= 40
+=== Helmet, Pseudo
+chips: -Sockets: 1
+(- 18% increased Armour, Evasion and Energy Shield) | augment |  | >= 18
+- 13 to Strength | explicit |  | >= 12
+- 17 to Intelligence | explicit |  | >= 16
+- 21% increased Critical Hit Chance for Spells | explicit |  | >= 20
+(- Blood Magic) | explicit |  |
+- 21 to Evasion Rating | explicit |  | >= 20
+- 11 to maximum Energy Shield | explicit |  | >= 10
+=== Mageblood, Pseudo
+chips:
+(- 20% of Flask Recovery applied Instantly) | implicit |  | >= 20
+- Has 2 Charm Slots | implicit |  | >= 2
++ Legacy of Topaz | variant x 3 |  | >= 3
++ Legacy of Gold | variant |  | >= 1
+- All Mage's Legacies have 40% increased effect per duplicate Mage's Legacy you have | explicit |  | >= 37
+=== Veiled, Pseudo
+chips: +Unrevealed: 4
+=== Ring, Pseudo
+chips:
++ 24% total Elemental Resistance | pseudo |  | >= 23
+(- 24% total to Cold Resistance) | pseudo |  | >= 23
+(- 10 total to Intelligence) | pseudo |  | >= 10
++ 96 total maximum Mana | pseudo x 2 |  | >= 92
++ 50% increased Mana Regeneration Rate | explicit |  | >= 50
+(- Cannot be Chilled) | explicit |  |
+(- Cannot be Frozen) | explicit |  |
+=== CorruptedAmulet, Pseudo
+chips:
++ 127 total to all Attributes | pseudo x 2 |  | >= 122
++ Allocates Cooked | enchant |  |
+(- -4 Physical Damage taken from Attack Hits) | explicit |  | <= -4
+=== Bow, Pseudo
+chips: +Sockets: 3, +Quality: 25
+(- Adds 3 to 5 Fire Damage) | augment |  | >= 4
++ 60% increased Projectile Speed | explicit |  | >= 55
+(- 100% increased Attack Speed) | explicit |  | >= 100
++ 30% less Attack Damage | explicit |  | >= -31
+=== Charm, Pseudo
+chips:
+(- Used when you Kill a Rare or Unique Enemy) | implicit |  |
++ Possessed by Spirit Of The Bear for 17 seconds on use | variant |  | >= 16
+=== Flask, Pseudo
+chips:
++ Excess Life Recovery added as Guard for 4 seconds | explicit |  | >= 3
++ 25% increased Charges per use | explicit |  | <= 25
+=== Notables, Pseudo
+chips:
++ Allocates Cooked | variant |  |
++ Allocates Doomsayer | variant |  |
+=== Keystone, Pseudo
+chips:
++ Passives in Radius of Avatar of Fire can be Allocated without being connected to your tree | variant |  |
+=== Timeless, Pseudo
+chips:
++ Remembrancing 4321 songworthy deeds by the line of Vorana Passives in radius are Conquered by the Kalguur | variant |  | >= 4321
+(- Historic) | explicit |  |
+=== Relic, Pseudo
+chips:
++ 80% increased Honour restored | sanctum |  | >= 77
+=== Body, Pseudo
+chips: -Sockets: 4
+- 48% to Fire Resistance | augment |  | >= 48
+- 150% increased Armour, Evasion and Energy Shield | explicit |  | >= 140
+- 20 to maximum Life per Socket filled | variant |  | >= 20
+- 7 to all Attributes per Socket filled | variant |  | >= 6
+- 8% to all Elemental Resistances per Socket filled | variant |  | >= 7
+- 10% increased Movement Speed | variant |  | >= 10
+=== Unidentified, Exact
+chips: -Sockets: 1, -Unidentified: 2, +Unidentified
+=== UnidentifiedBelt, Exact
+chips: +Unidentified
++ Has 1 Charm Slot | implicit |  | >= 1
+(- 20% increased Charm Charges gained) | implicit |  | >= 20
+=== New, Pseudo
+chips: -Sockets: 1
++ 75 to maximum Life | explicit |  | >= 73
+=== Unusable, Pseudo
+chips: -Sockets: 1
++ 13 to Strength | explicit |  | >= 12
+=== RussianRing, Pseudo
+chips:
++ 24% total Elemental Resistance | pseudo |  | >= 23
+(- 24% total to Cold Resistance) | pseudo |  | >= 23
++ 76 total maximum Mana | pseudo |  | >= 72
++ 50% повышение скорости регенерации маны | explicit |  | >= 50
+(- Не может быть охлажден) | explicit |  |
+=== GermanSpear, Pseudo
+chips: -Sockets: 1
++ 14% erhöhte Angriffsgeschwindigkeit | explicit |  | >= 13
++ 5% verringertes maximales Leben | explicit |  | >= -5
++ 10% erhöhte Bewegungsgeschwindigkeit | mutated |  | >= 10
+=== GermanNew, Pseudo
+chips:
++ 76 total maximum Mana | pseudo |  | >= 72

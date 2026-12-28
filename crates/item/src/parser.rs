@@ -108,7 +108,7 @@ pub fn parse(text: &str) -> Option<Item> {
         // The name of the type is the last line there is before the first section ends.
         Some(gear) => {
             let line = section.last().filter(|line| labelled(line, &RARITY_LABELS).is_none() && !gear.is_unusable(line))?;
-            Some((section.len() - 1, Kind::Gear(gear.of_type(line))))
+            Some((section.len() - 1, Kind::Gear(Box::new(gear.of_type(line)))))
         }
         None => section.iter().enumerate().rev().find_map(|(i, line)| Some((i, Kind::recognise(line)?))),
     };
@@ -130,8 +130,6 @@ pub fn parse(text: &str) -> Option<Item> {
     match kind {
         Kind::Good(_) | Kind::Piece(_) => {}
         _ if rarity == Rarity::Currency => return None,
-        // It is found by its name, and nobody knows the names yet.
-        Kind::Gear(_) if rarity == Rarity::Unique => return None,
         _ => {}
     }
     // A rare item has its own name on the line before the base type.
@@ -149,7 +147,7 @@ pub fn parse(text: &str) -> Option<Item> {
         kind,
     };
     if let (Rarity::Unique, Some(name)) = (rarity, own_name) {
-        item.kind.rules_mut().set_unique_name(name);
+        item.kind.rules_mut().set_unique_name(name, plate[base_index]);
     }
     for section in &body {
         read_section(&mut item, section);

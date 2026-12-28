@@ -57,6 +57,7 @@ fn word(tag: Tag) -> Option<&'static str> {
         Tag::Desecrated => "desecrated",
         Tag::Crafted => "crafted",
         Tag::Incursion => "incursion",
+        Tag::Mutated => "mutated",
         Tag::Relic => "sanctum",
         Tag::Implicit => "implicit",
         Tag::Skill => "skill",
@@ -77,7 +78,7 @@ fn colors(tag: Tag) -> (Color32, Color32) {
         Tag::Fractured | Tag::Variant => (t.warn, t.on_accent),
         Tag::Rune | Tag::Crafted => (t.selected, t.accent),
         Tag::Desecrated => (t.good.gamma_multiply(0.22), t.good),
-        Tag::Corrupted => (t.bad.gamma_multiply(0.25), t.bad),
+        Tag::Corrupted | Tag::Mutated => (t.bad.gamma_multiply(0.25), t.bad),
         Tag::Not => (t.inset, t.warn),
         _ => (t.selected, t.text),
     }
@@ -414,7 +415,8 @@ fn unknown(ui: &mut Ui, source: Source, text: &str) {
     if is_cut {
         ui.interact(words, ui.scope_id().with(("unknown", text)), Sense::hover()).on_hover_text(text);
     }
-    let from = Modifier { source, is_corruption: false, affix: None, name: String::new(), tier: None, stats: Vec::new() };
+    let from =
+        Modifier { source, is_corruption: false, is_mutated: false, affix: None, name: String::new(), tier: None, stats: Vec::new() };
     let y = area.top() + FIRST + SECOND / 2.0;
     let from =
         ui.painter().text(pos2(left, y), Align2::LEFT_CENTER, format!("{} — ", title_of(&from).to_lowercase()), regular(12.0), t.faint);

@@ -34,6 +34,7 @@ label	DOUBLE_CORRUPTED	Twice Corrupted	Дважды осквернено	두 번
 label	UNMODIFIABLE	Unmodifiable	Неизменяемый	속성 부여 불가	不可調整的	Nicht modifizierbar	No se puede modificar	Non modifiable	変更不可	Não Modificável	ไม่สามารถเปลี่ยนแปลงได้
 label	VEILED_PREFIX	Desecrated Prefix	Очернённый префикс	훼손된 접두어	褻瀆前綴	Entweihtes Präfix	Prefijo profanado	Préfixe profané	冒涜プレフィックス	Prefixo Profanado	ม็อดพรีฟิกซ์สามานย์
 label	VEILED_SUFFIX	Desecrated Suffix	Очернённый суффикс	훼손된 접미어	褻瀆後綴	Entweihtes Suffix	Sufijo profanado	Suffixe profané	冒涜サフィックス	Sufixo Profanado	ม็อดซัฟฟิกซ์สามานย์
+label	VAAL_UNIQUE_MODIFIER	Vaal Unique Modifier	Уникальное свойство ваал	바알 고유 속성	瓦爾傳奇終結特效	Einzigartiger Vaal-Modifikator	Modificador único vaal	Modificateur vaal unique	ヴァールユニークモッド	Modificador Único Vaal	ม็อดยูนิควาล์
 class	accessory.amulet	Amulets	Амулеты	목걸이	項鍊	Amulette	Amuletos	Amulettes	アミュレット	Amuletos	สร้อย
 class	accessory.belt	Belts	Пояса	허리띠	腰帶	Gürtel	Cinturones	Ceintures	ベルト	Cintos	เข็มขัด
 class	accessory.ring	Rings	Кольца	반지	戒指	Ringe	Anillos	Bagues	指輪	Anéis	แหวน

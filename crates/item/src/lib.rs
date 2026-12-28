@@ -35,6 +35,7 @@ pub use waystone::{PropDef, Values, Waystone, PROPS, PROP_COUNT};
 pub use worth::Role;
 
 use serde_json::Value;
+use std::borrow::Cow;
 use text::{mod_template, Inside, Line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub enum Kind {
     Waystone(Waystone),
     Tablet(Tablet),
     Good(Good),
-    Gear(Gear),
+    Gear(Box<Gear>),
     Piece(Piece),
 }
 
@@ -114,8 +115,8 @@ trait Rules {
     fn title(&self) -> Option<&'static str> {
         None
     }
-    /// The own name of a unique item.
-    fn set_unique_name(&mut self, _: &str) {}
+    /// The own name of a unique item, and the line with its type.
+    fn set_unique_name(&mut self, _name: &str, _line: &str) {}
     /// Everything the item can be compared by, always in the same order.
     fn measures(&self, mod_lines: &[ModLine]) -> Limits;
     /// What one of those values means for the price.
@@ -144,7 +145,7 @@ impl Kind {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
-            Self::Gear(gear) => gear,
+            Self::Gear(gear) => &**gear,
             Self::Piece(piece) => piece,
         }
     }
@@ -154,7 +155,7 @@ impl Kind {
             Self::Waystone(stone) => stone,
             Self::Tablet(tablet) => tablet,
             Self::Good(good) => good,
-            Self::Gear(gear) => gear,
+            Self::Gear(gear) => &mut **gear,
             Self::Piece(piece) => piece,
         }
     }
@@ -193,7 +194,9 @@ pub struct Target {
     pub category: &'static str,
     pub tier: Option<i32>,
     pub base: Option<&'static str>,
-    pub unique: Option<&'static str>,
+    /// The own name of a unique item. One that is too new for the program is asked for as the game writes it.
+    pub unique: Option<Cow<'static, str>>,
+    /// Empty when the name says it already.
     pub rarity: &'static str,
     /// It has 8 modifiers or more. Such items are worth more than their numbers say.
     pub eight_mods: bool,

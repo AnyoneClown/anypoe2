@@ -60,7 +60,7 @@ impl Rules for Tablet {
         Some(self.title)
     }
 
-    fn set_unique_name(&mut self, name: &str) {
+    fn set_unique_name(&mut self, name: &str, _: &str) {
         self.unique = table::unique(name);
     }
 
@@ -116,7 +116,7 @@ impl Rules for Tablet {
             category: "map.tablet",
             tier: None,
             base: Some(self.base.name()),
-            unique: self.unique.map(|u| u.name()),
+            unique: self.unique.map(|unique| unique.name().into()),
             rarity,
             eight_mods: false,
         }

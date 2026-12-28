@@ -33,7 +33,7 @@ pub struct Told {
 /// The item of a listing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Look {
-    /// The name of a rare item, and the type.
+    /// The name of a rare or a unique item, and the type.
     pub names: Vec<String>,
     /// As trade writes it: `Rare`.
     pub rarity: String,
@@ -68,6 +68,7 @@ impl Look {
             [
                 modifiers(item, "fracturedMods", Ink::Fractured),
                 modifiers(item, "explicitMods", Ink::Plain),
+                modifiers(item, "mutatedMods", Ink::Plain),
                 modifiers(item, "craftedMods", Ink::Plain),
                 modifiers(item, "desecratedMods", Ink::Desecrated),
                 unrevealed(item),

@@ -74,6 +74,8 @@ pub struct Trait {
     pub lower_is_better: bool,
     /// `false`: an item either has it or does not. Trade may know a value that it does not write: "Loads an additional bolt".
     pub has_value: bool,
+    /// Another value is something else, and neither better nor worse.
+    pub is_exact: bool,
     pub digits: Digits,
     /// It allocates a passive skill that players pay for.
     pub is_dear: bool,
@@ -374,6 +376,11 @@ pub(super) const BOUND: [u32; 74] = [
     3675300253, 3686997387, 3848047105, 4185805262, 4253454700, 4258409981,
 ];
 
+/// What is written on Mageblood. The same one can be there several times, and trade counts them.
+const LEGACY: &str = "264262054|";
+/// The number in a timeless jewel tells which passive skills it changes, and how.
+const TIMELESS: &str = "3418580811|";
+
 /// The letters of the groups in the table, what they are called on trade, and what they mean here.
 const GROUPS: [(char, &str, Source); 9] = [
     ('e', "explicit", Source::Modifier),
@@ -403,6 +410,7 @@ fn written(id: &str, text: &str, source: Source, lower_is_better: bool, digits: 
         text: text.to_string(),
         lower_is_better,
         has_value: text.contains('#'),
+        is_exact: false,
         digits,
         is_dear: false,
         line: None,
@@ -433,6 +441,7 @@ fn table() -> &'static Table {
             let mut fields = line.split('\t');
             let (Some(numbers), Some(marks), Some(text)) = (fields.next(), fields.next(), fields.next()) else { continue };
             let text = text.replace("\\n", "\n");
+            let has_value = has_value || numbers.starts_with(LEGACY);
             let digits = match () {
                 _ if CRIT_CHANCE.flat.iter().any(|number| numbers.starts_with(&number.to_string())) => Digits::Two,
                 _ if marks.contains('.') => Digits::Few,
@@ -459,6 +468,7 @@ fn table() -> &'static Table {
                     text: text.clone(),
                     lower_is_better: marks.contains('-'),
                     has_value,
+                    is_exact: numbers.starts_with(TIMELESS),
                     digits,
                     is_dear: marks.contains('!'),
                     line: Some(table.lines.len()),

@@ -53,6 +53,22 @@ pub(super) fn with_ranges(line: &str, end: End) -> String {
     })
 }
 
+/// The same without brackets that stand right behind a word: `Legacy of Gold(Amethyst-Topaz)` → `Legacy of Gold`. `None`: there
+/// are none.
+pub(super) fn without_notes(text: &str) -> Option<String> {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(['(', '（']) {
+        let Some((close, bracket)) = rest[open..].char_indices().find(|(_, c)| matches!(c, ')' | '）')) else { break };
+        let end = open + close + bracket.len_utf8();
+        let is_behind_word = rest[..open].ends_with(|c: char| !c.is_whitespace());
+        result += &rest[..if is_behind_word { open } else { end }];
+        rest = &rest[end..];
+    }
+    result += rest;
+    (result != text).then_some(result)
+}
+
 /// `change` gets every number that has a range, with its sign, and the range.
 fn replace_ranges(line: &str, change: impl Fn(&str, &str) -> String) -> String {
     let line = line.split(" — ").next().unwrap_or(line);
@@ -143,6 +159,14 @@ mod tests {
         assert_eq!(ends("have -12(-10--15)% to X (Y) 3(2.5-4), 7(7)"), ["have -10% to X (Y) 2.5, 7", "have -15% to X (Y) 4, 7"]);
         assert_eq!(ends("Adds 54(37-55) to 94(63-94) Y — Unscalable Value"), ["Adds 37 to 63 Y", "Adds 55 to 94 Y"]);
         assert_eq!(ends("5% increased Light Radius"), ["5% increased Light Radius"; 2]);
+    }
+
+    #[test]
+    fn what_stands_right_behind_a_word_is_a_note() {
+        assert_eq!(without_notes("Legacy of Gold(Amethyst-Topaz)").as_deref(), Some("Legacy of Gold"));
+        assert_eq!(without_notes("Radius of Wicked Ward() can (X) be").as_deref(), Some("Radius of Wicked Ward can (X) be"));
+        assert_eq!(without_notes("獻祭給柯戈（阿姆納姆-烏拉曼）以示").as_deref(), Some("獻祭給柯戈以示"));
+        assert_eq!((without_notes("5% to (X) Y"), without_notes("broken(")), (None, None));
     }
 
     #[test]

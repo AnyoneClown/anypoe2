@@ -61,7 +61,7 @@ pub enum Before {
     Answered,
 }
 
-/// The popup of a rare item. It takes the place of the panel.
+/// The popup of a rare or a unique item. It takes the place of the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Popup {
     pub id: u64,

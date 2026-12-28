@@ -6,7 +6,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Pricing items](#pricing-items)
 - [The panel](#the-panel)
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
-- [Rare items](#rare-items)
+- [Rare items](#rare-items): [unique items](#unique-items)
 - [Currency, omens and runes](#currency-omens-and-runes)
 - [One currency on many items](#one-currency-on-many-items)
 - [Boss keys, trials and wombgifts](#boss-keys-trials-and-wombgifts)
@@ -31,7 +31,7 @@ When there is a newer version, the panel says so at the bottom. A click on **Upd
 
 1. Set the game to **Windowed Fullscreen**. The panel cannot appear over the game in Fullscreen mode.
 2. [Install](#installing-and-updating) the program and start it. The current league is selected automatically; another one, including a private league, can be set in the settings. When a league ends while the program is open, it goes on in the current one within an hour.
-3. Open your inventory or stash, point at a waystone, a tablet, a [stack of currency](#currency-omens-and-runes) or a [boss key](#boss-keys-trials-and-wombgifts) and press **Ctrl+Q**. On a [rare item](#rare-items) you first see what is searched for, and click **Search**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
+3. Open your inventory or stash, point at a waystone, a tablet, a [stack of currency](#currency-omens-and-runes) or a [boss key](#boss-keys-trials-and-wombgifts) and press **Ctrl+Q**. On a [rare](#rare-items) or [unique item](#unique-items) you first see what is searched for, and click **Search**. The item goes on top of the list, and its price follows as soon as the listings arrive. The price is also written [over the item itself](#prices-over-the-items).
 4. Go on with the others: press **Ctrl+Q** on each, or [hold it](#many-items-at-once) and move the cursor over them. There is no need to wait: they form a queue, several are priced at the same time, and the newest one comes first.
 5. To know more about an item whose price you see, press **Ctrl+Q** on it once more. This opens its details in the panel.
 
@@ -129,6 +129,18 @@ At the top, a click on **Category: Boots** asks for the same type instead of the
 
 Your choice is remembered for every class of items. If you leave out the armour on one pair of boots or add the rarity, the same is so on the next pair. **Search** is still yours to click. You can look at other items before you search: what you have chosen is still there when you come back.
 
+### Unique items
+
+**Ctrl+Q** on a unique item opens the same popup, and it is searched for by its name and its type, in whatever language you play. The rows ask only about what differs from one to another:
+
+- A modifier that every one of them has with the same value is under **Hidden**, and so are the runes, because the buyer can replace them. If no more than three rows are left, all of them are chosen; otherwise you choose what matters. With **Stats ignored** you see what any of them costs.
+- The least is about 10% of the possible range below what yours has, and exactly what yours has if it could not be better. The number in a timeless jewel has to be the same, because another one makes it another jewel.
+- **variant** marks what is chosen from many for each of them, such as the passive skills of Megalomaniac or the legacies of Mageblood, and **mutated** what the Vaal have changed.
+- An unidentified one does not tell its name. It is compared with other unidentified unique ones of its type, and the popup says so. These may be something else, so look at the picture in the game first.
+- A name that is newer than your version of the program is asked for as the game writes it, if you play in English. In another language the item is compared with the other unique ones of its type, and the popup says that too.
+
+What you choose on a unique item is not remembered for others, and nothing you have chosen on rare items changes it.
+
 ### What the others ask
 
 After the search the listings take the place of the button, the cheapest first, and one for every seller. Another currency is also told in Exalted or Divine Orbs. Point at a listing to see its item. A dot tells that the seller has to be there: green is online, yellow is away, red is offline. **You** marks your own listing, and **?** a price that was set for a whole tab and not for the item.
@@ -139,7 +151,7 @@ After the search the listings take the place of the button, the cheapest first, 
 
 The program suggests no price here: yours may have more than what you have chosen, or less.
 
-There is no frame over such items in the game, and while you [hold the hotkey](#many-items-at-once), they are left out. Unique items and cut gems cannot be looked for yet.
+There is no frame over such items in the game, and while you [hold the hotkey](#many-items-at-once), they are left out. Cut gems cannot be looked for yet.
 
 ## Currency, omens and runes
 
@@ -342,7 +354,7 @@ If there is a mistake in the program itself, `error.log` next to it tells when i
 
 ## Limitations
 
-- For waystones and tablets these are the prices people **ask**, not the prices they were sold for. The same goes for [rare items](#rare-items). Individual modifiers of waystones, such as dangerous ones, do not affect the price.
+- For waystones and tablets these are the prices people **ask**, not the prices they were sold for. The same goes for [rare and unique items](#rare-items). Individual modifiers of waystones, such as dangerous ones, do not affect the price.
 - A modifier of tablets that was added to the game after this version is marked **not on trade** and is not compared. A new unique tablet is compared with all the unique ones of its type, and the details say so.
 - The trade site limits the number of searches, and the limit is shared with everything else on your IP address, including Exiled Exchange 2 and your browser. The program keeps a reserve and waits when it has to, so a big stash tab takes a while. If trade makes it stop for some minutes all the same, it searches less often for a few hours. What you price again with **Reprice** leaves a few searches free for the next item you copy. Point at the status at the bottom of the panel to see how much of the limit is used. [Proxies](#proxies) have limits of their own.
 - The trade site has no official API for third-party programs. Other price checkers work in the same way, but GGG may change that.

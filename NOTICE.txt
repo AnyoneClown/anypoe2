@@ -1,7 +1,7 @@
-The look of the panel, the popup of rare items and what it searches for (crates/item/src/gear,
+The look of the panel, the popup of rare and unique items and what it searches for (crates/item/src/gear,
 crates/pricing/src/choice.rs, crates/ui/src/details), the item text labels in ten languages, the parsing of the
-item text, the test waystone and the rare items of the tests, the names and modifiers of tablets (crates/item/src/tablets.txt), the
-modifiers of everything that is worn or held (crates/item/src/gear), and the names of what is exchanged
+item text, the test waystone and the rare and unique items of the tests, the names and modifiers of tablets (crates/item/src/tablets.txt), the
+modifiers of everything that is worn or held and the names of unique items (crates/item/src/gear), and the names of what is exchanged
 (crates/item/src/goods.txt) or sold only on the trade site (crates/item/src/pieces.txt) are based on Exiled Exchange 2 (https://github.com/kvan7/Exiled-Exchange-2), which is
 distributed under this license:
 

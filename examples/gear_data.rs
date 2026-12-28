@@ -59,7 +59,7 @@ const CLASSES: [(&str, &str); 37] = [
 ];
 
 /// The labels in the copied text that tell something about such items, as Exiled Exchange 2 calls them.
-const LABELS: [&str; 34] = [
+const LABELS: [&str; 35] = [
     "ITEM_CLASS",
     "ITEM_LEVEL",
     "QUALITY",
@@ -94,6 +94,7 @@ const LABELS: [&str; 34] = [
     "UNMODIFIABLE",
     "VEILED_PREFIX",
     "VEILED_SUFFIX",
+    "VAAL_UNIQUE_MODIFIER",
 ];
 
 /// The groups of trade and the letters that stand for them in the table. Sums are not in the text of an item.

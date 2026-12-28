@@ -151,25 +151,31 @@ impl QuerySpec {
         }
 
         let is_corrupted = facts.corrupted != choice.other_corruption;
+        let is_unique = item.rarity == Rarity::Unique;
         // What is done to a magic jewel cannot be done to a corrupted one, so there it matters both ways.
         let is_told_apart = item.rarity == Rarity::Magic && gear.class.category == "jewel";
         let is_sanctified = facts.sanctified && !has("not_sanctified");
         let is_open = !facts.unmodifiable && !is_sanctified;
         let never = [
             ("twice_corrupted", is_corrupted && !facts.twice_corrupted && is_open),
-            ("fractured_item", check.preset != Preset::Pseudo && gear.modifiers.iter().all(|m| m.source != Source::Fractured)),
-            ("mirrored", !facts.mirrored || has("not_mirrored")),
-            ("sanctified", if facts.sanctified || is_corrupted && !is_told_apart { has("not_sanctified") } else { true }),
+            (
+                "fractured_item",
+                check.preset != Preset::Pseudo && !is_unique && gear.modifiers.iter().all(|m| m.source != Source::Fractured),
+            ),
+            // Hardly any unique item is one of these, so there only the chip asks for it.
+            ("mirrored", !facts.mirrored && !is_unique || has("not_mirrored")),
+            ("sanctified", if facts.sanctified || is_corrupted && !is_told_apart { has("not_sanctified") } else { !is_unique }),
         ];
+        let own = item.target();
         let rarity = match () {
             _ if has("only_magic") => "magic",
             _ if has("only_normal") => "normal",
-            _ => "nonunique",
+            _ => own.rarity,
         };
         let Terms { status, listed, currency } = choice.terms;
         let never = never.into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect();
         Self {
-            target: Target { base: gear.kind.filter(|_| has("exact_type")), rarity, ..item.target() },
+            target: Target { base: gear.kind.filter(|_| is_unique || has("exact_type")), rarity, ..own },
             identified: has("unidentified").then_some(false),
             corrupted: (is_open && (!is_corrupted || is_told_apart)).then_some(is_corrupted),
             limits: in_order(limits),
@@ -416,11 +422,14 @@ impl QuerySpec {
             map.insert("map_tier".into(), json!({"min": tier, "max": tier}));
         }
         let (mut equipment, mut kind) = (Map::new(), Map::new());
-        // The type says it already.
-        if !self.target.category.is_empty() && (wanted.is_none() || self.target.base.is_none()) {
+        // The type or the name says it already.
+        let is_told = wanted.is_some() && (self.target.base.is_some() || self.target.unique.is_some());
+        if !self.target.category.is_empty() && !is_told {
             kind.insert("category".into(), option(self.target.category));
         }
-        kind.insert("rarity".into(), option(self.target.rarity));
+        if !self.target.rarity.is_empty() {
+            kind.insert("rarity".into(), option(self.target.rarity));
+        }
         for (measure, limit) in &self.limits {
             match measure {
                 Measure::Property(i) => drop(map.insert(PROPS[*i].trade_filter.into(), json!({"min": limit}))),
@@ -442,8 +451,9 @@ impl QuerySpec {
             group.insert(name.into(), range);
         }
 
-        let mut filters = json!({"type_filters": {"filters": kind}});
+        let mut filters = json!({});
         let groups = [
+            ("type_filters", kind),
             ("equipment_filters", equipment),
             ("req_filters", needed),
             ("map_filters", map),
@@ -462,7 +472,7 @@ impl QuerySpec {
             "stats": self.stats(),
             "filters": filters,
         });
-        for (key, name) in [("type", self.target.base), ("name", self.target.unique)] {
+        for (key, name) in [("type", self.target.base), ("name", self.target.unique.as_deref())] {
             if let Some(name) = name {
                 query[key] = json!(name);
             }

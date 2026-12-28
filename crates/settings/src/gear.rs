@@ -26,7 +26,8 @@ impl Settings {
     /// The rows of the usual check of this item that the player has decided about on the last ones of its class, and
     /// whether they are chosen.
     pub fn habits(&self, gear: &Gear) -> BTreeMap<usize, bool> {
-        let all = self.choices.get(gear.class.category).into_iter().flatten();
+        // On every unique item something else matters, so nothing is remembered about them and nothing is taken from the others.
+        let all = self.choices.get(gear.class.category).filter(|_| gear.unique.is_none()).into_iter().flatten();
         let known = all.filter_map(|name| Some((row_of(gear, name)?, !name.starts_with(UNWANTED))));
         // What is hidden is chosen by hand every time.
         known.filter(|(row, _)| gear.check().rows[*row].hidden.is_none()).collect()
@@ -37,7 +38,7 @@ impl Settings {
         let Some(gear) = item.gear() else { return };
         let is_there = |place: usize| chosen.iter().any(|(measure, _)| measure.id() == traits()[place].ids[0]);
         // Whoever crafts looks for other things.
-        if gear.check().preset != Preset::Pseudo || trait_of("base_item").is_some_and(is_there) {
+        if gear.unique.is_some() || gear.check().preset != Preset::Pseudo || trait_of("base_item").is_some_and(is_there) {
             return;
         }
         let mut wanted = self.choices.get(gear.class.category).cloned().unwrap_or_default();

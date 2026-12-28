@@ -303,6 +303,24 @@ fn labels_are_unambiguous() {
     }
 }
 
+/// A unique waystone or tablet that is not in the tables is compared with others of its kind.
+#[test]
+fn a_unique_item_is_read_whatever_it_is() {
+    for (class, name, base) in [
+        ("Boots", "Wanderlust", "Wrapped Sandals"),
+        ("Relics", "The Last Flame", "Incense Relic"),
+        ("Tablet", "Newest Tablet", "Ritual Tablet"),
+        ("Waystones", "Newest Waystone", "Waystone (Tier 15)"),
+    ] {
+        for end in ["", "--------\nCorrupted\n", "--------\nMirrored\n"] {
+            let text = format!("Item Class: {class}\nRarity: Unique\n{name}\n{base}\n--------\nItem Level: 80\n{end}");
+            let item = parse(&text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((item.name.as_str(), item.title(), item.rarity), (name, name, Rarity::Unique));
+            assert_eq!(item.corrupted, end.contains("Corrupted"));
+        }
+    }
+}
+
 #[test]
 fn other_items_and_garbage_are_rejected() {
     for text in [
@@ -310,8 +328,6 @@ fn other_items_and_garbage_are_rejected() {
         "hello",
         "Waystone (Tier 15)",
         "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nLevel: 20\n",
-        // Nobody knows its name yet, and without it there is nothing to compare it with.
-        "Item Class: Boots\nRarity: Unique\nWanderlust\nWrapped Sandals\n--------\nItem Level: 80\n",
         "Item Class: Boots\nRarity: Rare\nDoom Track\nSandals\n",
         "Item Class: Currency\nRarity: Currency\nBreach Tablet\n--------\nStack Size: 1/10\n",
         "Item Class: Waystones\nRarity: Rare\nX\nWaystone (Tier abc)\n--------\nItem Level: 1\n",

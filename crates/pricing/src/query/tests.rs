@@ -224,15 +224,22 @@ fn whatever_changes_the_search_changes_the_conditions() {
 /// Items as the game copies them, and what Exiled Exchange 2 asks trade about each, by their names.
 const ITEMS: &str = include_str!("../../../item/tests/gear_items.txt");
 const QUERIES: &str = include_str!("../../tests/gear_queries.txt");
+/// The same for unique items.
+const UNIQUES: &str = include_str!("../../../item/tests/unique_items.txt");
+const UNIQUE_QUERIES: &str = include_str!("../../tests/unique_queries.txt");
 
 fn parts(file: &'static str) -> Vec<(&'static str, &'static str)> {
     let parts = file.split("=== ").skip(1).map(|part| part.split_once('\n').unwrap());
     parts.map(|(name, text)| (name.trim(), text)).collect()
 }
 
-fn gear_item(name: &str) -> Item {
-    let text = parts(ITEMS).into_iter().find(|(known, _)| *known == name).unwrap_or_else(|| panic!("{name}")).1;
+fn item_of(file: &'static str, name: &str) -> Item {
+    let text = parts(file).into_iter().find(|(known, _)| *known == name).unwrap_or_else(|| panic!("{name}")).1;
     item::parse(text).unwrap()
+}
+
+fn gear_item(name: &str) -> Item {
+    item_of(ITEMS, name)
 }
 
 /// What is asked for when the player clicks Search at once.
@@ -271,18 +278,18 @@ fn filters(query: &Value) -> Vec<String> {
         all["filters"].as_object().unwrap().iter().map(|(name, value)| format!("{group}.{name} {value}")).collect()
     };
     let mut all: Vec<String> = groups.iter().flat_map(of_group).collect();
-    all.extend([format!("type {}", query["query"]["type"]), format!("status {}", query["query"]["status"]["option"])]);
+    let query = &query["query"];
+    all.extend([format!("type {} {}", query["name"], query["type"]), format!("status {}", query["status"]["option"])]);
     all.sort();
     all
 }
 
-#[test]
-fn trade_is_asked_like_by_exiled_exchange() {
+fn compare(items: &'static str, queries: &'static str) {
     let settings = Settings::default();
     let mut wrong = Vec::new();
-    for (title, expected) in parts(QUERIES) {
+    for (title, expected) in parts(queries) {
         let (name, preset) = title.split_once(", ").unwrap();
-        let item = gear_item(name);
+        let item = item_of(items, name);
         let check = item.gear().unwrap().checks.iter().position(|check| format!("{:?}", check.preset) == preset).unwrap();
         let (own, expected): (Value, Value) = (at_once(&item, check, &settings), serde_json::from_str(expected.trim()).unwrap());
         if filters(&own) != filters(&expected) {
@@ -304,6 +311,40 @@ fn trade_is_asked_like_by_exiled_exchange() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn trade_is_asked_like_by_exiled_exchange() {
+    compare(ITEMS, QUERIES);
+}
+
+#[test]
+fn a_unique_item_is_asked_for_by_its_name() {
+    compare(UNIQUES, UNIQUE_QUERIES);
+}
+
+/// What has no name yet is only like others that have none either, unless the player wants it otherwise.
+#[test]
+fn an_unidentified_unique_item_is_compared_with_others_like_it() {
+    let item = item_of(UNIQUES, "Unidentified");
+    let identified = |query: &Value| query["query"]["filters"]["misc_filters"]["filters"]["identified"].clone();
+    assert_eq!(identified(&asked_with(&item, |_| {})), json!({"option": "false"}));
+    let any = asked_with(&item, |choice| choice.picks_mut().chips.iter_mut().for_each(|chip| chip.is_on = false));
+    assert_eq!((identified(&any), &any["query"]["type"]), (Value::Null, &json!("Wrapped Sandals")));
+}
+
+/// Neither the class nor its habits are asked for, and what was wanted on a rare item of the class changes nothing here.
+#[test]
+fn nothing_is_taken_over_from_rare_items_to_unique_ones() {
+    let (ring, own) = (gear_item("Ring"), item_of(UNIQUES, "Ring"));
+    let mut settings = Settings::default();
+    let before = (at_once(&ring, 0, &settings), at_once(&own, 0, &settings));
+    let mana = Choice::usual(own.gear().unwrap(), &settings).limits(own.gear().unwrap());
+    settings.remember_choice(&own, &mana);
+    assert!(settings.choices.is_empty(), "{:?}", settings.choices);
+    settings.remember_choice(&ring, &[]);
+    assert!(!settings.choices.is_empty());
+    assert!(at_once(&ring, 0, &settings) != before.0 && at_once(&own, 0, &settings) == before.1);
 }
 
 /// The query for this item with these changes to what is usual.

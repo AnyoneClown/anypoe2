@@ -67,9 +67,11 @@ pub(super) enum Label {
     /// In the place of a modifier that nobody has seen yet.
     HiddenPrefix,
     HiddenSuffix,
+    /// In the header of a modifier that the Vaal have changed on a unique item.
+    Mutated,
 }
 
-const LABELS: [Label; 34] = [
+const LABELS: [Label; 35] = [
     Label::Class,
     Label::Level,
     Label::Quality,
@@ -104,6 +106,7 @@ const LABELS: [Label; 34] = [
     Label::Unmodifiable,
     Label::HiddenPrefix,
     Label::HiddenSuffix,
+    Label::Mutated,
 ];
 
 struct Names {

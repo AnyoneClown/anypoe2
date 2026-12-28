@@ -6,6 +6,7 @@
 //! has a check of their own, with every modifier as it is.
 
 use super::traits::{self, Digits, Makes, Source, Sum, SUMS};
+use super::uniques::Naming;
 use super::{digits, Affix, Gear, Modifier, RELIC};
 use crate::Rarity;
 
@@ -40,6 +41,8 @@ pub enum Tag {
     Crafted,
     /// From the temple of the Vaal.
     Incursion,
+    /// The same on a unique item, whose own modifier was changed there.
+    Mutated,
     Relic,
     Implicit,
     Skill,
@@ -88,6 +91,10 @@ pub struct Extent {
     less_is_better: bool,
     /// The game says how much less it is, and trade counts that as below zero.
     pub is_reversed: bool,
+    /// On a unique item a part of what is possible counts, because everything else is the same on all of them.
+    of_range: bool,
+    /// More of it is something else, and neither better nor worse.
+    is_exact: bool,
 }
 
 /// How many digits after the point count.
@@ -128,7 +135,7 @@ impl Extent {
     pub fn around(&self, percent: i32) -> (i32, i32) {
         let Self { value, digits, .. } = *self;
         // Of what is told so exactly, a part of what is possible counts, and not a part of all of it.
-        let whole = if digits == Digits::Two { self.most - self.least } else { value.abs() };
+        let whole = if digits == Digits::Two || self.of_range { self.most - self.least } else { value.abs() };
         let slack = whole * percent as f64 / 100.0;
         let (least, most) = (rounded(self.least, self.least, digits, down), rounded(self.most, self.most, digits, up));
         (rounded(value - slack, value, digits, down).max(least), rounded(value + slack, value, digits, up).min(most))
@@ -137,7 +144,9 @@ impl Extent {
     /// The same as far as it matters: hardly anything is worse the more of it there is.
     pub fn limits(&self, percent: i32) -> (Option<i32>, Option<i32>) {
         let (least, most) = self.around(percent);
-        if self.less_is_better {
+        if self.is_exact {
+            (Some(self.shown()), Some(self.shown()))
+        } else if self.less_is_better {
             (None, Some(most))
         } else {
             (Some(least), None)
@@ -229,6 +238,8 @@ const LOW_LEVEL: &str = "The item level is too low for the best modifiers";
 const LOW_SKILL: &str = "Granted skills below the highest level rarely add value";
 const NO_CANNON: &str = "This is not a Trarthan Cannon";
 const SMALLEST: &str = "It has far less of this attribute than of the others";
+const SAME: &str = "It is the same on every one of them";
+const RUNES: &str = "The buyer can replace the runes";
 
 pub(super) const CANNON: &str = "Trarthan Cannon";
 const UNREVEALED: &str = "pseudo.pseudo_number_of_unrevealed_mods";
@@ -261,8 +272,30 @@ const PHYSICAL: [&str; 12] = [
     "weapon.trap",
 ];
 
+/// These unique items have more sockets than others of their class.
+const MANY_SOCKETS: [(&str, i32); 8] = [
+    ("Atziri's Splendour", 6),
+    ("Runeseeker's Call", 5),
+    ("Greymake", 4),
+    ("Morior Invictus", 4),
+    ("The Bringer of Rain", 4),
+    ("Serle's Grit", 3),
+    ("Darkness Enthroned", 2),
+    ("Mahuxotl's Machination", 2),
+];
+/// What is in their sockets makes these what they are.
+const WITH_RUNES: [&str; 2] = ["Morior Invictus", "Darkness Enthroned"];
+const JEWEL_SOCKET: &str = "Destroys all Augment Sockets on the item to create a Jewel Socket";
+/// Nothing on it can be added up.
+const NO_SUMS: &str = "Split Personality";
+/// With so few rows that say something, each of them matters.
+const FEW: usize = 3;
+
 /// How many sockets such an item usually has.
 fn usual_sockets(gear: &Gear) -> i32 {
+    if let Some((_, sockets)) = MANY_SOCKETS.iter().find(|(name, _)| gear.unique_name() == Some(name)) {
+        return *sockets;
+    }
     match (gear.kind, gear.class.category) {
         (Some("Grasping Ring" | "Corona Amulet" | "Stalking Belt"), _) => 1,
         (
@@ -336,19 +369,21 @@ struct Builder<'a> {
 
 pub(super) fn checks(gear: &Gear, rarity: Rarity, unidentified: bool) -> Vec<Check> {
     let category = gear.class.category;
-    let is_plain = matches!(category, "flask.life" | "flask.mana" | RELIC);
+    let is_unique = rarity == Rarity::Unique;
+    let is_plain = matches!(category, "flask.life" | "flask.mana" | RELIC) && !is_unique;
     let build = |preset: Preset| Check {
         preset,
         rows: rows(gear, rarity, preset),
         chips: chips(gear, rarity, preset, unidentified),
-        is_exact: preset != Preset::Pseudo || matches!(category, "flask.charm" | RELIC) || gear.has_only_type(),
+        // A unique one is always searched for by its name or its type.
+        is_exact: !is_unique && (preset != Preset::Pseudo || matches!(category, "flask.charm" | RELIC) || gear.has_only_type()),
     };
     if unidentified || rarity == Rarity::Normal || is_plain {
         return vec![build(Preset::Exact)];
     }
     let facts = &gear.facts;
     // Somebody has finished it already, or nobody can.
-    let is_finished = facts.quality == 2000 || !facts.is_open();
+    let is_finished = is_unique || facts.quality == 2000 || !facts.is_open();
     let is_wanted = is_fractured(gear)
         || category == "jewel" && rarity == Rarity::Magic
         || facts.level >= best_level(category) - 15
@@ -389,7 +424,8 @@ fn chips(gear: &Gear, rarity: Rarity, preset: Preset, unidentified: bool) -> Vec
         add("only_normal", "Normal", None, true);
     }
     let best = best_level(category);
-    if facts.level > 0 && best > 1 {
+    let is_unique = rarity == Rarity::Unique;
+    if facts.level > 0 && best > 1 && !is_unique {
         let is_on = is_exact && !category.starts_with("flask.") || facts.unrevealed > 0;
         add("ilvl", "Item Level:", Some(facts.level.min(best)), is_on);
     }
@@ -412,11 +448,13 @@ fn chips(gear: &Gear, rarity: Rarity, preset: Preset, unidentified: bool) -> Vec
     }
     if facts.unidentified_tier > 0 {
         add("unidentified_tier", "Unidentified:", Some(facts.unidentified_tier), facts.unidentified_tier >= 5);
-    } else if unidentified {
-        add("unidentified", "Unidentified", None, false);
+    }
+    // Among unique ones only another that nobody has identified is like it, whatever its tier.
+    if unidentified && (is_unique || facts.unidentified_tier == 0) {
+        add("unidentified", "Unidentified", None, is_unique);
     }
     if facts.unrevealed > 0 {
-        add(UNREVEALED, "Unrevealed:", Some(facts.unrevealed), false);
+        add(UNREVEALED, "Unrevealed:", Some(facts.unrevealed), is_unique);
     }
     for (is_there, id, name) in [(facts.mirrored, "not_mirrored", "Mirrored"), (facts.sanctified, "not_sanctified", "Sanctified")] {
         if is_there {
@@ -461,6 +499,9 @@ fn rows(gear: &Gear, rarity: Rarity, preset: Preset) -> Vec<Row> {
     match preset {
         Preset::Pseudo => builder.pseudo(),
         Preset::Base | Preset::Exact => builder.exact(),
+    }
+    if rarity == Rarity::Unique {
+        builder.keep_what_differs();
     }
     builder.rows
 }
@@ -563,7 +604,8 @@ impl Builder<'_> {
             modifier.tier == Some(1) && modifier.source == Source::Fractured
         };
         let is_perfect = if extent.less_is_better { extent.value <= extent.least } else { extent.value >= extent.most };
-        let counts = self.rarity == Rarity::Magic && self.category == "jewel" || parts.iter().any(is_best);
+        let is_final = self.rarity == Rarity::Unique || self.rarity == Rarity::Magic && self.category == "jewel";
+        let counts = is_final || parts.iter().any(is_best);
         if counts && is_perfect {
             Slack::None
         } else {
@@ -579,7 +621,7 @@ impl Builder<'_> {
         let tag = match known.source {
             Source::Enchant if known.is_corruption => Tag::Corrupted,
             Source::Enchant => Tag::Enchant,
-            _ if is_choice => Tag::Variant,
+            _ if is_choice || self.is_variant(known) => Tag::Variant,
             Source::Fractured => Tag::Fractured,
             Source::Desecrated => Tag::Desecrated,
             Source::Crafted => Tag::Crafted,
@@ -587,6 +629,7 @@ impl Builder<'_> {
             Source::Implicit => Tag::Implicit,
             Source::Skill => Tag::Skill,
             Source::Rune => Tag::Rune,
+            _ if modifiers().any(|modifier| modifier.is_mutated) => Tag::Mutated,
             _ if modifiers().any(|modifier| INCURSION.contains(&modifier.name.as_str())) => Tag::Incursion,
             _ => Tag::Explicit,
         };
@@ -602,12 +645,8 @@ impl Builder<'_> {
             // But the hyphen of "Non-Damaging" is no minus.
             let has_minus = text.split('-').skip(1).any(|rest| rest.starts_with(is_digit));
             let is_reversed = range.value < 0.0 && !has_minus && text.contains(is_digit);
-            extent(
-                range,
-                if has_part && trait_.digits == Digits::Whole { Digits::Few } else { trait_.digits },
-                trait_.lower_is_better,
-                is_reversed,
-            )
+            let digits = if has_part && trait_.digits == Digits::Whole { Digits::Few } else { trait_.digits };
+            Extent { is_exact: trait_.is_exact, ..extent(range, digits, trait_.lower_is_better, is_reversed) }
         });
         let gives = |(modifier, stat): &(usize, usize)| Part {
             modifier: *modifier,
@@ -631,13 +670,19 @@ impl Builder<'_> {
                 }
             }
         }
+        let is_unique = self.rarity == Rarity::Unique;
         match self.category {
+            // Its own modifiers say how good it is, and the numbers above them come from its type and its runes too.
+            _ if is_unique => {}
             "armour.quiver" => {}
             category if category.starts_with("armour.") => self.defences(),
             category if category.starts_with("weapon.") => self.damage(),
             _ => {}
         }
-        self.sums();
+        // What others have put into their sockets would count in the sums.
+        if !is_unique || usual_sockets(self.gear) == 0 && self.gear.unique_name() != Some(NO_SUMS) {
+            self.sums();
+        }
         let mut left = std::mem::take(&mut self.left);
         if self.gear.facts.is_open() {
             let is_special = |source: Source| matches!(source, Source::Fractured | Source::Desecrated | Source::Crafted);
@@ -683,7 +728,44 @@ impl Builder<'_> {
             row.hidden = Some(LOW_LEVEL);
             self.rows.push(row);
         }
-        self.no_cannon(Some(NO_CANNON));
+        if !is_unique {
+            self.no_cannon(Some(NO_CANNON));
+        }
+    }
+
+    /// Of some unique items every one has other modifiers, and only a few that are always there.
+    fn is_variant(&self, known: &Known) -> bool {
+        let Some(Naming::Known(unique)) = &self.gear.unique else { return false };
+        let can_be = match known.source {
+            Source::Modifier => true,
+            Source::Implicit => self.gear.kind.is_some_and(|kind| kind.starts_with("Runemastered")),
+            _ => false,
+        };
+        can_be && unique.fixed().is_some_and(|fixed| !traits::is_one_of(known.place, fixed))
+    }
+
+    /// Whatever is the same on all unique items of the name says nothing about this one.
+    fn keep_what_differs(&mut self) {
+        let has_runes = self.gear.unique_name().is_some_and(|name| WITH_RUNES.contains(&name));
+        for row in &mut self.rows {
+            row.ways.iter_mut().filter_map(|way| way.extent.as_mut()).for_each(|extent| extent.of_range = true);
+            let way = &row.ways[0];
+            let differs = way.extent.is_some_and(|extent| extent.least < extent.most);
+            let is_enchanted = row.parts.iter().any(|part| self.gear.modifiers[part.modifier].source == Source::Enchant);
+            let why = match row.tag {
+                // Hardly any jewel has one, so there it says something.
+                Tag::Implicit if self.category == "jewel" => continue,
+                Tag::Implicit | Tag::Explicit if !differs => SAME,
+                Tag::Pseudo if !differs && !is_enchanted => SAME,
+                Tag::Rune if !has_runes && traits::traits()[way.place].text != JEWEL_SOCKET => RUNES,
+                _ => continue,
+            };
+            // What says nothing is not asked for either.
+            (row.is_on, row.hidden) = (false, row.hidden.or(Some(why)));
+        }
+        if self.rows.iter().filter(|row| row.hidden.is_none()).count() <= FEW {
+            self.rows.iter_mut().filter(|row| row.hidden.is_none()).for_each(|row| row.is_on = true);
+        }
     }
 
     /// Every crossbow is found together with the cannons, which are something else.
@@ -1013,7 +1095,10 @@ impl Builder<'_> {
     fn exact(&mut self) {
         let has_fractured = is_fractured(self.gear);
         // What is written on every one of its type says nothing about a fractured one, and runes can be replaced.
+        let is_unique = self.rarity == Rarity::Unique;
         self.left.retain(|known| match known.source {
+            // The others are only there once it is identified.
+            source if is_unique => source == Source::Implicit,
             Source::Rune => false,
             Source::Implicit => !has_fractured,
             Source::Modifier => matches!(self.rarity, Rarity::Magic | Rarity::Rare),
@@ -1037,12 +1122,15 @@ impl Builder<'_> {
             room.is_on = true;
             self.rows.push(room);
         }
-        self.no_cannon(None);
+        if !is_unique {
+            self.no_cannon(None);
+        }
     }
 }
 
 fn extent(range: Range, digits: Digits, less_is_better: bool, is_reversed: bool) -> Extent {
-    Extent { value: range.value, least: range.least, most: range.most, digits, less_is_better, is_reversed }
+    let (of_range, is_exact) = (false, false);
+    Extent { value: range.value, least: range.least, most: range.most, digits, less_is_better, is_reversed, of_range, is_exact }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! `cargo run --example preview -- list picture.png`
 //!
 //! The first argument is what to show: `list`, `compact`, `weaker`, `modifiers`, `limits`, `empty`,
-//! `problems`, `gear`, `gear-bow`, `gear-boots`, `gear-amulet`, `gear-found`, `settings-1` … `settings-5`,
+//! `problems`, `gear`, `gear-bow`, `gear-boots`, `gear-amulet`, `gear-unique`, `gear-found`, `settings-1` … `settings-5`,
 //! `shop`, `shop-details`, `sales`, `regexes`, `regexes-none`, `regex-form`, `maps`, `maps-one`, `maps-days`, `maps-first`, `maps-none`, `xp`, `xp-first`, `over-game`, `experience`, `currency`, `currency-tab`, `tips`, `inventory`, `stash` or `quad`. After
 //! `tablets-`, the first five of them show tablets, and `tablets-only` shows a list without waystones. The options
 //! after the file name are `ember`, `slate` or `abyss`, a height such as `h600`, a scale such as

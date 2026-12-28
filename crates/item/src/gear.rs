@@ -9,13 +9,15 @@ mod names;
 #[cfg(test)]
 mod tests;
 mod traits;
+mod uniques;
 
 pub use check::{Badge, Check, Chip, Extent, Part, Preset, Row, Slack, Tag, Way};
 pub use look::{Ink, Look, Told};
 pub use names::GearClass;
 pub use traits::{trait_of, traits, Digits, Source, Trait};
+pub use uniques::{Naming, Unique};
 
-use super::text::{split_label, with_ranges, without_links, without_ranges, End, Inside, Line};
+use super::text::{split_label, with_ranges, without_links, without_notes, without_ranges, End, Inside, Line};
 use super::{Class, Group, Item, Limits, Measure, ModLine, Rarity, Rules, Target};
 use names::Label;
 use serde_json::Value;
@@ -77,6 +79,8 @@ pub struct Modifier {
     pub source: Source,
     /// It came with the corruption.
     pub is_corruption: bool,
+    /// The Vaal have changed this modifier of a unique item.
+    pub is_mutated: bool,
     pub affix: Option<Affix>,
     /// In the language of the client: `Fecund`.
     pub name: String,
@@ -87,7 +91,7 @@ pub struct Modifier {
 
 impl Modifier {
     fn of(source: Source) -> Self {
-        Self { source, is_corruption: false, affix: None, name: String::new(), tier: None, stats: Vec::new() }
+        Self { source, is_corruption: false, is_mutated: false, affix: None, name: String::new(), tier: None, stats: Vec::new() }
     }
 }
 
@@ -111,6 +115,8 @@ pub struct Gear {
     pub picture: Option<&'static str>,
     /// The type in English, as trade needs it.
     pub kind: Option<&'static str>,
+    /// Only a unique item has it.
+    pub unique: Option<Naming>,
     /// Everything it has, in the order of the text.
     pub modifiers: Vec<Modifier>,
     /// What trade does not know, and where it comes from.
@@ -260,6 +266,7 @@ impl Gear {
             base: String::new(),
             picture: None,
             kind: None,
+            unique: None,
             modifiers: Vec::new(),
             unknown: Vec::new(),
             facts: Facts::default(),
@@ -298,6 +305,15 @@ impl Gear {
             rows.iter().enumerate().find_map(|(i, row)| Some((i, way(row)?)))
         };
         place(key).or_else(|| INSTEAD.iter().find(|(known, _)| *known == key)?.1.iter().find_map(|key| place(key)))
+    }
+
+    /// What trade calls a unique item, if that is known.
+    pub fn unique_name(&self) -> Option<&str> {
+        match self.unique.as_ref()? {
+            Naming::Known(unique) => Some(unique.name()),
+            Naming::New(name) => Some(name),
+            Naming::Unknown => None,
+        }
     }
 
     /// It has nothing in common with the others of its class, so everything of the class would be no answer.
@@ -351,6 +367,9 @@ impl Gear {
     /// Works out what the player can choose from once everything has been read.
     pub(super) fn finish(&mut self, rarity: Rarity, corrupted: bool, unidentified: bool) {
         self.facts.corrupted |= corrupted;
+        if rarity == Rarity::Unique {
+            self.unique.get_or_insert(Naming::Unknown);
+        }
         self.checks = check::checks(self, rarity, unidentified);
     }
 
@@ -431,7 +450,8 @@ impl Rules for Gear {
         let affix = if is(Label::Prefix) { Some(Affix::Prefix) } else { is(Label::Suffix).then_some(Affix::Suffix) };
         let tier = kind.split_once(['(', '（']).map(|(_, tier)| first(tier) / 100);
         let tier = tier.filter(|tier| *tier > 0);
-        self.modifiers.push(Modifier { source, is_corruption, affix, name: name.to_string(), tier, stats: Vec::new() });
+        let is_mutated = is(Label::Mutated);
+        self.modifiers.push(Modifier { source, is_corruption, is_mutated, affix, name: name.to_string(), tier, stats: Vec::new() });
         self.seen.has_header = true;
         // `— Life — 20% Increased`: a catalyst. The line of the modifier does not count it, but trade does.
         let last = line.rsplit('—').next().filter(|last| words.len() < line.len() && last.contains('%'));
@@ -502,6 +522,8 @@ impl Rules for Gear {
                 let skill = || traits::read(self.language, Source::Skill, text).filter(|_| is_skill);
                 traits::read(self.language, source, text).or_else(skill)
             };
+            // Some values are words, and the game tells between which of them they are: `Legacy of Gold(Amethyst-Topaz)`.
+            let known = |text: &str| known(text).or_else(|| known(&without_notes(text)?));
             let Some(found) = known(&text) else { continue };
             let is_partial = joined(&|line| line.to_string()).split(char::is_whitespace).any(has_part);
             let better = |text: &str| {
@@ -514,7 +536,7 @@ impl Rules for Gear {
             let (least, most) = (one.min(other).min(value), one.max(other).max(value));
             let place = found.0;
             let source = if traits()[place].source == Source::Skill { Source::Skill } else { source };
-            let text = text.replace('\n', " ");
+            let text = without_notes(&text).filter(|text| known(text).is_some()).unwrap_or(text).replace('\n', " ");
             let stat = Stat { place, roll: Roll { value, least, most }, has_part: is_partial, text: text.clone() };
             self.current(source, mark.is_some()).stats.push(stat);
             return Line::Modifier { text, stat: None, lines: count + 1 };
@@ -527,8 +549,31 @@ impl Rules for Gear {
         Line::Modifier { text, stat: None, lines: 1 }
     }
 
+    fn set_unique_name(&mut self, name: &str, line: &str) {
+        let naming = uniques::named(self.language, name, line);
+        if let Naming::Known(unique) = naming {
+            self.kind = unique.type_of(self.language, line, self.kind);
+            self.picture = unique.picture.or(self.picture);
+        }
+        // Nothing stands around the type of an identified one.
+        self.base = line.into();
+        self.unique = Some(naming);
+    }
+
     fn target(&self, _: &Item) -> Target {
-        Target { category: self.class.category, tier: None, base: None, unique: None, rarity: "nonunique", eight_mods: false }
+        let unique = match &self.unique {
+            Some(Naming::Known(unique)) => Some(unique.name().into()),
+            Some(Naming::New(name)) => Some(name.clone().into()),
+            Some(Naming::Unknown) | None => None,
+        };
+        let rarity = match (&self.unique, &unique) {
+            (None, _) => "nonunique",
+            (Some(_), None) => "unique",
+            // The name says it already.
+            (Some(_), Some(_)) => "",
+        };
+        let base = self.kind.filter(|_| self.unique.is_some());
+        Target { category: self.class.category, tier: None, base, unique, rarity, eight_mods: false }
     }
 }
 

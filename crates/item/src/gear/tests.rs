@@ -246,13 +246,48 @@ fn whatever_is_below_zero_was_looked_at() {
     }
 }
 
+/// One that was not identified still has its numbers.
 #[test]
-fn nothing_is_made_of_a_unique_item() {
-    assert_eq!(parse(&CROSSBOW.replace("Rarity: Rare", "Rarity: Unique")), None);
-    // One that was not identified still has its numbers.
+fn an_unidentified_item_has_no_rows() {
     let boots = "Item Class: Boots\nRarity: Rare\nDunerunner Sandals\n--------\nEnergy Shield: 58\n--------\nItem Level: 68\n--------\nUnidentified\n";
     let item = parse(boots).unwrap();
     assert_eq!((item.name.as_str(), item.unidentified, item.gear().unwrap().check().rows.len()), ("Dunerunner Sandals", true, 0));
+}
+
+fn unique(name: &str) -> Item {
+    let all = include_str!("../../tests/unique_items.txt");
+    let part = all.split("=== ").find_map(|part| part.split_once('\n').filter(|(known, _)| known.trim() == name));
+    parse(part.unwrap_or_else(|| panic!("{name} is not in the file")).1).unwrap()
+}
+
+/// Trade is asked for the name and the type in English, whatever the language of the client is.
+#[test]
+fn a_unique_item_is_found_by_its_name() {
+    let target = |name: &str| {
+        let target = unique(name).target();
+        (target.unique.unwrap_or_default().into_owned(), target.base.unwrap_or_default(), target.rarity)
+    };
+    let named = |name: &str, base: &'static str| (name.to_string(), base, "");
+    assert_eq!(target("Focus"), named("The Eternal Spark", "Crystal Focus"));
+    assert_eq!(target("Bow"), named("Quill Rain", "Runeforged Shortbow"));
+    assert_eq!(target("Unusable"), named("Mask of the Sanguimancer", "Runemastered Face Mask"));
+    assert_eq!(target("RussianRing"), named("Dream Fragments", "Sapphire Ring"));
+    assert_eq!(target("GermanSpear"), named("Tangletongue", "Forked Spear"));
+    // No rare item has this type.
+    assert_eq!(target("Timeless"), named("Heroic Tragedy", "Timeless Jewel"));
+    // Trade may know a new name before this version does, but only in English.
+    assert_eq!(target("New"), named("Hands of Tomorrow", ""));
+    let unnamed = |base: &'static str| (String::new(), base, "unique");
+    assert_eq!(target("GermanNew"), unnamed("Ruby Ring"));
+    assert_eq!((target("Unidentified"), target("UnidentifiedBelt")), (unnamed("Wrapped Sandals"), unnamed("Rawhide Belt")));
+}
+
+#[test]
+fn a_unique_item_has_its_own_picture() {
+    let picture = |name: &str| unique(name).picture();
+    assert_eq!(picture("Mageblood"), Some("Belts/Uniques/Mageblood"));
+    // Nobody can tell what is not identified, and of what is new only the type may be known.
+    assert_eq!((picture("UnidentifiedBelt"), picture("New")), (Some("Belts/Basetypes/Belt01"), None));
 }
 
 /// The table tells only these two, and the rest is there to be looked at.

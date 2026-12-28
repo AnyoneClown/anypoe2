@@ -1,4 +1,4 @@
-//! What similar rare items cost: the button that searches, and after it who sells such ones and for how much. No price is
+//! What similar items cost: the button that searches, and after it who sells such ones and for how much. No price is
 //! suggested, because only the player knows how much the rest of the item is worth.
 
 use crate::theme::{rarity_color, regular, semibold, theme};
@@ -327,7 +327,11 @@ fn table(ui: &mut Ui, area: Rect, entry: &Entry, gear: &Gear, choice: &Choice, r
             }
         });
         if is_empty {
-            let text = "Nobody sells anything with all of that. Choose less, or lower a limit";
+            // Without anything chosen there is nothing to choose less of.
+            let text = match choice.count() {
+                0 => "Nobody sells one like it right now",
+                _ => "Nobody sells anything with all of that. Choose less, or lower a limit",
+            };
             ui.painter().text(body.center_top() + vec2(0.0, 1.5 * ROW), Align2::CENTER_CENTER, text, regular(13.0), t.dim);
         }
     });
