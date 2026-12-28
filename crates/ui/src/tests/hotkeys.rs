@@ -19,6 +19,33 @@ fn a_hotkey_is_set_by_pressing_it() {
 }
 
 #[test]
+fn no_key_closes_the_program() {
+    // The window library has a key of its own for that, and it is the one that prices an item.
+    let mut screen = Screen::new(Settings { hotkey_add: "F4".into(), hotkey_toggle: "F5".into(), ..Default::default() });
+    let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+    let all = [Modifiers::NONE, ctrl, Modifiers { shift: true, ..ctrl }, Modifiers { alt: true, ..ctrl }];
+    for in_settings in [false, true] {
+        if in_settings {
+            screen.open_settings("Hotkeys");
+        }
+        for (key, modifiers) in Key::ALL.iter().flat_map(|key| all.map(|modifiers| (*key, modifiers))) {
+            if !in_settings || key != Key::Escape {
+                screen.key(key, modifiers);
+            }
+            assert!(!screen.is_closed, "{key:?} with {modifiers:?}");
+        }
+    }
+    for (old, new) in [("F4", "Ctrl+Q"), ("F5", "Ctrl+Shift+Q")] {
+        screen.click(old);
+        screen.key(Key::Q, if new == "Ctrl+Q" { ctrl } else { all[2] });
+        assert!(!screen.is_closed && !screen.sees("Press the keys…"), "{new}");
+    }
+    screen.click("Save");
+    let state = screen.state();
+    assert_eq!((state.settings.hotkey_add.as_str(), state.settings.hotkey_toggle.as_str()), ("Ctrl+Q", "Ctrl+Shift+Q"));
+}
+
+#[test]
 fn the_key_that_clicks_is_a_function_key() {
     // Everything else has a key, so "Not set" is the one that clicks.
     let mut screen = Screen::new(Settings { hotkey_trade: "F7".into(), hotkey_clear: "F8".into(), ..Default::default() });

@@ -99,8 +99,12 @@ struct Guarded {
 impl App {
     pub fn new(shared: Arc<Shared>, context: &egui::Context, desktop: impl Desktop + 'static) -> Self {
         theme::install_fonts(context, Vec::new());
-        // The size is a setting here, and Ctrl+Plus would change it without saving.
-        context.options_mut(|o| o.zoom_with_keyboard = false);
+        context.options_mut(|options| {
+            // The size is a setting here, and Ctrl+Plus would change it without saving.
+            options.zoom_with_keyboard = false;
+            // Otherwise Ctrl+Q would close the program, and that is the key an item is priced with.
+            options.quit_shortcuts.clear();
+        });
         let redrawn = context.clone();
         shared.watch(move || redrawn.request_repaint());
         Self {
