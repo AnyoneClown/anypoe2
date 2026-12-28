@@ -96,6 +96,11 @@ fn buttons() -> [u16; 2] {
     }
 }
 
+/// That for a left click, in the same numbers.
+pub(super) fn left_button() -> u16 {
+    buttons()[0]
+}
+
 impl Prices {
     pub fn new() -> Self {
         Self {
@@ -159,6 +164,13 @@ impl Prices {
         game_area().is_some_and(|game| self.marks.shows(game, point, id))
     }
 
+    /// The player is pressing a key that closes the inventory or the stash, or walks away from it. `hotkey` is a key the
+    /// game does not get now.
+    pub fn is_closing(&self, hotkey: u16) -> bool {
+        let Bindings { inventory, close, walk } = self.keys.bindings;
+        [inventory, close, VK_ESCAPE].into_iter().chain(walk).any(|key| key != hotkey && is_held(key))
+    }
+
     /// What was pressed before now is of no interest.
     pub fn forget_keys(&mut self) {
         self.keys.pressed(None);
@@ -218,7 +230,7 @@ impl Prices {
 
     /// The game has become the active window. If this was done with a click, the game gets it too.
     pub fn on_return(&mut self) {
-        if is_held(buttons()[0]) {
+        if is_held(left_button()) {
             self.on_click(cursor(), is_held(VK_CONTROL));
         }
     }

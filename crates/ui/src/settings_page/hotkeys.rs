@@ -5,7 +5,6 @@ use super::SettingsPage;
 use crate::theme::theme;
 use crate::widgets::{focus_ring, key_caps, link, note, stroke, ROUND};
 use eframe::egui::{vec2, Align, Event, Key, Layout, Sense, StrokeKind, Ui};
-use settings::hotkey::Hotkey;
 use settings::Command;
 
 impl SettingsPage {
@@ -90,7 +89,7 @@ impl SettingsPage {
         }
         let modifiers = [(held.ctrl, "Ctrl+"), (held.alt, "Alt+"), (held.shift, "Shift+")];
         let text = modifiers.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<String>() + &key;
-        match Hotkey::parse(&text) {
+        match command.read(&text) {
             Ok(hotkey) => {
                 *command.hotkey_mut(&mut self.draft) = hotkey.to_string();
                 self.capture = None;

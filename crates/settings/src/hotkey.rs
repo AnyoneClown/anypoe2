@@ -35,6 +35,21 @@ fn key_code(name: &str) -> Option<u32> {
 impl Hotkey {
     /// The error is a sentence for the settings page.
     pub fn parse(text: &str) -> Result<Self, &'static str> {
+        Self::read(text)?.checked()
+    }
+
+    /// The same for the key that clicks for as long as it is held. The game sees which modifiers are down at a click, and
+    /// one with Ctrl sends the item to the stash.
+    pub fn parse_for_clicks(text: &str) -> Result<Self, &'static str> {
+        let fits = |hotkey: &Self| (F1..=F24).contains(&hotkey.key) && hotkey.modifiers & !SHIFT == 0;
+        match Self::read(text).ok().filter(fits) {
+            None => Err("Use F1–F24, alone or with Shift: Ctrl and Alt change what a click does"),
+            Some(hotkey) if hotkey.key == F1 + 11 => Err("Windows keeps F12 for debuggers"),
+            Some(hotkey) => Ok(hotkey),
+        }
+    }
+
+    fn read(text: &str) -> Result<Self, &'static str> {
         let mut modifiers = 0;
         let mut key = None;
         for part in text.split('+').map(|p| p.trim().to_uppercase()) {
@@ -57,7 +72,7 @@ impl Hotkey {
                 return Err("Use only one key besides Ctrl, Alt and Shift");
             }
         }
-        Self { modifiers, key: key.ok_or("Add a letter, a digit or F1–F24")? }.checked()
+        Ok(Self { modifiers, key: key.ok_or("Add a letter, a digit or F1–F24")? })
     }
 
     pub fn checked(self) -> Result<Self, &'static str> {
@@ -119,5 +134,15 @@ mod tests {
             assert!(Hotkey::parse(bad).is_err(), "{bad}");
         }
         assert!(Hotkey::parse("Ctrl+Shift+F").is_ok());
+    }
+
+    #[test]
+    fn the_key_that_clicks_changes_nothing_about_a_click() {
+        for good in ["F1", "F6", "F24", "Shift+F6"] {
+            assert_eq!(Hotkey::parse_for_clicks(good), Hotkey::parse(good), "{good}");
+        }
+        for bad in ["", "Q", "Shift+Q", "Ctrl+Q", "Ctrl+F6", "Alt+F6", "Ctrl+Shift+F6", "F12", "Shift+F12", "Space"] {
+            assert!(Hotkey::parse_for_clicks(bad).is_err(), "{bad}");
+        }
     }
 }

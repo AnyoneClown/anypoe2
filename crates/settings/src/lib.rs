@@ -115,6 +115,8 @@ pub struct Settings {
     pub hotkey_clear: String,
     /// Show the time in the map where the cursor is, or hide it. Empty: off.
     pub hotkey_clock: String,
+    /// Click again and again for as long as it is held. Empty: off.
+    pub hotkey_click: String,
     /// Put the previous clipboard text back after an item has been read.
     pub restore_clipboard: bool,
 }
@@ -166,6 +168,7 @@ impl Default for Settings {
             hotkey_trade: String::new(),
             hotkey_clear: String::new(),
             hotkey_clock: "Ctrl+Shift+T".into(),
+            hotkey_click: String::new(),
             restore_clipboard: false,
         }
     }

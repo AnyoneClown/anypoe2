@@ -159,6 +159,8 @@ impl Marks {
         match self.stash {
             Stash::Page(_) | Stash::Goods => {}
             // This may be a step in the world.
+            // A held key clicks many times in the same cell, and once is enough to know.
+            Stash::Closed if !ctrl && self.doubtful.contains(&(tab, cell)) => {}
             Stash::Closed if !ctrl => self.doubtful.push((tab, cell)),
             // Nobody knows in which tab this was, and no price is better than a wrong one.
             _ => self.board.remove_from_tab(tab, cell),

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::file::Damaged;
-use crate::hotkey::Hotkey;
 use net::Source;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -62,15 +61,16 @@ impl Settings {
         let default = Self::default();
         for command in Command::ALL {
             let is_off = command.hotkey(&self).is_empty() && !command.is_needed();
-            if !is_off && Hotkey::parse(command.hotkey(&self)).is_err() {
+            if !is_off && command.read(command.hotkey(&self)).is_err() {
                 command.hotkey_mut(&mut self).clone_from(command.hotkey(&default));
             }
         }
         // A command that is new in this version may come with a key the player has already given to another one.
         let mut commands: Vec<_> = Command::ALL.into_iter().filter(|command| !command.is_needed()).collect();
-        commands.sort_by_key(|command| *command != Command::Clock); // the newest one gives way
+        let newest = [Command::Click, Command::Clock]; // they give way
+        commands.sort_by_key(|command| newest.iter().position(|new| new == command).unwrap_or(newest.len()));
         for command in commands {
-            let key = |command: Command| Hotkey::parse(command.hotkey(&self)).ok();
+            let key = |command: Command| command.read(command.hotkey(&self)).ok();
             if Command::ALL.into_iter().any(|other| other != command && key(command).is_some() && key(other) == key(command)) {
                 command.hotkey_mut(&mut self).clear();
             }
@@ -189,6 +189,18 @@ mod tests {
             let settings = Settings::from_json(&format!(r#"{{"{old}": "Ctrl+Shift+T"}}"#)).unwrap();
             assert_eq!(settings.hotkey_clock, "", "{old}");
         }
+        assert_eq!(Settings::from_json("{}").unwrap().hotkey_click, "", "nothing clicks until the player has chosen a key");
+        for old in ["hotkey_total", "hotkey_clock", "hotkey_clear"] {
+            let settings = Settings::from_json(&format!(r#"{{"hotkey_click": "F6", "{old}": "F6"}}"#)).unwrap();
+            assert_eq!(settings.hotkey_click, "", "{old}");
+        }
+    }
+
+    #[test]
+    fn the_key_that_clicks_is_kept_only_if_it_can_be_used() {
+        let key = |text: &str| Settings::from_json(&format!(r#"{{"hotkey_click": "{text}"}}"#)).unwrap().hotkey_click;
+        assert_eq!(["F6", "Shift+F6"].map(key), ["F6", "Shift+F6"]);
+        assert_eq!(["", "Ctrl+F6", "Alt+W", "F12", "?"].map(key), [""; 5]);
     }
 
     #[test]

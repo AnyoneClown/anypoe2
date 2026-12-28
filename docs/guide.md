@@ -8,6 +8,7 @@ Everything the program does, for players. The [README](../README.md) shows it in
 - [Prices over the items](#prices-over-the-items): [tabs of the stash](#tabs-of-the-stash), [items in the shop](#items-in-the-shop), [when they hide and come back](#when-they-hide-and-come-back)
 - [Rare items](#rare-items)
 - [Currency, omens and runes](#currency-omens-and-runes)
+- [One currency on many items](#one-currency-on-many-items)
 - [Boss keys, trials and wombgifts](#boss-keys-trials-and-wombgifts)
 - [My shop](#my-shop)
 - [Regex for the stash](#regex-for-the-stash)
@@ -157,6 +158,20 @@ Press the key once more while the price is there to open the details. They tell 
 Others pay for the same thing in Exalted, Divine and Chaos Orbs, and for cheap things that can make a large difference. The price comes from the currency in which the most was paid during the last day, and if possible from one that your stack can bring.
 
 These are not asked prices but what was really paid, from the history that GGG publishes every hour. It takes no searches, so you can price as many stacks as you like. What was exchanged only a few times in the last hour is looked for in up to twelve hours. What is known about the last seven days is kept in `history.json` next to the program: about 9 MB are loaded for it once, and then about 200 KB for every four hours, only when you price something of this kind. You can delete the file at any time. It takes some minutes until an hour that is over appears there. Until then the price comes from the hours before it, and pressing the key again a little later brings the newest one.
+
+## One currency on many items
+
+To craft on a lot of waystones, let a key click for you while you only move the mouse. There is none at first: choose one under **Click while it is held** on the **Hotkeys** tab of the settings. It has to be a function key such as **F6**, alone or with Shift, because the game would take Ctrl or Alt for a part of every click.
+
+1. Right-click the currency, as always, and hold **Shift**.
+2. Hold the key too, and move the cursor over the items. The program clicks about ten times in a second, so go over about eight items in that time, not more.
+3. Release the key, and the clicks stop.
+
+- **Every click uses the currency again** if the item still takes it. If you stay on one item with Chaos Orbs, several of them are spent on it.
+- If you have held Shift, the clicks wait as soon as you release it: without it the game puts the currency away, and the next click would pick the item up. When the currency is used up, release the key too.
+- It clicks only where the inventory, a tab of the stash or the shop shows its items. Anywhere else, over the panel, and while you press a button of the mouse yourself it waits, and it goes on when you come back to the items.
+- The program does not see whether the inventory or the stash is open, so hold the key only while it is. The clicks stop when you press a key that closes them or moves your character, press another hotkey of the program or switch to another window. To go on, press the key again.
+- The price over an item goes away with the click, in the inventory no later than 20 seconds after it: it was that of the item before.
 
 ## Boss keys, trials and wombgifts
 
@@ -312,7 +327,7 @@ This is what players wanted in December 2026: the prices on trade were compared 
 | Search | league, kind and age of the listings, your account (to skip your own listings), whether weaker items are accepted and how weak, comparing 8-modifier waystones and corrupted items only with their own kind, comparing the uses of tablets, the values too small to matter, the modifiers you have marked |
 | Pricing | quick, balanced or patient price, preferred currency, undercut, number of sellers, bait detection |
 | Panel | three themes, size, opacity, compact list, prices over the items and the kinds of your stash tabs |
-| Hotkeys | add an item, the total of the inventory, show or hide, the clock of the map, open the trade site, clear the list, restoring the clipboard |
+| Hotkeys | add an item, the total of the inventory, show or hide, the clock of the map, [clicking while a key is held](#one-currency-on-many-items), open the trade site, clear the list, restoring the clipboard |
 | Proxies | the addresses searches are sent from; changes on this tab take effect at once |
 
 **Save** keeps what you have changed, and so does Enter in a text field. **Cancel** and Escape close the settings without it; in a text field the first Escape only leaves the field.

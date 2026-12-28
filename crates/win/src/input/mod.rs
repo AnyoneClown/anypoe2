@@ -1,8 +1,10 @@
 //! Hotkeys and copying the item under the cursor. All of it runs in one thread of its own.
 //!
 //! The thread itself is here: its messages, its timers and what it takes from the settings. What the hotkeys
-//! do is in `hotkeys`, what becomes of a press on an item in `copy`, and of a hotkey that stays down in `sweep`.
+//! do is in `hotkeys`, what becomes of a press on an item in `copy`, and of a hotkey that stays down in `sweep`
+//! and `click`.
 
+mod click;
 mod copy;
 mod hotkeys;
 mod keys;
@@ -16,6 +18,7 @@ use super::prices::{mouse_news, MouseNews, Prices};
 use super::tip::TipWindow;
 use super::{panel, wide};
 use app::{Added, Shared};
+use click::Clicking;
 use copy::is_over_panel;
 use hotkeys::{read_hotkeys, tell_hotkey_problem};
 use maps::Looking;
@@ -46,8 +49,11 @@ const TIMER_PRICES: usize = 3;
 const TIMER_TIP: usize = 4;
 const TIMER_CLOCK: usize = 5;
 const TIMER_SWEEP: usize = 6;
+const TIMER_CLICK: usize = 7;
 /// Escape, while the popup of a rare item is open. The numbers before it are those of the commands.
 const HOTKEY_ESCAPE: usize = Command::ALL.len();
+/// The key that clicks, while Shift is held.
+const HOTKEY_SHIFT_CLICK: usize = HOTKEY_ESCAPE + 1;
 /// The change of the active window arrives as an event, and this is only a safety net. It also notices
 /// that the game has got another size.
 const TICK_MS: u32 = 1000;
@@ -57,7 +63,7 @@ const PRICES_MS: u32 = 30;
 const TIP_MS: u32 = 100;
 /// How often the clock looks whether there is a new second. It must not miss one.
 const CLOCK_MS: u32 = 200;
-/// How often the cursor is looked at while the hotkey is held. Windows has no timer that is quicker.
+/// How often the cursor is looked at while a hotkey is held. Windows has no timer that is quicker.
 const SWEEP_MS: u32 = 10;
 
 static INPUT_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -83,8 +89,8 @@ struct Input {
     /// A window no one sees: it receives the timers and the news about the clipboard.
     window: HWND,
     options: Options,
-    /// Which of the commands have their hotkey right now.
-    registered: [bool; Command::ALL.len()],
+    /// The numbers of the hotkeys that Windows reports right now.
+    registered: Vec<usize>,
     was_active: bool,
     front: isize,
     /// How many more times to put the panel in front of the active window. Once is not enough:
@@ -94,6 +100,8 @@ struct Input {
     copying: Copying,
     /// The hotkey is held, and the items the cursor comes to are copied too.
     sweep: Option<Sweep>,
+    /// The key that clicks is held.
+    clicking: Option<Clicking>,
     /// The last item it has answered with.
     added: Option<Added>,
     /// The total of the inventory was asked for before the game had answered, and is told after that.
@@ -148,12 +156,13 @@ pub fn run_input(shared: Arc<Shared>) {
             shared,
             window,
             options: Options::default(),
-            registered: [false; Command::ALL.len()],
+            registered: Vec::new(),
             was_active: false,
             front: 0,
             raises_left: 0,
             copying: Copying::default(),
             sweep: None,
+            clicking: None,
             added: None,
             adds_up: false,
             kept: KeptText::default(),
@@ -182,11 +191,13 @@ pub fn run_input(shared: Arc<Shared>) {
                 (WM_CLIPBOARDUPDATE, _) => input.on_clipboard(),
                 (WM_TIMER, TIMER_COPY) => input.finish_copying(),
                 (WM_TIMER, TIMER_SWEEP) => input.go_over_items(),
+                (WM_TIMER, TIMER_CLICK) => input.go_on_clicking(),
                 (WM_TIMER, TIMER_TICK) => input.on_foreground(),
                 (WM_TIMER, TIMER_PRICES) => input.follow_prices(),
                 (WM_TIMER, TIMER_TIP) => input.update_tip(),
                 (WM_TIMER, TIMER_CLOCK) => input.update_clock(game_is_active()),
                 (WM_HOTKEY, HOTKEY_ESCAPE) => input.on_escape(),
+                (WM_HOTKEY, HOTKEY_SHIFT_CLICK) => input.on_hotkey(Command::Click),
                 (WM_INPUT, _) => {
                     input.on_mouse(message.lParam, (message.pt.x, message.pt.y));
                     DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
@@ -212,6 +223,7 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
 impl Input {
     /// Nobody knows what is still right after a mistake, so the last press and all the prices are forgotten.
     fn start_over(&mut self) {
+        self.end_clicks(); // before anything that may wait, because the button may be down
         self.copying = Copying::default();
         self.sweep = None;
         self.adds_up = false;
@@ -225,6 +237,7 @@ impl Input {
 
     fn read_settings(&mut self) {
         self.release_hotkeys();
+        self.end_clicks(); // another key may do it now
         let state = self.shared.lock();
         let s = &state.settings;
         let options = Options { hotkeys: read_hotkeys(s), restore_clipboard: s.restore_clipboard, price_marks: s.price_marks };
@@ -251,6 +264,9 @@ impl Input {
         CHANGED.store(false, SeqCst);
         let active = game_is_active();
         let front = unsafe { GetForegroundWindow() };
+        if !active {
+            self.end_clicks();
+        }
         self.update_hotkeys(active);
         if std::mem::replace(&mut self.front, front as isize) != front as isize {
             self.raises_left = 2;

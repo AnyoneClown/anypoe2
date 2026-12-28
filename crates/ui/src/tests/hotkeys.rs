@@ -19,6 +19,19 @@ fn a_hotkey_is_set_by_pressing_it() {
 }
 
 #[test]
+fn the_key_that_clicks_is_a_function_key() {
+    // Everything else has a key, so "Not set" is the one that clicks.
+    let mut screen = Screen::new(Settings { hotkey_trade: "F7".into(), hotkey_clear: "F8".into(), ..Default::default() });
+    screen.open_settings("Hotkeys");
+    screen.click("Not set");
+    screen.key(Key::F6, Modifiers { ctrl: true, command: true, ..Default::default() });
+    assert!(screen.sees("Use F1–F24, alone or with Shift: Ctrl and Alt change what a click does"));
+    screen.key(Key::F6, Modifiers::NONE);
+    screen.click("Save");
+    assert_eq!(screen.state().settings.hotkey_click, "F6");
+}
+
+#[test]
 fn the_same_hotkey_twice_cannot_be_saved() {
     let mut screen = Screen::new(Settings::default());
     screen.open_settings("Hotkeys");

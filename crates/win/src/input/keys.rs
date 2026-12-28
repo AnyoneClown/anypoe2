@@ -1,5 +1,6 @@
-//! Pressing Ctrl+C in the game.
+//! Pressing Ctrl+C and the left button of the mouse in the game.
 
+use crate::prices::left_button;
 use std::thread::sleep;
 use std::time::Duration;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -23,6 +24,37 @@ pub(super) unsafe fn press_copy() {
         up.push(key(VK_CONTROL, true));
     }
     send(&up);
+}
+
+/// The left button is down for as long as this exists, so it comes up whatever happens.
+pub(super) struct PressedButton {
+    up: MOUSE_EVENT_FLAGS,
+}
+
+impl PressedButton {
+    /// Where the cursor is. Whatever modifiers the player holds belong to the click.
+    pub fn press() -> Self {
+        // Like the state of the buttons, this is about those on the mouse, whatever they mean to Windows.
+        let (down, up) = match left_button() {
+            VK_RBUTTON => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        };
+        unsafe { send(&[mouse(down)]) };
+        Self { up }
+    }
+}
+
+impl Drop for PressedButton {
+    fn drop(&mut self) {
+        unsafe { send(&[mouse(self.up)]) };
+    }
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    }
 }
 
 unsafe fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {

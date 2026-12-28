@@ -7,6 +7,7 @@
 mod answers;
 mod board;
 mod card;
+mod clicks;
 mod clock;
 mod copying;
 mod hover;
@@ -24,6 +25,7 @@ mod window;
 
 pub use answers::{Answer, Item, Known};
 pub use card::{Card, Chart, Course, Detail, Headline, Note, Worth};
+pub use clicks::{Click, Clicks};
 pub use clock::Clock;
 pub use copying::{Copied, Copying, Outcome, Point};
 pub use hover::Hover;

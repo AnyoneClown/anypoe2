@@ -87,6 +87,7 @@ Everything is a crate in `crates/`, and a crate can only use those above it. `sr
 | the new prices over a whole tab of the shop | `marks/src/tracker/shop.rs` |
 | what a hotkey does | `win/src/input/hotkeys.rs`; its name and its key in `settings/src/command.rs` |
 | going over the items with the hotkey held | when the next one is copied, and which answer counts: `marks/src/sweep.rs`; the keys and the clipboard: `win/src/input/sweep.rs` |
+| clicking for as long as a key is held | when the button goes down and comes up: `marks/src/clicks.rs`; where a click may be made and what ends them: `win/src/input/click.rs`; the button itself: `keys.rs` there |
 | copying an item, the windows | `win/src/` |
 | what a mistake in the program leaves in `error.log` | `src/crash.rs` |
 

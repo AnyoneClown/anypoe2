@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicPtr, Ordering::SeqCst};
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetClientRect, GetCursorPos, GetForegroundWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, WindowFromPoint, GA_ROOT,
+};
 
 const GAME_TITLE: &str = "Path of Exile 2";
 /// The class tells the game from, say, an Explorer window with a folder of the same name.
@@ -62,6 +64,11 @@ pub(super) fn cursor() -> (i32, i32) {
     let mut point = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut point) };
     (point.x, point.y)
+}
+
+/// The game gets a click at this point, and not a window that stands over it, such as a message of Windows.
+pub(super) fn is_game_at((x, y): (i32, i32)) -> bool {
+    find_game() == Some(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) })
 }
 
 #[cfg(test)]
